@@ -1,0 +1,13 @@
+# Rust build artifacts
+/target/
+
+# Local tool / editor data
+/.omo/
+/.serena/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

@@ -1,0 +1,53 @@
+[package]
+name = "rust-blueprint"
+version = "0.1.0"
+edition = "2024"
+
+default-run = "rust-blueprint"
+autobins = false
+
+[[bin]]
+name = "rust-blueprint"
+path = "src/main.rs"
+required-features = ["gpui-ui"]
+
+[[bin]]
+name = "rust-blueprint-egui"
+path = "src/legacy_main.rs"
+required-features = ["legacy-ui"]
+
+[features]
+default = ["gpui-ui"]
+gpui-ui = ["dep:gpui", "dep:unicode-segmentation", "dep:ron"]
+legacy-ui = ["dep:eframe", "dep:egui_dock"]
+
+[dependencies]
+ron = { version = "0.11", optional = true }
+gpui = { version = "0.2.2", optional = true }
+unicode-segmentation = { version = "1", optional = true }
+rustc_lexer = "0.1"
+anyhow = "1"
+eframe = { optional = true, version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }
+rfd = "0.15"
+egui_dock = { optional = true, version = "0.18", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = { version = "1", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tempfile = "3"
+toml_edit = "=0.25.17"
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace]
+members = []
+default-members = ["."]
+

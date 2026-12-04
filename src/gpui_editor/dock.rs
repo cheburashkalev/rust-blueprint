@@ -1,0 +1,419 @@
+use super::Editor;
+use gpui::{
+    Context, CursorStyle, Div, DragMoveEvent, MouseButton, Pixels, Point, Render, Stateful, Window,
+    div, prelude::*, px, rgb,
+};
+use serde::{Deserialize, Serialize};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) enum Zone {
+    Left,
+    Right,
+    Bottom,
+}
+impl Zone {
+    pub(super) const fn index(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+            Self::Bottom => 2,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) enum Pane {
+    Explorer,
+    Blueprint,
+    Details,
+    Console,
+    Source,
+    Problems,
+    Libraries,
+}
+impl Pane {
+    pub(super) const ALL: [Self; 7] = [
+        Self::Explorer,
+        Self::Blueprint,
+        Self::Details,
+        Self::Console,
+        Self::Source,
+        Self::Problems,
+        Self::Libraries,
+    ];
+    pub(super) const fn index(self) -> usize {
+        match self {
+            Self::Explorer => 0,
+            Self::Blueprint => 1,
+            Self::Details => 2,
+            Self::Console => 3,
+            Self::Source => 4,
+            Self::Problems => 5,
+            Self::Libraries => 6,
+        }
+    }
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Explorer => "Explorer",
+            Self::Blueprint => "My Blueprint",
+            Self::Details => "Details",
+            Self::Console => "Console",
+            Self::Source => "Source",
+            Self::Problems => "Problems",
+            Self::Libraries => "Libraries",
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Dock {
+    locations: [Zone; 7],
+}
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            locations: [
+                Zone::Left,
+                Zone::Left,
+                Zone::Right,
+                Zone::Bottom,
+                Zone::Bottom,
+                Zone::Bottom,
+                Zone::Bottom,
+            ],
+        }
+    }
+}
+impl Dock {
+    pub(super) fn panes(&self, zone: Zone) -> Vec<Pane> {
+        Pane::ALL
+            .into_iter()
+            .filter(|pane| self.zone(*pane) == zone)
+            .collect()
+    }
+    pub(super) fn zone(&self, pane: Pane) -> Zone {
+        self.locations[pane.index()]
+    }
+    pub(super) fn move_pane(&mut self, pane: Pane, zone: Zone) {
+        self.locations[pane.index()] = zone;
+    }
+}
+#[derive(Clone, Copy)]
+struct DragPane(Pane);
+impl Render for DragPane {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .bg(rgb(0x414751))
+            .text_color(rgb(0xffffff))
+            .rounded_sm()
+            .shadow_md()
+            .child(self.0.label())
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) enum ResizeArea {
+    Dock(Zone),
+    Explorer,
+}
+impl From<Zone> for ResizeArea {
+    fn from(zone: Zone) -> Self {
+        Self::Dock(zone)
+    }
+}
+#[derive(Clone)]
+struct Resize {
+    area: ResizeArea,
+    size: f32,
+    start: Rc<Cell<Point<Pixels>>>,
+}
+impl Render for Resize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+impl Editor {
+    pub(super) fn dock_tab(&self, pane: Pane, cx: &mut Context<Self>) -> impl IntoElement {
+        let zone = self.settings.dock.zone(pane);
+        div()
+            .id(("dock-tab", pane.index()))
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .focusable()
+            .tab_index(0)
+            .focus(|style| style.bg(rgb(0x455064)))
+            .px_3()
+            .py_2()
+            .text_size(px(12.))
+            .cursor_move()
+            .text_color(rgb(if self.active_panes[zone.index()] == pane {
+                0xf0f1f3
+            } else {
+                0xa6aab4
+            }))
+            .bg(rgb(if self.active_panes[zone.index()] == pane {
+                0x30343d
+            } else {
+                0x202329
+            }))
+            .hover(|style| style.bg(rgb(0x393e47)))
+            .child(pane.label())
+            .on_click(cx.listener(move |editor, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    editor.detach_pane(pane, cx);
+                }
+                editor.active_panes[zone.index()] = pane;
+                cx.notify();
+            }))
+            .on_drag(DragPane(pane), |drag, _, _, cx| cx.new(|_| *drag))
+    }
+    pub(super) fn dock_target(&self, zone: Zone, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("dock-zone", zone.index()))
+            .flex()
+            .flex_col()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .drag_over::<DragPane>(|style, _, _, _| style.bg(rgb(0x354658)))
+            .on_drop(cx.listener(move |editor, drag: &DragPane, _, cx| {
+                let previous = editor.settings.dock.zone(drag.0);
+                editor.settings.dock.move_pane(drag.0, zone);
+                editor.active_panes[zone.index()] = drag.0;
+                if let Some(first) = editor.settings.dock.panes(previous).first() {
+                    if previous != zone && editor.active_panes[previous.index()] == drag.0 {
+                        editor.active_panes[previous.index()] = *first;
+                    }
+                }
+                let result = editor.settings.save();
+                editor.report(result);
+                cx.notify();
+            }))
+    }
+    pub(super) fn splitter(
+        &self,
+        area: impl Into<ResizeArea>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let area = area.into();
+        let size = match area {
+            ResizeArea::Explorer => self.settings.explorer_height,
+            ResizeArea::Dock(Zone::Left) => self.settings.left_width,
+            ResizeArea::Dock(Zone::Right) => self.settings.right_width,
+            ResizeArea::Dock(Zone::Bottom) => self.settings.bottom_height,
+        };
+        let drag = Resize {
+            area,
+            size,
+            start: Rc::new(Cell::new(Point::default())),
+        };
+        let horizontal = matches!(area, ResizeArea::Dock(Zone::Bottom) | ResizeArea::Explorer);
+        let index = match area {
+            ResizeArea::Dock(zone) => zone.index(),
+            ResizeArea::Explorer => 3,
+        };
+        div()
+            .id(("dock-splitter", index))
+            .flex_shrink_0()
+            .when(horizontal, |style| style.h(px(5.)).w_full())
+            .when(!horizontal, |style| style.w(px(5.)).h_full())
+            .cursor(if horizontal {
+                CursorStyle::ResizeUpDown
+            } else {
+                CursorStyle::ResizeLeftRight
+            })
+            .bg(rgb(0x171a1f))
+            .hover(|style| style.bg(rgb(0x536077)))
+            .on_drag(drag, |drag, _, window, cx| {
+                drag.start.set(window.mouse_position());
+                cx.new(|_| drag.clone())
+            })
+            .on_drag_move(
+                cx.listener(|editor, event: &DragMoveEvent<Resize>, window, cx| {
+                    let drag = event.drag(cx);
+                    let delta = event.event.position - drag.start.get();
+                    let max_width = (f32::from(window.viewport_size().width) * 0.4).max(220.);
+                    let max_height = (f32::from(window.viewport_size().height) * 0.6).max(100.);
+                    match drag.area {
+                        ResizeArea::Explorer => {
+                            editor.settings.explorer_height =
+                                (drag.size + f32::from(delta.y)).clamp(88., max_height)
+                        }
+                        ResizeArea::Dock(Zone::Left) => {
+                            editor.settings.left_width =
+                                (drag.size + f32::from(delta.x)).clamp(160., max_width)
+                        }
+                        ResizeArea::Dock(Zone::Right) => {
+                            editor.settings.right_width =
+                                (drag.size - f32::from(delta.x)).clamp(220., max_width)
+                        }
+                        ResizeArea::Dock(Zone::Bottom) => {
+                            editor.settings.bottom_height =
+                                (drag.size - f32::from(delta.y)).clamp(100., max_height)
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| {
+                    let result = editor.settings.save();
+                    editor.report(result);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| {
+                    let result = editor.settings.save();
+                    editor.report(result);
+                }),
+            )
+    }
+}
+
+pub(super) struct FloatingPane {
+    editor: gpui::WeakEntity<Editor>,
+    pane: Pane,
+    _changes: gpui::Subscription,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Placement {
+    bounds: gpui::Bounds<Pixels>,
+    maximized: bool,
+}
+
+impl Render for FloatingPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane = self.pane;
+        let content = self
+            .editor
+            .update(cx, |editor, cx| editor.pane(pane, cx))
+            .ok();
+        let body = div().min_h_0().flex_1().overflow_hidden();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x1b2026))
+            .text_color(rgb(0xdfe6ed))
+            .text_size(px(13.))
+            .font_family("Segoe UI")
+            .child(
+                div()
+                    .id("dock-back")
+                    .px_3()
+                    .py_1()
+                    .cursor_pointer()
+                    .bg(rgb(0x303841))
+                    .child("Dock in editor")
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        let _ = view.editor.update(cx, |e, cx| {
+                            e.floating.remove(&pane);
+                            cx.notify();
+                        });
+                        window.remove_window();
+                    })),
+            )
+            .child(body.children(content))
+    }
+}
+
+impl Editor {
+    pub(super) fn restore_detached(&mut self, cx: &mut Context<Self>) {
+        if self.welcome_active() || !std::mem::take(&mut self.restore_panes) {
+            return;
+        }
+        for pane in self.settings.detached.keys().copied().collect::<Vec<_>>() {
+            self.detach_pane(pane, cx);
+        }
+    }
+
+    pub(super) fn close_detached(&mut self, cx: &mut Context<Self>) {
+        if self.restore_panes {
+            return;
+        }
+        self.settings.detached.clear();
+        for (pane, handle) in std::mem::take(&mut self.floating) {
+            if let Ok(placement) = handle.update(cx, |_, window, _| {
+                let state = window.window_bounds();
+                let placement = Placement {
+                    bounds: state.get_bounds(),
+                    maximized: matches!(state, gpui::WindowBounds::Maximized(_)),
+                };
+                window.remove_window();
+                placement
+            }) {
+                self.settings.detached.insert(pane, placement);
+            }
+        }
+        let result = self.settings.save();
+        self.report(result);
+    }
+
+    fn detach_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        if self.floating.contains_key(&pane) {
+            return;
+        }
+        let editor = cx.entity();
+        cx.defer(move |cx| {
+            if editor.read(cx).floating.contains_key(&pane) {
+                return;
+            }
+            let owner = editor.clone();
+            let saved = editor.read(cx).settings.detached.get(&pane).filter(|p| {
+                p.bounds.size.width >= px(100.)
+                    && p.bounds.size.height >= px(100.)
+                    && cx
+                        .displays()
+                        .iter()
+                        .any(|d| d.bounds().contains(&p.bounds.center()))
+            });
+            let bounds = saved.map_or_else(
+                || gpui::WindowBounds::centered(gpui::size(px(650.), px(410.)), cx),
+                |p| {
+                    if p.maximized {
+                        gpui::WindowBounds::Maximized(p.bounds)
+                    } else {
+                        gpui::WindowBounds::Windowed(p.bounds)
+                    }
+                },
+            );
+            let handle = cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(bounds),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some(format!("Rust Blueprint · {}", pane.label()).into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let weak = editor.downgrade();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = weak.update(cx, |editor, cx| {
+                            editor.floating.remove(&pane);
+                            cx.notify();
+                        });
+                        true
+                    });
+                    cx.new(|cx| FloatingPane {
+                        pane,
+                        editor: editor.downgrade(),
+                        _changes: cx.observe(&editor, |_, _, cx| cx.notify()),
+                    })
+                },
+            );
+            owner.update(cx, |editor, cx| {
+                match handle {
+                    Ok(handle) => {
+                        editor.floating.insert(pane, handle);
+                    }
+                    Err(err) => editor.report(Err(err)),
+                }
+                cx.notify();
+            });
+        });
+    }
+}

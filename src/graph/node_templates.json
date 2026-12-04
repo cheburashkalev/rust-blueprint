@@ -1,0 +1,375 @@
+[
+  {
+    "group": "Collections",
+    "label": "Tuple",
+    "title": "Tuple",
+    "inputs": ["Arg 1", "Arg 2"],
+    "fragments": ["(", ", ", ",)"],
+    "variadic": {
+      "opening": 1,
+      "separators": [null, 0, 0],
+      "minimum": 1,
+      "prefix": []
+    }
+  },
+  {
+    "group": "Collections",
+    "label": "Array",
+    "title": "Array",
+    "inputs": ["Arg 1", "Arg 2"],
+    "fragments": ["[", ", ", "]"],
+    "variadic": {
+      "opening": 1,
+      "separators": [null, 0, null],
+      "minimum": 0,
+      "prefix": []
+    }
+  },
+  {
+    "group": "Collections",
+    "label": "Repeat array",
+    "title": "Array",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["[", "; ", "]"]
+  },
+  {
+    "group": "Collections",
+    "label": "Index",
+    "title": "Index",
+    "inputs": ["Collection", "Index"],
+    "fragments": ["(", ")[", "]"]
+  },
+  {
+    "group": "Collections",
+    "label": "Range",
+    "title": "Range",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["", "..", ""]
+  },
+  {
+    "group": "Collections",
+    "label": "Inclusive range",
+    "title": "Range",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["", "..=", ""]
+  },
+  {
+    "group": "Collections",
+    "label": "Range from",
+    "title": "Range",
+    "inputs": ["Value 1"],
+    "fragments": ["", ".."]
+  },
+  {
+    "group": "Collections",
+    "label": "Range to",
+    "title": "Range",
+    "inputs": ["Value 1"],
+    "fragments": ["..", ""]
+  },
+  {
+    "group": "Collections",
+    "label": "Inclusive range to",
+    "title": "Range",
+    "inputs": ["Value 1"],
+    "fragments": ["..=", ""]
+  },
+  {
+    "group": "Collections",
+    "label": "Full range",
+    "title": "Range",
+    "inputs": [],
+    "fragments": [".."]
+  },
+  {
+    "group": "Values",
+    "label": "Rust path",
+    "value": "std::f64::consts::PI",
+    "title": "Rust path",
+    "inputs": [],
+    "fragments": []
+  },
+  {
+    "group": "Values",
+    "label": "Variable",
+    "value": "value",
+    "title": "Variable",
+    "inputs": [],
+    "fragments": []
+  },
+  {
+    "group": "Values",
+    "label": "Field",
+    "title": "Field · field",
+    "inputs": ["Receiver"],
+    "fragments": ["(", ").field"]
+  },
+  {
+    "group": "Values",
+    "label": "Build struct",
+    "title": "Build · Point",
+    "inputs": ["x", "y"],
+    "fragments": ["Point { x: ", ", y: ", " }"]
+  },
+  {
+    "group": "Values",
+    "label": "Borrow",
+    "title": "Borrow",
+    "inputs": ["Value 1"],
+    "fragments": ["&(", ")"]
+  },
+  {
+    "group": "Values",
+    "label": "Borrow mutable",
+    "title": "Borrow",
+    "inputs": ["Value 1"],
+    "fragments": ["&mut (", ")"]
+  },
+  {
+    "group": "Values",
+    "label": "Raw const pointer",
+    "title": "Borrow",
+    "inputs": ["Value 1"],
+    "fragments": ["&raw const (", ")"]
+  },
+  {
+    "group": "Values",
+    "label": "Raw mutable pointer",
+    "title": "Borrow",
+    "inputs": ["Value 1"],
+    "fragments": ["&raw mut (", ")"]
+  },
+  {
+    "group": "Values",
+    "label": "Cast",
+    "title": "Cast",
+    "inputs": ["Value 1"],
+    "fragments": ["(", ") as i64"]
+  },
+  {
+    "group": "Values",
+    "label": "Group",
+    "title": "Group",
+    "inputs": ["Value 1"],
+    "fragments": ["(", ")"]
+  },
+  {
+    "group": "Expressions",
+    "label": "If value",
+    "title": "If value",
+    "inputs": ["Condition", "True", "False"],
+    "fragments": ["if ", " { ", " } else ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Match value",
+    "title": "Match value",
+    "inputs": ["Scrutinee", "Value 2", "Value 3"],
+    "fragments": ["match ", " { true => ", ", false => ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Match pattern",
+    "title": "Match pattern",
+    "inputs": ["Value 1"],
+    "fragments": ["let Some(item) = ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Closure",
+    "title": "Closure",
+    "inputs": ["Body"],
+    "fragments": ["|item| ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Block value",
+    "title": "Block value",
+    "inputs": ["Value 1"],
+    "fragments": ["{ ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Async block",
+    "title": "Async block",
+    "inputs": ["Value 1"],
+    "fragments": ["async { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Async move block",
+    "title": "Async block",
+    "inputs": ["Value 1"],
+    "fragments": ["async move { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Move closure",
+    "title": "Closure",
+    "inputs": ["Body"],
+    "fragments": ["move |item| ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Placeholder",
+    "title": "Placeholder",
+    "inputs": [],
+    "fragments": ["_"]
+  },
+  {
+    "group": "Nightly Rust",
+    "label": "Try block",
+    "title": "Try block",
+    "inputs": ["Value 1"],
+    "fragments": ["try { ", " }"]
+  },
+  {
+    "group": "Nightly Rust",
+    "label": "Yield",
+    "title": "Yield",
+    "inputs": ["Value 1"],
+    "fragments": ["yield ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Const block",
+    "title": "Const block",
+    "inputs": ["Value 1"],
+    "fragments": ["const { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Unsafe block",
+    "title": "Unsafe block",
+    "inputs": ["Value 1"],
+    "fragments": ["unsafe { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Assignment value",
+    "title": "Assignment",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["", " = ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Return value",
+    "title": "Return value",
+    "inputs": ["Value 1"],
+    "fragments": ["return ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Break value",
+    "title": "Break value",
+    "inputs": ["Value 1"],
+    "fragments": ["break ", ""]
+  },
+  {
+    "group": "Expressions",
+    "label": "Continue value",
+    "title": "Continue",
+    "inputs": [],
+    "fragments": ["continue"]
+  },
+  {
+    "group": "Expressions",
+    "label": "Loop value",
+    "title": "Loop value",
+    "inputs": ["Value 1"],
+    "fragments": ["loop { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "While value",
+    "title": "Loop value",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["while ", " { ", " }"]
+  },
+  {
+    "group": "Expressions",
+    "label": "For value",
+    "title": "Loop value",
+    "inputs": ["Value 1", "Value 2"],
+    "fragments": ["for item in ", " { ", " }"]
+  },
+  {
+    "group": "Macros",
+    "label": "format!",
+    "title": "Macro · format!",
+    "inputs": ["Format", "Arg 1"],
+    "fragments": ["format!(", ", ", ")"],
+    "variadic": {
+      "opening": 8,
+      "separators": [null, 0, null],
+      "minimum": 1,
+      "prefix": ["Format"]
+    }
+  },
+  {
+    "group": "Macros",
+    "label": "vec!",
+    "title": "Macro · vec!",
+    "inputs": ["Arg 1", "Arg 2"],
+    "fragments": ["vec![", ", ", "]"],
+    "variadic": {
+      "opening": 5,
+      "separators": [null, 0, null],
+      "minimum": 0,
+      "prefix": []
+    }
+  },
+  {
+    "group": "Macros",
+    "label": "Macro call",
+    "title": "Macro · example!",
+    "inputs": ["Arg 1"],
+    "fragments": ["example!(", ")"]
+  },
+  {
+    "group": "Calls",
+    "label": "Function call result",
+    "kind": "RustFunctionResult",
+    "title": "Result · example",
+    "inputs": ["Arg 1"],
+    "fragments": ["example(", ")"],
+    "variadic": {
+      "opening": 8,
+      "separators": [null, null],
+      "minimum": 0,
+      "prefix": [],
+      "editable_target": "Function"
+    }
+  },
+  {
+    "group": "Calls",
+    "label": "Method result",
+    "kind": "RustFunctionResult",
+    "title": "Result · method",
+    "inputs": ["Receiver", "Arg 1"],
+    "fragments": ["(", ").method(", ")"],
+    "variadic": {
+      "opening": 9,
+      "separators": [null, null, null],
+      "minimum": 1,
+      "prefix": ["Receiver"],
+      "editable_target": "Method"
+    }
+  },
+  {
+    "group": "Calls",
+    "label": "Call callable",
+    "kind": "RustFunctionResult",
+    "title": "Function result",
+    "inputs": ["Arg 1", "Arg 2"],
+    "fragments": ["(", ")(", ")"]
+  },
+  {
+    "group": "Macros",
+    "label": "Macro statement",
+    "kind": "RustInvoke",
+    "title": "Macro · example!",
+    "inputs": ["Arg 1"],
+    "fragments": ["example!(", ");"]
+  }
+]

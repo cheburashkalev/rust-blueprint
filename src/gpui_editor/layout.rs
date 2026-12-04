@@ -1,0 +1,112 @@
+use super::canvas::node_size;
+use crate::graph::{Graph, NodeId};
+use std::collections::{BTreeMap, VecDeque};
+
+pub(super) fn arrange(graph: &mut Graph) {
+    let mut incoming: BTreeMap<NodeId, usize> = graph.nodes.keys().map(|&id| (id, 0)).collect();
+    for link in &graph.links {
+        if let Some(count) = incoming.get_mut(&link.to.node) {
+            *count += 1;
+        }
+    }
+    let mut ready: VecDeque<_> = incoming
+        .iter()
+        .filter_map(|(&id, &count)| (count == 0).then_some(id))
+        .collect();
+    let mut depth = BTreeMap::new();
+    while let Some(id) = ready.pop_front() {
+        let next_depth = depth.get(&id).copied().unwrap_or(0_u16).saturating_add(1);
+        for link in graph.links.iter().filter(|link| link.from.node == id) {
+            depth
+                .entry(link.to.node)
+                .and_modify(|level: &mut u16| *level = (*level).max(next_depth))
+                .or_insert(next_depth);
+            if let Some(count) = incoming.get_mut(&link.to.node) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    ready.push_back(link.to.node);
+                }
+            }
+        }
+    }
+    let mut rows = BTreeMap::new();
+    for (id, node) in &mut graph.nodes {
+        let column = depth.get(id).copied().unwrap_or(0);
+        let y = rows.entry(column).or_insert(40.);
+        node.position = [40. + f32::from(column) * 300., *y];
+        *y += node_size(node)[1] + 40.;
+    }
+}
+
+pub(super) fn fit(graph: &Graph, available: [f32; 2]) -> ([f32; 2], f32) {
+    if graph.nodes.is_empty() {
+        return ([0., 0.], 1.);
+    }
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for node in graph.nodes.values() {
+        let size = node_size(node);
+        for axis in 0..2 {
+            min[axis] = min[axis].min(node.position[axis]);
+            max[axis] = max[axis].max(node.position[axis] + size[axis]);
+        }
+    }
+    let width = (max[0] - min[0]).max(1.);
+    let height = (max[1] - min[1]).max(1.);
+    let zoom = (((available[0] - 64.).max(1.) / width).min((available[1] - 64.).max(1.) / height))
+        .clamp(0.1, 1.);
+    (
+        [
+            (available[0] - width * zoom) * 0.5 - min[0] * zoom,
+            (available[1] - height * zoom) * 0.5 - min[1] * zoom,
+        ],
+        zoom,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_includes_nodes_above_and_left_of_origin() {
+        let mut graph = Graph::demo();
+        for node in graph.nodes.values_mut() {
+            node.position[0] -= 700.;
+            node.position[1] -= 500.;
+        }
+        let available = [800., 600.];
+        let (pan, zoom) = fit(&graph, available);
+        for node in graph.nodes.values() {
+            for axis in 0..2 {
+                let first = node.position[axis] * zoom + pan[axis];
+                let last = first + node_size(node)[axis] * zoom;
+                assert!(
+                    first >= 0. && last <= available[axis],
+                    "node extends outside fitted viewport"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn arrange_separates_cards_and_places_dependencies_before_consumers() {
+        let mut graph = Graph::demo();
+        arrange(&mut graph);
+        let nodes: Vec<_> = graph.nodes.values().collect();
+        for (index, a) in nodes.iter().enumerate() {
+            for b in nodes.iter().skip(index + 1) {
+                let separate = (0..2).any(|axis| {
+                    a.position[axis] + node_size(a)[axis] <= b.position[axis]
+                        || b.position[axis] + node_size(b)[axis] <= a.position[axis]
+                });
+                assert!(separate, "arranged cards overlap");
+            }
+        }
+        for link in &graph.links {
+            assert!(
+                graph.nodes[&link.from.node].position[0] < graph.nodes[&link.to.node].position[0]
+            );
+        }
+    }
+}
