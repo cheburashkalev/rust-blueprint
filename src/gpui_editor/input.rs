@@ -149,7 +149,7 @@ impl TextInput {
     }
 
     pub(super) fn focus_and_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.move_to(0, cx);
         self.select_to(self.content.len(), cx)
     }
@@ -182,7 +182,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.is_selecting = true;
 
         if event.modifiers.shift {
@@ -485,14 +485,6 @@ struct PrepaintState {
     scroll_x: Pixels,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -650,7 +642,14 @@ impl Element for TextElement {
             point(bounds.left() - prepaint.scroll_x, bounds.top()),
             bounds.size,
         );
-        if let Err(error) = line.paint(text_bounds.origin, window.line_height(), window, cx) {
+        if let Err(error) = line.paint(
+            text_bounds.origin,
+            window.line_height(),
+            Default::default(),
+            None,
+            window,
+            cx,
+        ) {
             eprintln!("Text input paint failed: {error}");
         }
 
@@ -723,7 +722,7 @@ impl Render for TextInput {
             .line_height(px(22.))
             .text_size(px(13.))
             .when(self.property, |s| {
-                s.line_height(px(18.)).text_size(px(12.)).bg(rgb(0x141416))
+                s.line_height(px(20.)).text_size(px(12.)).bg(rgb(0x141416))
             })
             .when(self.compact_search, |field| {
                 field

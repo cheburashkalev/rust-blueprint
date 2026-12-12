@@ -62,10 +62,10 @@ pub(super) fn move_to(handle: &ScrollHandle, axis: Option<Axis>, next: Point<Pix
     let max = handle.max_offset();
     let mut offset = old;
     if axis != Some(Axis::Vertical) {
-        offset.x = next.x.clamp(-max.width, px(0.));
+        offset.x = next.x.clamp(-max.x, px(0.));
     }
     if axis != Some(Axis::Horizontal) {
-        offset.y = next.y.clamp(-max.height, px(0.));
+        offset.y = next.y.clamp(-max.y, px(0.));
     }
     if old == offset {
         return false;

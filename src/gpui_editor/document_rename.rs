@@ -6,6 +6,7 @@ impl Document {
         &self,
         updated: &str,
     ) -> Result<Option<(PathBuf, String, String)>> {
+        self.check_snapshot()?;
         let Some(before) = &self.sidecar_bytes else {
             return Ok(None);
         };
@@ -24,9 +25,11 @@ impl Document {
                 .filter(|(_, f)| f.name == view.name)
                 .nth(view.occurrence)
             else {
+                views.push(view.clone());
                 continue;
             };
             if self.source.get(original.item_range.clone()) != Some(view.source.as_str()) {
+                views.push(view.clone());
                 continue;
             }
             let function = &functions.items[index];
@@ -56,21 +59,38 @@ impl Document {
                             card.position = saved.position;
                         }
                     }
+                    prior.routes.clone_from(&original_view.graph.routes);
+                    prior.folds.clone_from(&original_view.graph.folds);
+                    prior.frames.clone_from(&original_view.graph.frames);
+                    prior.bookmarks.clone_from(&original_view.graph.bookmarks);
+                    prior.notes.clone_from(&original_view.graph.notes);
                     if prior != original_view.graph
                         || prior.links != graph.links
                         || !prior.nodes.keys().eq(graph.nodes.keys())
                     {
-                        continue;
+                        anyhow::bail!(
+                            "Cannot preserve the saved graph of {} during rename",
+                            original.name
+                        );
                     }
                     for (id, card) in &mut graph.nodes {
                         card.position = prior.nodes[id].position;
                     }
+                    graph.routes = prior.routes;
+                    graph.folds = prior.folds;
+                    graph.frames = prior.frames;
+                    graph.bookmarks = prior.bookmarks;
+                    graph.notes = prior.notes;
                     view.graph = graph;
                     view.spans = spans;
                 }
             }
             if original.entry_inputs != function.entry_inputs {
-                view.graph.set_entry_inputs(function.entry_inputs.clone());
+                ensure!(
+                    view.graph.set_entry_inputs(function.entry_inputs.clone()) == 0,
+                    "Cannot match connected parameters of {} after rename",
+                    original.name
+                );
             }
             if original.settings(&self.source)?.output != function.settings(updated)?.output {
                 view.graph
@@ -84,9 +104,14 @@ impl Document {
                 .filter(|f| f.name == function.name)
                 .count();
             view.source = updated[function.item_range.clone()].to_owned();
+            view.ports = view.ports.capture(&view.graph, true)?;
             views.push(view);
         }
-        let saved = SavedFile { version: 1, views };
+        let saved = SavedFile {
+            version: ports::FORMAT,
+            last_function: self.sidecar.last_function,
+            views,
+        };
         Ok(Some((
             sidecar_path(&self.identity),
             String::from_utf8(before.clone())?,
@@ -138,7 +163,7 @@ fn update_routes(graph: &mut Graph, body: &str) -> Result<()> {
     Ok(())
 }
 
-fn tokens(text: &str) -> impl Iterator<Item = (usize, rustc_lexer::TokenKind, &str)> {
+pub(super) fn tokens(text: &str) -> impl Iterator<Item = (usize, rustc_lexer::TokenKind, &str)> {
     let mut pos = 0;
     rustc_lexer::tokenize(text).map(move |token| {
         let start = pos;

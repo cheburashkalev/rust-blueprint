@@ -3,6 +3,7 @@ use super::{
     input::{Change, TextInput},
 };
 use crate::graph::{HttpAction, Kind, Link, Node, OutputType, Pin};
+use crate::project::type_resolution::{self, Access};
 use gpui::{
     AnyElement, Context, Entity, Focusable, KeyDownEvent, Pixels, Point, ScrollStrategy,
     Subscription, UniformListScrollHandle, Window, anchored, div, prelude::*, px, rgb,
@@ -10,13 +11,23 @@ use gpui::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "action_search.rs"]
+mod search;
+
+#[path = "action_jobs.rs"]
+mod jobs;
+use std::sync::Arc;
+
+#[derive(Clone)]
 struct Choice {
+    info: search::Info,
     category: String,
     title: String,
     search: String,
     tag: &'static str,
     node: Node,
     slot: Option<usize>,
+    output_slot: Option<usize>,
     available: bool,
 }
 
@@ -71,10 +82,14 @@ pub(super) struct ActionMenu {
     anchor: Point<Pixels>,
     position: [f32; 2],
     from: Option<Pin>,
+    to: Option<Pin>,
     pin_label: Option<String>,
     query: Entity<TextInput>,
     _changes: Subscription,
-    choices: Vec<Choice>,
+    choices: Arc<Vec<Choice>>,
+    jobs: jobs::Search,
+    snapshot: jobs::Snapshot,
+    keyboard: Option<String>,
     rows: Vec<Row>,
     expanded: BTreeSet<String>,
     filter: String,
@@ -84,15 +99,49 @@ pub(super) struct ActionMenu {
 }
 
 impl ActionMenu {
+    fn keep_keyboard_choice(&mut self) {
+        if let Some(Row::Action(index, _)) = self.rows.get(self.active) {
+            self.keyboard = Some(self.choices[*index].info.key.clone());
+        }
+    }
+    fn restore_keyboard_choice(&mut self) {
+        if let Some(key) = &self.keyboard {
+            if let Some(i) = self
+                .rows
+                .iter()
+                .position(|r| matches!(r,Row::Action(id,_) if &self.choices[*id].info.key==key))
+            {
+                self.active = i;
+            } else {
+                self.keyboard = None;
+            }
+        }
+        self.scroll
+            .scroll_to_item(self.active, ScrollStrategy::Center);
+    }
     fn refresh(&mut self) {
+        self.jobs.cancel();
+        let current = self.rows.get(self.active).cloned();
         self.rows = matching_rows(
             &self.choices,
             &self.expanded,
             &self.filter,
             self.sensitive,
             self.from.is_some(),
+            self.to.is_some(),
         );
-        self.active = self.active.min(self.rows.len().saturating_sub(1));
+        self.active = self
+            .rows
+            .iter()
+            .position(|row| match (row, &current) {
+                (Row::Action(id, _), Some(Row::Action(previous, _))) => id == previous,
+                (Row::Category { path, .. }, Some(Row::Category { path: previous, .. })) => {
+                    path == previous
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| self.active.min(self.rows.len().saturating_sub(1)));
+        self.restore_keyboard_choice();
     }
 }
 
@@ -102,6 +151,7 @@ fn matching_rows(
     filter: &str,
     sensitive: bool,
     from_pin: bool,
+    to_pin: bool,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     let query = filter.trim();
@@ -109,7 +159,11 @@ fn matching_rows(
     let mut tree = Category::default();
     let mut matches = Vec::new();
     for (index, item) in choices.iter().enumerate() {
-        if sensitive && (!item.available || (from_pin && item.slot.is_none())) {
+        if sensitive
+            && (!item.available
+                || (from_pin && item.slot.is_none())
+                || (to_pin && item.output_slot.is_none()))
+        {
             continue;
         }
         if terms.is_empty() {
@@ -118,37 +172,105 @@ fn matching_rows(
                 branch = branch.children.entry(part.to_owned()).or_default();
             }
             branch.actions.push(index);
+            if item.info.favorite {
+                tree.children
+                    .entry("★ Favorites".into())
+                    .or_default()
+                    .actions
+                    .push(index);
+            }
+            if item.info.recent.is_some() {
+                tree.children
+                    .entry("Recent".into())
+                    .or_default()
+                    .actions
+                    .push(index);
+            }
         } else if terms.iter().all(|term| item.search.contains(term)) {
-            let title = item.title.to_lowercase();
-            let score = if title == query {
-                0
-            } else if title.starts_with(query) {
-                1
-            } else if title.contains(query) {
-                2
-            } else {
-                3
-            };
-            matches.push((score, &item.title, &item.category, index));
+            matches.push((
+                item.score(query),
+                &item.title,
+                &item.category,
+                &item.info.key,
+                index,
+            ));
         }
     }
     if terms.is_empty() {
+        for group in ["★ Favorites", "Recent"] {
+            if let Some(mut section) = tree.children.remove(group) {
+                if group == "Recent" {
+                    section.actions.sort_by_key(|&i| choices[i].info.recent);
+                }
+                let open = expanded.contains(group);
+                rows.push(Row::Category {
+                    path: group.into(),
+                    title: group.into(),
+                    depth: 0,
+                    open,
+                });
+                if open {
+                    section.flatten(group, 1, expanded, &mut rows);
+                }
+            }
+        }
         tree.flatten("", 0, expanded, &mut rows);
     } else {
         matches.sort_unstable();
         rows.extend(
             matches
                 .into_iter()
-                .map(|(_, _, _, index)| Row::Action(index, 0)),
+                .map(|(_, _, _, _, index)| Row::Action(index, 0)),
         );
     }
     rows
 }
 
+impl Choice {
+    fn call(f: crate::rust_nodes::RustFunction) -> Self {
+        let title = f.path.rsplit("::").next().unwrap_or(&f.path).to_owned();
+        Self {
+            info: Default::default(),
+            search: f.path.to_lowercase(),
+            category: "My Blueprint::Functions".into(),
+            title,
+            tag: if f.method { "method" } else { "fn" },
+            node: Node::call(f),
+            slot: None,
+            output_slot: None,
+            available: false,
+        }
+    }
+}
+
 impl Editor {
-    fn action_choices(&self, from: Option<Pin>) -> anyhow::Result<Vec<Choice>> {
-        let output =
-            from.and_then(|p| OutputType::from_node(self.graph.nodes.get(&p.node)?, p.slot));
+    fn action_choices(&self, from: Option<Pin>, to: Option<Pin>) -> anyhow::Result<Vec<Choice>> {
+        let inferred = self.graph.inferred_pins().unwrap_or_default();
+        let output = from
+            .and_then(|p| {
+                inferred
+                    .label(p, true)
+                    .and_then(OutputType::resolved)
+                    .or_else(|| OutputType::from_node(self.graph.nodes.get(&p.node)?, p.slot))
+            })
+            .map(|output| {
+                let ty = output.label;
+                let known = self.document.as_ref().is_some_and(|doc| {
+                    type_resolution::resolve(ty, self.current_owner_definition()).is_ok_and(
+                        |resolved| {
+                            doc.functions.types.iter().any(|t| {
+                                t.kind() != crate::project::custom_types::TypeKind::Alias
+                                    && type_resolution::same_scope(t, &resolved.base)
+                            })
+                        },
+                    )
+                });
+                if known {
+                    output.with_inferred_type(Some(ty))
+                } else {
+                    output
+                }
+            });
         let http_main = self
             .target
             .filter(|(p, _)| {
@@ -156,9 +278,8 @@ impl Editor {
                     .as_ref()
                     .is_some_and(|c| c.packages[*p].is_http_api())
             })
-            .and_then(|_| self.document.as_ref()?.functions.items.get(self.function))
-            .map(|f| f.name == "main");
-        let choices = self
+            .map(|_| self.is_active_entrypoint(self.function));
+        let mut choices: Vec<Choice> = self
             .node_catalog()?
             .into_iter()
             .map(|action| {
@@ -175,8 +296,11 @@ impl Editor {
                     .as_ref()
                     .and_then(|o| o.input_on(&action.node))
                     .map(|(i, _)| i);
+                let output_slot =
+                    to.and_then(|target| self.graph.output_slot_to(target, &action.node));
                 let path = action.node.function.as_ref().map_or("", |f| &f.path);
                 Choice {
+                    info: Default::default(),
                     search: format!("{} {} {} {path}", action.category, action.title, action.tag)
                         .to_lowercase(),
                     category: action.category,
@@ -184,11 +308,412 @@ impl Editor {
                     tag: action.tag,
                     node: action.node,
                     slot,
+                    output_slot,
                     available,
                 }
             })
             .collect();
+        // Offer Get/Set Field for the members of the pin's concrete type. This
+        // is universal: it works for any typed pin (self, a parameter, a struct
+        // field, a function return) — nothing is special-cased to `self`.
+        if from.is_some() {
+            choices.extend(self.member_choices(from, output.as_ref(), None)?);
+        }
+        if let Some(target) = to
+            && let Some(ty) = self
+                .graph
+                .nodes
+                .get(&target.node)
+                .and_then(|n| n.input_type(target.slot))
+            && let Some(doc) = &self.document
+            && let Some(caller) = doc.functions.items.get(self.function)
+            && let Some(shape) = crate::project::projections::resolve(
+                ty,
+                self.current_owner_definition(),
+                &doc.functions,
+                caller.module_path(),
+            )
+            && let Some(node) = shape.make()
+            && let Some(slot) = self.graph.output_slot_to(target, &node)
+        {
+            let title = format!("Make {}", shape.name);
+            choices.push(Choice {
+                info: Default::default(),
+                search: format!("make tuple struct создать {title}").to_lowercase(),
+                category: "My Blueprint::Structures".into(),
+                title,
+                tag: "struct",
+                node,
+                slot: None,
+                output_slot: Some(slot),
+                available: true,
+            });
+        }
+        if let Some(target) = to {
+            for name in self.graph.pattern_bindings(target) {
+                let node = super::canvas::Symbol::Value {
+                    name: name.clone(),
+                    ty: None,
+                    mutable: false,
+                }
+                .template(false)?;
+                if let Some(slot) = self.graph.output_slot_to(target, &node) {
+                    choices.push(Choice {
+                        info: Default::default(),
+                        search: format!("get {name} match for binding переменная").to_lowercase(),
+                        category: "My Blueprint::Pattern bindings".into(),
+                        title: format!("Get {name}"),
+                        tag: "get",
+                        node,
+                        slot: None,
+                        output_slot: Some(slot),
+                        available: true,
+                    });
+                }
+            }
+        }
+        let mut methods = BTreeMap::new();
+        if let Some(doc) = &self.document
+            && let Some(caller) = doc.functions.items.get(self.function)
+        {
+            for definition in &doc.functions.items {
+                let Some(f) = definition.relative_call(caller) else {
+                    continue;
+                };
+                if !definition.visible_from(caller) {
+                    let mut item = Choice::call(f);
+                    item.info.blocked = Some("Outside the current Rust module’s visibility".into());
+                    choices.push(item);
+                } else if let Some(owner) = definition.receiver_type() {
+                    methods.entry(f.path).or_insert_with(Vec::new).push(owner);
+                }
+            }
+        }
+        let resolved = output
+            .as_ref()
+            .and_then(|o| type_resolution::resolve(o.label, self.current_owner_definition()).ok());
+        let access = self
+            .receiver_access(from)
+            .or_else(|| resolved.as_ref().map(|r| r.access));
+        for item in &mut choices {
+            if let (Some(output), Some(slot)) = (&output, item.slot) {
+                item.info.unresolved = output.unresolved_on(&item.node, slot);
+                if let Some(f) = &item.node.function
+                    && f.method
+                    && slot == item.node.kind.inputs().len()
+                {
+                    let raw = resolved
+                        .as_ref()
+                        .map_or(output.label, |ty| ty.base.as_str());
+                    let owner = f
+                        .path
+                        .rsplit_once("::")
+                        .map_or("", |(owner, _)| owner.trim_start_matches("self::"));
+                    let matches = methods.get(&f.path).map_or_else(
+                        || OutputType::receiver_matches(raw, owner),
+                        |owners| {
+                            owners
+                                .iter()
+                                .any(|owner| OutputType::receiver_matches(raw, owner))
+                        },
+                    );
+                    let requires_mut = f
+                        .parameters
+                        .first()
+                        .is_some_and(|arg|matches!(syn::parse_str::<syn::FnArg>(&arg.rust_type),Ok(syn::FnArg::Receiver(receiver)) if matches!(*receiver.ty,syn::Type::Reference(ref r) if r.mutability.is_some())));
+                    if !matches {
+                        item.info.blocked = Some("Receiver type does not match this impl".into());
+                    } else if requires_mut && access != Some(Access::Mutable) {
+                        item.info.blocked = Some("Requires a mutable receiver".into());
+                    } else if !requires_mut
+                        && access == Some(Access::Borrowed)
+                        && f.parameters
+                            .first()
+                            .is_some_and(|p| !p.rust_type.contains('&'))
+                        && !type_resolution::is_copy(raw)
+                    {
+                        item.info.blocked =
+                            Some("Cannot move a value out of a shared reference".into());
+                    }
+                }
+            }
+            if let (Some(to), Some(slot)) = (to, item.output_slot)
+                && let Some(output) = OutputType::from_node(&item.node, slot)
+                && let Some(node) = self.graph.nodes.get(&to.node)
+            {
+                item.info.unresolved = output.unresolved_on(node, to.slot);
+            }
+            item.describe(&self.settings, from.is_some(), to.is_some());
+        }
         Ok(choices)
+    }
+
+    /// Build Get/Set Field choices for the members available on the pin's
+    /// resolved type. Universal: works for any typed pin. The owner declaration
+    /// is taken from the current function's `impl` block when the pin is a
+    /// `self` receiver, so `Self` and the impl's generics/lifetimes resolve to
+    /// the concrete type; for other pins the owner is derived from the pin's
+    /// own type. The receiver is never hard-coded — Get/Set Field nodes take
+    /// their receiver through a real `Target` input pin that the caller wires
+    /// from the originating connection.
+    fn member_choices(
+        &self,
+        from: Option<Pin>,
+        output: Option<&OutputType<'_>>,
+        access: Option<Access>,
+    ) -> anyhow::Result<Vec<Choice>> {
+        let Some(document) = self.document.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(output) = output else {
+            return Ok(Vec::new());
+        };
+        // The exact action-building logic the editor uses, extracted so it can
+        // be tested without a GUI context. The owner declaration supplies the
+        // `Self`/generics substitution for method receivers.
+        let owner = self.current_owner_definition();
+        // Receiver access comes from the real `self` pin when that is the
+        // originating connection; otherwise the resolved pin access is used.
+        let receiver_access = access
+            .or_else(|| self.receiver_access(from))
+            .or_else(|| {
+                type_resolution::resolve(output.label, owner)
+                    .ok()
+                    .map(|ty| ty.access)
+            })
+            .unwrap_or(Access::Owned);
+        let receiver_type = type_resolution::resolve(output.label, owner)
+            .map(|resolved| resolved.base)
+            .unwrap_or_else(|_| output.label.to_owned());
+        let Some(caller) = document.functions.items.get(self.function) else {
+            return Ok(Vec::new());
+        };
+        let Some(shape) = crate::project::projections::resolve(
+            output.label,
+            owner,
+            &document.functions,
+            caller.module_path(),
+        ) else {
+            return Ok(Vec::new());
+        };
+        let actions = type_resolution::field_actions(
+            output.label,
+            owner,
+            &document.functions,
+            &document.functions.types,
+        );
+        let fields = shape.projections();
+        let mut choices = Vec::new();
+        for (field, original) in fields.iter().zip(&shape.fields) {
+            // Named members follow the receiver access rules. Tuple positions
+            // and declarations outside the type editor use their parsed shape.
+            let mut verbs = actions
+                .iter()
+                .filter(|a| a.field == field.name)
+                .map(|a| a.verb)
+                .collect::<Vec<_>>();
+            if verbs.is_empty() {
+                verbs.extend(["Get", "Set"]);
+            }
+            for verb in verbs {
+                if verb == "Set" && receiver_access != Access::Mutable {
+                    continue;
+                }
+                let title = format!("{verb} Field · {}", field.name);
+                let mut node = if verb == "Get" {
+                    let mut get = Node::field_get(&field.name, &field.rust_type);
+                    if field.borrow
+                        && let Some(s) = get.syntax.as_mut()
+                    {
+                        s.fragments = vec!["(&(".into(), format!(").{})", field.name)];
+                    }
+                    get
+                } else {
+                    Node::field_set(&field.name, &original.rust_type)
+                };
+                node.struct_type.clone_from(&receiver_type);
+                // The receiver is the first syntax input, which follows the kind's
+                // built-in inputs. A non-`None` slot lets the action pass the
+                // Context Sensitive filter and gives the connection a target.
+                let slot = Some(node.kind.inputs().len());
+                choices.push(Choice {
+                    info: Default::default(),
+                    search: format!("My Blueprint::Fields {} field {}", verb, field.name)
+                        .to_lowercase(),
+                    category: "My Blueprint::Fields".to_owned(),
+                    title,
+                    tag: "field",
+                    node,
+                    slot,
+                    output_slot: None,
+                    available: true,
+                });
+            }
+        }
+        if !fields.is_empty() {
+            let title = format!("Break {}", shape.name);
+            let mut node = Node::break_struct(output.label, fields.clone());
+            node.value = shape.name.clone();
+            choices.push(Choice {
+                info: Default::default(),
+                search: format!("My Blueprint::Structures break {title}").to_lowercase(),
+                category: "My Blueprint::Structures".into(),
+                title,
+                tag: "struct",
+                node,
+                slot: Some(0),
+                output_slot: None,
+                available: true,
+            });
+
+            if receiver_access == Access::Mutable {
+                let title = format!("Set Members {}", shape.name);
+                let mut node = Node::set_members(output.label, shape.fields);
+                node.value = shape.name.clone();
+                choices.push(Choice {
+                    info: Default::default(),
+                    search: format!("My Blueprint::Structures set members {title}").to_lowercase(),
+                    category: "My Blueprint::Structures".into(),
+                    title,
+                    tag: "struct",
+                    node,
+                    slot: Some(1),
+                    output_slot: None,
+                    available: true,
+                });
+            }
+        }
+        choices.retain(|choice| {
+            choice
+                .slot
+                .is_some_and(|slot| output.accepts_slot(&choice.node, slot))
+        });
+        Ok(choices)
+    }
+
+    pub(super) fn draggable_fields(&self) -> Vec<super::canvas::Symbol> {
+        use super::canvas::Symbol;
+        let mut rows = Vec::new();
+        let mut add = |pin: Pin, receiver: &Node, name: &str, access: Option<Access>| {
+            let Some(output) = OutputType::from_node(receiver, pin.slot) else {
+                return;
+            };
+            let Ok(choices) = self.member_choices(Some(pin), Some(&output), access) else {
+                return;
+            };
+            for get in choices
+                .iter()
+                .filter(|a| a.tag == "field" && a.node.kind == Kind::RustSyntax)
+            {
+                let write = choices.iter().find(|a| {
+                    a.tag == "field"
+                        && a.node.kind == Kind::VariableSet
+                        && a.node.value == get.node.value
+                });
+                rows.push(Symbol::Field {
+                    name: format!("{name}.{}", get.node.value),
+                    source: pin,
+                    receiver_type: output.label.into(),
+                    read: Box::new(get.node.clone()),
+                    write: write.map(|a| Box::new(a.node.clone())),
+                });
+            }
+        };
+        for (&id, node) in &self.graph.nodes {
+            if node.kind == Kind::Start {
+                for (index, arg) in node.entry_inputs.iter().enumerate() {
+                    add(
+                        Pin {
+                            node: id,
+                            slot: index + 1,
+                        },
+                        node,
+                        &arg.name,
+                        None,
+                    );
+                }
+            } else if let Some(
+                binding @ crate::graph::LocalBinding::Named {
+                    name,
+                    rust_type,
+                    mutable,
+                    ..
+                },
+            ) = &node.local_binding
+                && !rust_type.is_empty()
+                && let Some(symbol) = Symbol::local(binding)
+                && let Ok(read) = symbol.template(false)
+            {
+                let access = type_resolution::resolve(rust_type, self.current_owner_definition())
+                    .ok()
+                    .map(|ty| match ty.access {
+                        Access::Owned if *mutable => Access::Mutable,
+                        other => other,
+                    });
+                add(Pin { node: id, slot: 0 }, &read, name, access);
+            }
+        }
+        rows
+    }
+
+    /// The declaration that owns the current function's `Self`, when it is a
+    /// method. Resolves `Self`/generics against this declaration.
+    pub(super) fn current_owner_definition(
+        &self,
+    ) -> Option<&crate::project::custom_types::TypeDefinition> {
+        let document = self.document.as_ref()?;
+        let function = document.functions.items.get(self.function)?;
+        let owner_name = function.owner.as_ref()?;
+        let owner_last = type_resolution::base_last_segment(owner_name);
+        document.functions.types.iter().find(|t| {
+            type_resolution::base_last_segment(&t.name) == owner_last
+                && type_resolution::same_scope(t, owner_last)
+        })
+    }
+
+    /// The access mode of the `self` receiver when the originating pin is it.
+    fn receiver_access(&self, from: Option<Pin>) -> Option<Access> {
+        let document = self.document.as_ref()?;
+        let function = document.functions.items.get(self.function)?;
+        if let Some(input) = function.entry_inputs.first()
+            && input.name == "self"
+            && from.is_some_and(|pin| {
+                self.graph
+                    .nodes
+                    .get(&pin.node)
+                    .is_some_and(|node| node.kind == Kind::Start && pin.slot == 1)
+            })
+        {
+            return Some(if input.rust_type.contains("mut") {
+                Access::Mutable
+            } else if input.rust_type.starts_with('&') {
+                Access::Borrowed
+            } else {
+                Access::Owned
+            });
+        }
+        let pin = from?;
+        let node = self.graph.nodes.get(&pin.node)?;
+        let syntax = node.syntax.as_ref()?;
+        let name = syntax
+            .title
+            .strip_prefix("Get · ")
+            .filter(|_| node.kind == Kind::RustSyntax && syntax.fragments.is_empty())?;
+        let mutable = self.graph.nodes.values().any(|node| {
+            matches!(
+                &node.local_binding,
+                Some(crate::graph::LocalBinding::Named {
+                    name: local,
+                    mutable: true,
+                    ..
+                }) if local == name
+            )
+        });
+        Some(if mutable {
+            Access::Mutable
+        } else {
+            Access::Owned
+        })
     }
 
     pub(super) fn open_palette(
@@ -198,10 +723,31 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_palette_for(anchor, from, None, window, cx);
+    }
+
+    pub(super) fn open_input_palette(
+        &mut self,
+        anchor: Point<Pixels>,
+        to: Pin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_palette_for(anchor, None, Some(to), window, cx);
+    }
+
+    fn open_palette_for(
+        &mut self,
+        anchor: Point<Pixels>,
+        from: Option<Pin>,
+        to: Option<Pin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.has_canvas() {
             return;
         }
-        let choices = match self.action_choices(from) {
+        let choices = match self.action_choices(from, to) {
             Ok(items) => items,
             Err(e) => {
                 self.report(Err(e));
@@ -213,37 +759,71 @@ impl Editor {
             if let Some(m) = &mut e.panel.menu {
                 m.filter = input.read(cx).value().to_lowercase();
                 m.active = 0;
-                m.refresh();
-                m.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                m.rows.clear();
+                m.search();
+                if e.searching_actions() {
+                    e.watch_jobs(cx);
+                }
                 cx.notify();
             }
         });
         let pin_label = from
-            .and_then(|p| self.graph.nodes.get(&p.node)?.pin(p.slot, true))
-            .map(|(label, _)| label.to_owned());
+            .map(|pin| (pin, true))
+            .or_else(|| to.map(|pin| (pin, false)))
+            .and_then(|(p, output)| {
+                let node = self.graph.nodes.get(&p.node)?;
+                let (label, _signal) = node.pin(p.slot, output)?;
+                // Show the pin's concrete Rust type rather than an abstract
+                // label: resolve `Self`/generics against the owning declaration
+                // when the pin is a method receiver, so `self` reads as
+                // `&NewStruct<'a>` instead of a bare name.
+                let concrete = output
+                    .then(|| OutputType::from_node(node, p.slot))
+                    .flatten()
+                    .and_then(|o| {
+                        let owner = self.current_owner_definition();
+                        type_resolution::resolve(o.label, owner)
+                            .map(|resolved| resolved.base)
+                            .ok()
+                    });
+                Some(concrete.unwrap_or_else(|| label.to_owned()))
+            });
         let mut menu = ActionMenu {
-            can_paste: from.is_none() && super::clipboard::has_nodes(cx),
+            can_paste: from.is_none() && to.is_none() && super::clipboard::has_nodes(cx),
             position: self.canvas_position(anchor),
             anchor,
             from,
+            to,
             pin_label,
             query,
             _changes: changes,
-            choices,
+            choices: Arc::new(choices),
+            jobs: Default::default(),
+            snapshot: self.palette_snapshot(),
+            keyboard: None,
             rows: vec![],
-            expanded: Default::default(),
+            expanded: ["★ Favorites".to_owned(), "Recent".to_owned()]
+                .into_iter()
+                .collect(),
             filter: String::new(),
             sensitive: self.settings.context_sensitive,
             active: 0,
             scroll: UniformListScrollHandle::new(),
         };
         menu.refresh();
-        window.focus(&menu.query.read(cx).focus_handle(cx));
+        window.focus(&menu.query.read(cx).focus_handle(cx), cx);
         self.panel.menu = Some(menu);
         cx.notify();
     }
 
     fn choose_action(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_stale() {
+            self.panel.menu = None;
+            window.focus(&self.focus, cx);
+            self.status = "Document changed. Open the action menu again.".into();
+            cx.notify();
+            return;
+        }
         let Some(menu) = &mut self.panel.menu else {
             return;
         };
@@ -255,18 +835,36 @@ impl Editor {
                     menu.expanded.insert(path.clone());
                 }
                 menu.active = row;
+                menu.keyboard = None;
                 menu.refresh();
-                window.focus(&menu.query.read(cx).focus_handle(cx));
+                window.focus(&menu.query.read(cx).focus_handle(cx), cx);
             }
             Some(Row::Action(index, _)) => {
                 let item = &menu.choices[*index];
+                if let Some(reason) = &item.info.blocked {
+                    self.status = reason.clone();
+                    menu.active = row;
+                    cx.notify();
+                    return;
+                }
+                let key = item.info.key.clone();
                 let result = (|| -> anyhow::Result<_> {
                     let id = self.graph.place(item.node.clone(), menu.position)?;
-                    if let (Some(from), Some(slot)) = (menu.from, item.slot)
-                        && let Err(e) = self.graph.connect(Link {
+                    let connection = if let (Some(from), Some(slot)) = (menu.from, item.slot) {
+                        Some(Link {
                             from,
                             to: Pin { node: id, slot },
                         })
+                    } else if let (Some(to), Some(slot)) = (menu.to, item.output_slot) {
+                        Some(Link {
+                            from: Pin { node: id, slot },
+                            to,
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(connection) = connection
+                        && let Err(e) = self.graph.connect(connection)
                     {
                         self.graph.nodes.remove(&id);
                         return Err(e);
@@ -279,7 +877,11 @@ impl Editor {
                         self.canvas_state.selection.clear();
                         self.panel.menu = None;
                         self.changed();
-                        window.focus(&self.focus);
+                        self.settings.note_action(key);
+                        if let Err(error) = self.settings.save_action_preferences() {
+                            self.report(Err(error));
+                        }
+                        window.focus(&self.focus, cx);
                     }
                     Err(e) => self.report(Err(e)),
                 }
@@ -289,11 +891,43 @@ impl Editor {
         cx.notify();
     }
 
+    fn toggle_action_star(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = &mut self.panel.menu else {
+            return;
+        };
+        let Some(Row::Action(index, _)) = menu.rows.get(row) else {
+            return;
+        };
+        let item = &mut Arc::make_mut(&mut menu.choices)[*index];
+        item.info.favorite = !item.info.favorite;
+        if item.info.favorite {
+            self.settings.favorite_actions.insert(item.info.key.clone());
+        } else {
+            self.settings.favorite_actions.remove(&item.info.key);
+        }
+        menu.active = row;
+        menu.keep_keyboard_choice();
+        menu.refresh();
+        menu.scroll
+            .scroll_to_item(menu.active, ScrollStrategy::Center);
+        window.focus(&menu.query.read(cx).focus_handle(cx), cx);
+        if let Err(error) = self.settings.save_action_preferences() {
+            self.report(Err(error));
+        }
+        cx.notify();
+    }
+
     fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = &mut self.panel.menu else {
             return;
         };
         match event.keystroke.key.as_str() {
+            "f4" => {
+                let row = m.active;
+                self.toggle_action_star(row, window, cx);
+                cx.stop_propagation();
+                return;
+            }
             "down" => m.active = (m.active + 1).min(m.rows.len().saturating_sub(1)),
             "up" => m.active = m.active.saturating_sub(1),
             "enter" => {
@@ -304,6 +938,7 @@ impl Editor {
             }
             _ => return,
         }
+        m.keep_keyboard_choice();
         m.scroll.scroll_to_item(m.active, ScrollStrategy::Center);
         cx.stop_propagation();
         cx.notify();
@@ -340,12 +975,15 @@ impl Editor {
             .on_click(cx.listener(|e, _, w, cx| {
                 if let Some(m) = &mut e.panel.menu {
                     m.sensitive = !m.sensitive;
-                    m.active = 0;
-                    m.refresh();
-                    m.scroll.scroll_to_item(0, ScrollStrategy::Top);
-                    w.focus(&m.query.read(cx).focus_handle(cx));
+                    m.keep_keyboard_choice();
+                    m.search();
+                    m.scroll.scroll_to_item(m.active, ScrollStrategy::Top);
+                    w.focus(&m.query.read(cx).focus_handle(cx), cx);
                     e.settings.context_sensitive = m.sensitive;
-                    let result = e.settings.save();
+                    if e.searching_actions() {
+                        e.watch_jobs(cx);
+                    }
+                    let result = e.settings.save_action_preferences();
                     e.report(result);
                     cx.notify();
                 }
@@ -367,7 +1005,7 @@ impl Editor {
             .text_size(px(12.))
             .on_mouse_down_out(cx.listener(|e, _, w, cx| {
                 e.panel.menu = None;
-                w.focus(&e.focus);
+                w.focus(&e.focus, cx);
                 cx.notify();
             }))
             .on_key_down(cx.listener(Self::menu_key))
@@ -411,12 +1049,30 @@ impl Editor {
                     })),
             );
         }
+        if let Some(Row::Action(index, _)) = m.rows.get(m.active) {
+            let item = &m.choices[*index];
+            let message = item.info.blocked.as_ref().unwrap_or(&item.info.hint);
+            popup = popup.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .truncate()
+                    .text_color(rgb(if item.available { 0xb6c8d8 } else { 0xf3bd91 }))
+                    .child(message.clone()),
+            );
+        }
         if m.rows.is_empty() {
             popup = popup.child(
                 div()
                     .p_3()
                     .text_color(rgb(0xaeb2b8))
-                    .child("No matching actions"),
+                    .child(if m.jobs.pending() {
+                        "Searching…"
+                    } else {
+                        "No matching actions"
+                    }),
             );
         } else {
             popup = popup.child(
@@ -459,7 +1115,8 @@ impl Editor {
                                     };
                                     let mut line = div()
                                         .id(("action-result", i))
-                                        .h(px(23.))
+                                        .w_full()
+                                        .h(px(25.))
                                         .flex()
                                         .items_center()
                                         .gap_2()
@@ -472,20 +1129,87 @@ impl Editor {
                                         .hover(|d| d.bg(rgb(0x38424b)))
                                         .child(
                                             div()
-                                                .min_w(px(14.))
+                                                .w(px(if matches!(row, Row::Action(..)) {
+                                                    42.
+                                                } else {
+                                                    14.
+                                                }))
+                                                .flex_shrink_0()
                                                 .text_size(px(11.))
                                                 .text_color(rgb(color))
                                                 .child(tag),
                                         )
-                                        .child(name.to_owned());
+                                        .when_some(
+                                            match row {
+                                                Row::Action(id, _) => Some(*id),
+                                                _ => None,
+                                            },
+                                            |line, id| {
+                                                let c = &m.choices[id];
+                                                let text = if let Some(reason) = &c.info.blocked {
+                                                    format!("{reason} · {}", c.info.hint)
+                                                } else {
+                                                    c.info.hint.clone()
+                                                };
+                                                line.tooltip(move |_, cx| {
+                                                    cx.new(|_| super::canvas::Hint(text.clone()))
+                                                        .into()
+                                                })
+                                                .child(
+                                                    div()
+                                                        .id(("star-action", i))
+                                                        .min_w(px(16.))
+                                                        .text_color(rgb(if c.info.favorite {
+                                                            0xffce69
+                                                        } else {
+                                                            0x8996a6
+                                                        }))
+                                                        .child(if c.info.favorite {
+                                                            "★"
+                                                        } else {
+                                                            "☆"
+                                                        })
+                                                        .tooltip(|_, cx| {
+                                                            cx.new(|_| {
+                                                                super::canvas::Hint(
+                                                                    "Toggle favorite · F4".into(),
+                                                                )
+                                                            })
+                                                            .into()
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |e, _, w, cx| {
+                                                                cx.stop_propagation();
+                                                                e.toggle_action_star(i, w, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .when(!c.available, |line| {
+                                                    line.text_color(rgb(0xad9688))
+                                                })
+                                            },
+                                        )
+                                        .child(
+                                            div().min_w(px(0.)).truncate().child(name.to_owned()),
+                                        );
                                     if let Row::Action(id, _) = row
-                                        && !m.filter.is_empty()
+                                        && (!m.filter.is_empty() || !m.choices[*id].available)
                                     {
                                         line = line.child(div().flex_1()).child(
                                             div()
+                                                .max_w(px(150.))
+                                                .truncate()
                                                 .text_color(rgb(0xa2a8ae))
                                                 .text_size(px(10.))
-                                                .child(m.choices[*id].category.clone()),
+                                                .child(
+                                                    m.choices[*id]
+                                                        .info
+                                                        .blocked
+                                                        .clone()
+                                                        .unwrap_or_else(|| {
+                                                            m.choices[*id].category.clone()
+                                                        }),
+                                                ),
                                         );
                                     }
                                     Some(line.on_click(
@@ -513,6 +1237,9 @@ impl Editor {
     }
 }
 
+#[cfg(all(test, windows))]
+#[path = "action_acceptance.rs"]
+mod acceptance;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,36 +1251,20 @@ mod tests {
     fn focused_search_and_enter_insert_at_pointer() -> anyhow::Result<()> {
         use anyhow::Context as _;
         use gpui::{
-            AnyWindowHandle, App, Application, Bounds, Keystroke, WindowBounds, WindowHandle,
-            WindowOptions, point, size,
+            AnyWindowHandle, App, Bounds, Keystroke, WindowBounds, WindowHandle, WindowOptions,
+            point, size,
         };
         use std::{cell::Cell, rc::Rc};
-        fn begin(cx: &mut App, click: Point<Pixels>) -> anyhow::Result<WindowHandle<Editor>> {
-            let handle = cx.open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(1100.), px(760.)),
-                    ))),
-                    ..Default::default()
-                },
-                |w, cx| {
-                    cx.new(|cx| {
-                        let mut e = Editor::new(w, cx);
-                        e.welcome = false;
-                        e.settings = Default::default();
-                        e.set_graph(Graph::empty());
-                        e
-                    })
-                },
-            )?;
+        fn begin(
+            cx: &mut App,
+            handle: WindowHandle<Editor>,
+            click: Point<Pixels>,
+        ) -> anyhow::Result<WindowHandle<Editor>> {
             let window: AnyWindowHandle = handle.into();
-            window.update(cx, |_, w, cx| w.draw(cx).clear())?;
+            window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
             handle.update(cx, |e, w, cx| e.open_palette(click, None, w, cx))?;
             window.update(cx, |_, w, cx| -> anyhow::Result<()> {
-                w.draw(cx).clear();
+                w.draw(cx).clear(cx);
                 for key in ["i", "n", "t", "e", "g", "e", "r"] {
                     w.dispatch_keystroke(Keystroke::parse(key)?, cx);
                 }
@@ -573,24 +1284,110 @@ mod tests {
             let expected = e.canvas_position(click);
             let enter = Keystroke::parse("enter")?;
             AnyWindowHandle::from(handle).update(cx, |_, w, cx| {
-                w.draw(cx).clear();
+                w.draw(cx).clear(cx);
                 w.dispatch_keystroke(enter, cx)
             })?;
             let e = handle.read(cx)?;
             assert!(e.panel.menu.is_none());
             let node = &e.graph.nodes[&e.selected.context("no node selected after Enter")?];
             assert_eq!((node.kind, node.position), (Kind::Integer, expected));
+            handle.update(cx, |e, w, cx| -> anyhow::Result<()> {
+                let integer = e.selected.context("missing integer")?;
+                let from = Pin {
+                    node: integer,
+                    slot: 0,
+                };
+                e.settings.context_sensitive = true;
+                e.open_palette(click, Some(from), w, cx);
+                choose(e, Kind::Print, "print", w, cx)?;
+                let print = e.selected.context("missing print")?;
+                let to = Pin {
+                    node: print,
+                    slot: 1,
+                };
+                assert_eq!(e.graph.links, [Link { from, to }]);
+                e.graph.links.clear();
+                e.open_input_palette(click, to, w, cx);
+                choose(e, Kind::Integer, "integer", w, cx)?;
+                let other = e.selected.context("missing second integer")?;
+                assert_ne!(other, integer);
+                assert_eq!(
+                    e.graph.links,
+                    [Link {
+                        from: Pin {
+                            node: other,
+                            slot: 0
+                        },
+                        to
+                    }]
+                );
+                Ok(())
+            })??;
+            Ok(())
+        }
+        fn choose(
+            e: &mut Editor,
+            kind: Kind,
+            query: &str,
+            w: &mut Window,
+            cx: &mut Context<Editor>,
+        ) -> anyhow::Result<()> {
+            let menu = e.panel.menu.as_mut().context("no pin menu")?;
+            menu.filter = query.into();
+            menu.refresh();
+            let row = menu
+                .rows
+                .iter()
+                .position(
+                    |row| matches!(row, Row::Action(id, _) if menu.choices[*id].node.kind == kind),
+                )
+                .context("missing compatible action")?;
+            e.choose_action(row, w, cx);
+            anyhow::ensure!(e.panel.menu.is_none(), "connection failed");
             Ok(())
         }
         let result = Rc::new(Cell::new(None));
         let finished = result.clone();
-        Application::new().run(move |cx| {
+        gpui_platform::application().run(move |cx| {
             let click = point(px(620.), px(370.));
-            let opened = begin(cx, click);
-            cx.defer(move |cx| {
-                finished.set(Some(opened.and_then(|h| finish(cx, h, click))));
-                cx.quit();
-            });
+            let preview = std::env::var_os("BP06_PREVIEW").is_some();
+            super::super::input::init(cx);
+            let handle = cx.open_window(
+                WindowOptions {
+                    show: preview,
+                    focus: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(1100.), px(760.)),
+                    ))),
+                    ..Default::default()
+                },
+                |w, cx| {
+                    cx.new(|cx| {
+                        let mut e = Editor::new(w, cx);
+                        e.welcome = false;
+                        e.settings = Default::default();
+                        e.set_graph(Graph::empty());
+                        e
+                    })
+                },
+            );
+            cx.spawn(async move |cx| {
+                let opened = handle.await;
+                let started = cx.update(|cx| opened.and_then(|h| begin(cx, h, click)));
+                if preview {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(4))
+                        .await;
+                }
+                cx.update(|cx| {
+                    cx.defer(move |cx| {
+                        finished.set(Some(started.and_then(|h| finish(cx, h, click))));
+                        cx.quit();
+                    })
+                });
+            })
+            .detach();
         });
         result
             .take()
@@ -600,11 +1397,13 @@ mod tests {
     fn choice(path: &str, slot: Option<usize>) -> Choice {
         let (module, name) = path.rsplit_once("::").unwrap_or(("Functions", path));
         Choice {
+            info: Default::default(),
             category: module.into(),
             title: name.into(),
             search: format!("fn {path}").to_lowercase(),
             tag: "fn",
             slot,
+            output_slot: None,
             available: true,
             node: Node::new(Kind::Print),
         }
@@ -618,7 +1417,7 @@ mod tests {
         choices.push(choice("Functions::app::print", None));
         let mut expanded = BTreeSet::new();
         assert!(matches!(
-            matching_rows(&choices, &expanded, "", true, false).as_slice(),
+            matching_rows(&choices, &expanded, "", true, false, false).as_slice(),
             [Row::Category {
                 depth: 0,
                 open: false,
@@ -627,17 +1426,67 @@ mod tests {
         ));
         expanded.extend(["Functions".into(), "Functions::app".into()]);
         assert!(matches!(
-            matching_rows(&choices, &expanded, "", true, false).last(),
+            matching_rows(&choices, &expanded, "", true, false, false).last(),
             Some(Row::Action(100, 2))
         ));
         assert!(matches!(
-            matching_rows(&choices, &expanded, "print", true, false).first(),
+            matching_rows(&choices, &expanded, "print", true, false, false).first(),
             Some(Row::Action(100, 0))
         ));
         assert!(matches!(
-            matching_rows(&choices, &expanded, "app print_99", true, false).as_slice(),
+            matching_rows(&choices, &expanded, "app print_99", true, false, false).as_slice(),
             [Row::Action(99, 0)]
         ));
+    }
+
+    #[test]
+    fn rank_is_stable_and_disambiguates_overlapping_names() {
+        let mut choices = vec![
+            choice("Libraries::z::read", None),
+            choice("Libraries::a::read", None),
+            choice("Libraries::m::read", None),
+        ];
+        let ranked = |items: &[Choice]| {
+            matching_rows(items, &BTreeSet::new(), "read", true, false, false)
+                .into_iter()
+                .filter_map(|r| {
+                    if let Row::Action(i, _) = r {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ranked(&choices), [1, 2, 0]);
+        choices[0].info.recent = Some(0);
+        choices[2].info.favorite = true;
+        assert_eq!(ranked(&choices), [2, 0, 1]);
+        choices[2].info.unresolved = true;
+        assert_eq!(ranked(&choices), [0, 1, 2]);
+        choices[0].available = false;
+        assert_eq!(ranked(&choices), [1, 2]);
+    }
+
+    #[test]
+    fn preferences_are_bounded_and_old_settings_load_without_history() -> anyhow::Result<()> {
+        let mut settings: crate::gpui_editor::Settings = serde_json::from_str("{}")?;
+        assert!(settings.favorite_actions.is_empty() && settings.recent_actions.is_empty());
+        for i in 0..20 {
+            settings.note_action(i.to_string());
+        }
+        settings.note_action("14".into());
+        assert_eq!(settings.recent_actions.len(), 12);
+        assert_eq!(&settings.recent_actions[..2], ["14", "19"]);
+        assert_eq!(
+            settings
+                .recent_actions
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len(),
+            12
+        );
+        Ok(())
     }
 
     #[test]
@@ -650,15 +1499,15 @@ mod tests {
         choices[2].available = false;
         let expanded = BTreeSet::new();
         assert!(matches!(
-            matching_rows(&choices, &expanded, "scope", true, true).as_slice(),
+            matching_rows(&choices, &expanded, "scope", true, true, false).as_slice(),
             [Row::Action(0, 0)]
         ));
         assert_eq!(
-            matching_rows(&choices, &expanded, "scope", true, false).len(),
+            matching_rows(&choices, &expanded, "scope", true, false, false).len(),
             2
         );
         assert_eq!(
-            matching_rows(&choices, &expanded, "scope", false, true).len(),
+            matching_rows(&choices, &expanded, "scope", false, true, false).len(),
             3
         );
     }

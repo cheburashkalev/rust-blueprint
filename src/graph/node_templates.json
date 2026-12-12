@@ -1,6 +1,151 @@
 [
   {
     "group": "Collections",
+    "label": "Make Vec",
+    "title": "Make Vec",
+    "inputs": ["Item 1","Item 2"],
+    "fragments": ["::std::vec::Vec::from([",", ","])"],
+    "variadic": {"opening":23,"separators":[null,0,null],"minimum":0,"prefix":[]}
+  },
+  {
+    "group": "Collections",
+    "label": "Make HashMap",
+    "title": "Make HashMap",
+    "inputs": ["Pair 1","Pair 2"],
+    "fragments": ["::std::collections::HashMap::from([",", ","])"],
+    "variadic": {"opening":35,"separators":[null,0,null],"minimum":0,"prefix":[]}
+  },
+  {
+    "group": "Collections",
+    "label": "Make HashSet",
+    "title": "Make HashSet",
+    "inputs": ["Item 1","Item 2"],
+    "fragments": ["::std::collections::HashSet::from([",", ","])"],
+    "variadic": {"opening":35,"separators":[null,0,null],"minimum":0,"prefix":[]}
+  },
+  {
+    "group": "Collections",
+    "label": "Vec · Push",
+    "title": "Vec · Push",
+    "inputs": ["Vector","Item"],
+    "fragments": ["(",").push(",");"],
+    "kind": "RustInvoke"
+  },
+  {
+    "group": "Collections",
+    "label": "Vec · Get",
+    "title": "Vec · Get",
+    "inputs": ["Vector","Index"],
+    "fragments": ["(",").get(",")"],
+    "input_types": ["","usize"],
+    "rust_type": "Option<&_>"
+  },
+  {
+    "group": "Collections",
+    "label": "HashMap · Insert",
+    "title": "HashMap · Insert",
+    "inputs": ["Map","Key","Value"],
+    "fragments": ["let _ = (",").insert(",", ",");"],
+    "kind": "RustInvoke"
+  },
+  {
+    "group": "Collections",
+    "label": "HashMap · Get",
+    "title": "HashMap · Get",
+    "inputs": ["Map","Key"],
+    "fragments": ["(",").get(&(","))"],
+    "rust_type": "Option<&_>"
+  },
+  {
+    "group": "Collections",
+    "label": "HashSet · Insert",
+    "title": "HashSet · Insert",
+    "inputs": ["Set","Item"],
+    "fragments": ["let _ = (",").insert(",");"],
+    "kind": "RustInvoke"
+  },
+  {
+    "group": "Collections",
+    "label": "HashSet · Contains",
+    "title": "HashSet · Contains",
+    "inputs": ["Set","Item"],
+    "fragments": ["(",").contains(&(","))"],
+    "rust_type": "bool"
+  },
+  {
+    "group": "Collections",
+    "label": "Length",
+    "title": "Length",
+    "inputs": ["Collection"],
+    "fragments": ["(",").len()"],
+    "rust_type": "usize"
+  },
+  {
+    "group": "Collections",
+    "label": "Is Empty",
+    "title": "Is Empty",
+    "inputs": ["Collection"],
+    "fragments": ["(",").is_empty()"],
+    "rust_type": "bool"
+  },
+  {
+    "group": "Collections",
+    "label": "Iterate by Reference",
+    "title": "Iterate by Reference",
+    "inputs": ["Collection"],
+    "fragments": ["(",").iter()"]
+  },
+  {
+    "group": "Collections",
+    "label": "Iterate by Value",
+    "title": "Iterate by Value",
+    "inputs": ["Collection"],
+    "fragments": ["(",").into_iter()"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Option · Copied",
+    "title": "Option · Copied",
+    "inputs": ["Option"],
+    "fragments": ["(",").copied()"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Option · Cloned",
+    "title": "Option · Cloned",
+    "inputs": ["Option"],
+    "fragments": ["(",").cloned()"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Option · As Ref",
+    "title": "Option · As Ref",
+    "inputs": ["Option"],
+    "fragments": ["(",").as_ref()"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Result · As Ref",
+    "title": "Result · As Ref",
+    "inputs": ["Result"],
+    "fragments": ["(",").as_ref()"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Option · Value or Default",
+    "title": "Option · Value or Default",
+    "inputs": ["Option","Default"],
+    "fragments": ["(match (",") { Some(value) => value, None => { "," } })"]
+  },
+  {
+    "group": "Option & Result",
+    "label": "Result · Value or Default",
+    "title": "Result · Value or Default",
+    "inputs": ["Result","Default"],
+    "fragments": ["(match (",") { Ok(value) => value, Err(_) => { "," } })"]
+  },
+  {
+    "group": "Collections",
     "label": "Tuple",
     "title": "Tuple",
     "inputs": ["Arg 1", "Arg 2"],

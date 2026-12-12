@@ -1,0 +1,39 @@
+{
+  // Exclude the huge Rust build directory from file watching, search, and explorer.
+  // target/ alone has ~99k files (68GB) and was causing VS Code to consume
+  // excessive CPU and memory. These exclusions stop file watchers, search,
+  // and the explorer from scanning it.
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/.git/objects/**": true,
+    "**/.git/subtree-cache/**": true,
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/.omo/**": true,
+    "**/.serena/**": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/.git": true
+  },
+  "files.exclude": {
+    "**/.git": true,
+    "**/.DS_Store": true,
+    "**/target": true
+  },
+  // Reduce CPU: don't highlight the entire target/ tree in the editor
+  "search.followSymlinks": false,
+  "files.simpleDialog.enable": true,
+  // Rust analyzer: limit its scanning too
+  "rust-analyzer.cargo.buildScripts.enable": true,
+  "rust-analyzer.files.exclude": {
+    "**/target": true
+  },
+  "rust-analyzer.workspace.symbol.scanAllTargets": false,
+  // General performance
+  "editor.largeFileOptimizations": true,
+  "telemetry.telemetryLevel": "off",
+  "python-envs.defaultEnvManager": "ms-python.python:system"
+}

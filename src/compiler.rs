@@ -212,7 +212,7 @@ enum Step {
     EndStatement(usize),
     ElseChain(usize),
     Arm(usize, NodeId, usize),
-    EndArm(usize, bool),
+    EndArm(usize, bool, usize, NodeId, usize),
 }
 
 impl Flow<'_> {
@@ -229,6 +229,7 @@ impl Flow<'_> {
                 Step::Visit(Some(id), depth) => (id, depth),
                 Step::Visit(None, depth) => {
                     if request.is_some()
+                        && !matches!(pending.last(),Some(Step::Visit(Some(_),next)) if *next==depth)
                         && let Some(extension) = self.extension
                     {
                         writeln!(
@@ -261,6 +262,21 @@ impl Flow<'_> {
                     let arm = &self.graph.nodes[&id].match_arms[index];
                     let indent = "    ".repeat(depth);
                     let separator = code_separator(&arm.pattern, &indent, " ");
+                    let checked = syn::parse_str::<syn::ExprMatch>(&format!(
+                        "match () {{ {}{separator}=> () }}",
+                        arm.pattern
+                    ))
+                    .with_context(|| {
+                        format!(
+                            "Invalid pattern or guard on match #{} arm {}",
+                            id.0,
+                            index + 1
+                        )
+                    })?;
+                    anyhow::ensure!(
+                        checked.arms.len() == 1,
+                        "Enter only one pattern per match arm"
+                    );
                     let body = destination(id, index + 1);
                     writeln!(
                         code,
@@ -275,10 +291,18 @@ impl Flow<'_> {
                         }
                     )?;
                     self.record(start..code.len(), id);
-                    pending.extend([Step::EndArm(depth, arm.block), Step::Visit(body, depth + 1)]);
+                    pending.extend([
+                        Step::EndArm(depth, arm.block, code.len(), id, index),
+                        Step::Visit(body, depth + 1),
+                    ]);
                     continue;
                 }
-                Step::EndArm(depth, block) => {
+                Step::EndArm(depth, block, start, id, index) => {
+                    if !block && !code[start..].trim().is_empty() {
+                        syn::parse_str::<syn::Expr>(&code[start..]).with_context(|| {
+                            format!("Match #{} arm {} needs a single expression. Choose Block for statements.", id.0,index+1)
+                        })?;
+                    }
                     writeln!(
                         code,
                         "{}{},",
@@ -313,6 +337,17 @@ impl Flow<'_> {
                     emitter.record_input(pin, code.len(), &value);
                     writeln!(code, "{value});")?;
                 }
+                Kind::Sequence(_) => {
+                    // The work stack is LIFO. Empty outputs do not start new paths.
+                    let before = pending.len();
+                    pending.extend((0..node.pin_count(true)).rev().filter_map(|slot| {
+                        destination(id, slot).map(|next| Step::Visit(Some(next), depth))
+                    }));
+                    if pending.len() == before {
+                        pending.push(Step::Visit(None, depth));
+                    }
+                    continue;
+                }
                 Kind::Branch => {
                     let condition = emitter
                         .connected(Pin { node: id, slot: 1 }, (code, &indent))?
@@ -323,6 +358,7 @@ impl Flow<'_> {
                     emitter.record_input(Pin { node: id, slot: 1 }, code.len(), &condition);
                     writeln!(code, "{condition} {{")?;
                     pending.extend([
+                        Step::Visit(destination(id, 2), depth),
                         Step::End(depth),
                         Step::Visit(destination(id, 1), depth + 1),
                         Step::Else(depth),
@@ -337,7 +373,9 @@ impl Flow<'_> {
                         .with_context(|| format!("Invalid Rust block on node #{}", id.0))?;
                     writeln!(code, "{indent}{{ // Rust block #{}", id.0)?;
                     if let Some(value) = value {
-                        writeln!(code, "{indent}    let input = {value};")?;
+                        write!(code, "{indent}    let input = ")?;
+                        emitter.record_input(Pin { node: id, slot: 1 }, code.len(), &value);
+                        writeln!(code, "{value};")?;
                     }
                     writeln!(code, "{indent}    {}\n{indent}}};", node.value)?;
                 }
@@ -348,6 +386,30 @@ impl Flow<'_> {
                     let invocation = emitter.syntax_expression(id, node)?;
                     emitter.record_children(id, code.len() + indent.len(), &invocation);
                     writeln!(code, "{indent}{invocation}")?;
+                }
+                Kind::SetMembers => {
+                    let target_pin = Pin { node: id, slot: 1 };
+                    let target = emitter
+                        .inline_or_connected(target_pin, (code, &indent))?
+                        .with_context(|| missing_input(node, id, 1))?;
+                    start = code.len();
+                    let target_name = format!("__struct_{}_target", id.0);
+                    write!(code, "{indent}let {target_name} = &mut (",)?;
+                    emitter.record_input(target_pin, code.len(), &target);
+                    writeln!(code, "{target});")?;
+                    for (index, field) in node.struct_fields.iter().enumerate() {
+                        if !field.selected {
+                            continue;
+                        }
+                        let slot = 2 + index;
+                        let value_pin = Pin { node: id, slot };
+                        let value = emitter
+                            .inline_or_connected(value_pin, (code, &indent))?
+                            .with_context(|| missing_input(node, id, slot))?;
+                        write!(code, "{indent}{target_name}.{} = ", field.name)?;
+                        emitter.record_input(value_pin, code.len(), &value);
+                        writeln!(code, "{value};")?;
+                    }
                 }
                 Kind::RustCallExec => {
                     let result = Pin { node: id, slot: 1 };
@@ -371,7 +433,9 @@ impl Flow<'_> {
                         RustAction::FunctionReturn { .. } => {
                             let implicit_tail = self.graph.has_tail_before_return(id);
                             let pin = Pin { node: id, slot: 1 };
-                            if self.inputs.contains_key(&pin) {
+                            if self.inputs.contains_key(&pin)
+                                || node.input_defaults.contains_key(&pin.slot)
+                            {
                                 if implicit_tail {
                                     writeln!(code, "{indent};")?;
                                 }
@@ -526,6 +590,8 @@ impl Flow<'_> {
                     let subject =
                         emitter.inline_or_connected(Pin { node: id, slot: 1 }, (code, &indent))?;
                     let subject = subject.as_deref().unwrap_or(&node.value);
+                    crate::rust_nodes::validate_expression(subject)
+                        .with_context(|| format!("Invalid match input on node #{}", id.0))?;
                     let separator = code_separator(subject, &indent, " ");
                     write!(code, "{indent}match ")?;
                     emitter.record_input(Pin { node: id, slot: 1 }, code.len(), subject);
@@ -647,6 +713,7 @@ impl Flow<'_> {
                 }
                 Kind::Start
                 | Kind::JsonOp(_)
+                | Kind::Select
                 | Kind::Literal
                 | Kind::Unit
                 | Kind::Integer
@@ -664,6 +731,7 @@ impl Flow<'_> {
                 | Kind::RustSyntax
                 | Kind::RustFunctionResult
                 | Kind::Operator(_)
+                | Kind::BreakStruct
                 | Kind::RustCall => anyhow::bail!("Node #{} cannot receive execution", id.0),
             }
             self.record(start..code.len(), id);

@@ -4,7 +4,90 @@ use anyhow::{bail, ensure};
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
 use std::sync::mpsc::TryRecvError;
 
+fn same_file(left: &Path, right: &Path) -> bool {
+    left.canonicalize()
+        .ok()
+        .zip(right.canonicalize().ok())
+        .is_some_and(|(left, right)| left == right)
+}
+
+fn entrypoint_index_for(
+    target_path: &Path,
+    document_path: &Path,
+    runnable_target: bool,
+    source: &str,
+    functions: &project::reverse::Functions,
+) -> Option<usize> {
+    if !runnable_target || !same_file(target_path, document_path) {
+        return None;
+    }
+    let file = syn::parse_file(source).ok()?;
+    let offset = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8()
+        + file.shebang.as_ref().map_or(0, String::len);
+    let name_offset = file.items.iter().find_map(|item| {
+        let syn::Item::Fn(function) = item else {
+            return None;
+        };
+        (function.sig.ident == "main")
+            .then(|| function.sig.ident.span().byte_range().start + offset)
+    })?;
+    functions.items.iter().position(|function| {
+        function.name == "main"
+            && function.owner.is_none()
+            && function.module_path().is_empty()
+            && function.has_body()
+            && function.name_offset == name_offset
+    })
+}
+
 impl Editor {
+    fn target_for_source(&self, path: &Path) -> Option<(usize, usize)> {
+        let project = self.project.as_ref()?;
+        let matches = |package: usize, target: usize| {
+            let item = &project.packages[package].targets[target];
+            item.run_flag().is_some() && same_file(&item.src_path, path)
+        };
+        self.target
+            .filter(|(package, target)| matches(*package, *target))
+            .or_else(|| {
+                project
+                    .packages
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(package, item)| {
+                        item.targets
+                            .iter()
+                            .enumerate()
+                            .map(move |(target, _)| (package, target))
+                    })
+                    .find(|(package, target)| matches(*package, *target))
+            })
+    }
+
+    fn entrypoint_index_for(
+        &self,
+        path: &Path,
+        source: &str,
+        functions: &project::reverse::Functions,
+    ) -> Option<usize> {
+        let (package, target) = self.target?;
+        let target = &self.project.as_ref()?.packages[package].targets[target];
+        entrypoint_index_for(
+            &target.src_path,
+            path,
+            target.run_flag().is_some(),
+            source,
+            functions,
+        )
+    }
+
+    pub(super) fn is_active_entrypoint(&self, index: usize) -> bool {
+        self.document.as_ref().is_some_and(|document| {
+            self.entrypoint_index_for(&document.path, &document.source, &document.functions)
+                == Some(index)
+        })
+    }
+
     pub(super) fn leave_document(&mut self) -> bool {
         if !self.graph_needs_save() {
             return true;
@@ -53,6 +136,9 @@ impl Editor {
     }
 
     pub(super) fn save(&mut self) -> Result<()> {
+        if let Some(doc) = &self.document {
+            doc.check_snapshot()?;
+        }
         self.ensure_json_library()?;
         let signature_changed = self.document.as_ref().is_some_and(|doc| {
             doc.pending_http_output(self.function, &self.graph)
@@ -65,11 +151,13 @@ impl Editor {
                 .get(self.function)
                 .is_some_and(|f| f.has_body())
             {
+                let before = doc.snapshot();
                 doc.save_view(
                     self.function,
                     &self.graph,
                     (self.pan, self.zoom, self.selected),
                 )?;
+                self.edit_history.attach_save(doc.edits_since(before)?);
             }
         } else {
             let path = self
@@ -90,12 +178,54 @@ impl Editor {
         if signature_changed {
             self.refresh_project_symbols();
         }
+        // Keep the analyzer on the exact revision that was just written so a
+        // later rename/hover cannot analyze a stale buffer.
+        if let Some(doc) = &self.document {
+            let _ = self
+                .analyzer
+                .sync(&doc.path, &doc.source, doc.revision().value());
+        }
         self.status = "Saved".into();
         Ok(())
     }
     pub(super) fn save_current(&mut self) {
         let result = self.save();
         self.report(result);
+    }
+
+    pub(super) fn reload_conflict(&mut self) -> Result<()> {
+        let doc = self.document.as_ref().context("No open document")?;
+        ensure!(doc.has_conflict(), "No pending disk conflict");
+        if MessageDialog::new()
+            .set_title("Reload file from disk?")
+            .set_description("Discard unsaved graph edits and undo history for this document? Use Save copy first to keep the current version.")
+            .set_buttons(MessageButtons::YesNo)
+            .show() != MessageDialogResult::Yes {
+            return Ok(());
+        }
+        let fresh = Document::open(&doc.path)?;
+        let index = doc.functions.items.get(self.function).and_then(|current| {
+            let mut candidates = fresh.functions.items.iter().enumerate().filter(|(_, f)|
+                f.name == current.name && f.owner == current.owner && f.module_path() == current.module_path()
+            );
+            let (index, _) = candidates.next()?;
+            candidates.next().is_none().then_some(index)
+        });
+        self.install_document(fresh, index)
+    }
+
+    pub(super) fn copy_conflict(&mut self) -> Result<()> {
+        let doc = self.document.as_ref().context("No open document")?;
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choose a parent folder for the Rust file and its graph copy")
+            .pick_folder()
+        {
+            let path = doc.save_copy(&folder, self.function, &self.graph, (self.pan, self.zoom, self.selected))?;
+            self.status = format!("Saved a separate copy at {}", path.display());
+            self.console.push_str(&format!("\n{}\n", self.status));
+            self.show_tab(Tab::Console);
+        }
+        Ok(())
     }
     pub(super) fn browse(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = rfd::FileDialog::new()
@@ -129,6 +259,7 @@ impl Editor {
             self.files.clear();
             self.tabs.clear();
             self.problems.clear();
+            self.checks = Default::default();
             self.preflight.clear();
             self.analyzer.restart();
             self.calls.clear();
@@ -163,6 +294,7 @@ impl Editor {
         self.last_functions.clear();
         self.navigation.clear();
         self.problems.clear();
+        self.checks = Default::default();
         self.preflight.clear();
         self.libs = Default::default();
         self.console.clear();
@@ -176,6 +308,7 @@ impl Editor {
     }
     pub(super) fn open_source(&mut self, path: &Path, index: Option<usize>) -> Result<()> {
         let path = path.canonicalize()?;
+        let matching_target = self.target_for_source(&path);
         let root = self
             .project
             .as_ref()
@@ -206,16 +339,20 @@ impl Editor {
         if !self.leave_document() {
             return Ok(());
         }
+        if let Some(target) = matching_target {
+            self.target = Some(target);
+        }
         self.install_document(Document::open(&path)?, index)
     }
     pub(super) fn install_document(&mut self, doc: Document, index: Option<usize>) -> Result<()> {
+        let entrypoint = self.entrypoint_index_for(&doc.path, &doc.source, &doc.functions);
         let index = index
             .or_else(|| {
                 self.last_functions
                     .get(&doc.path)
                     .and_then(|name| doc.functions.items.iter().position(|f| &f.name == name))
             })
-            .or_else(|| doc.functions.items.iter().position(|f| f.name == "main"))
+            .or(entrypoint)
             .or_else(|| doc.functions.items.iter().position(|f| f.has_body()))
             .unwrap_or(0);
         let graph = if doc.functions.items.get(index).is_some_and(|f| f.has_body()) {
@@ -223,19 +360,54 @@ impl Editor {
         } else {
             Graph::empty()
         };
+        let module = doc
+            .functions
+            .items
+            .get(index)
+            .map(|function| function.module_path());
+        let constructors: Vec<_> = doc
+            .functions
+            .types
+            .iter()
+            .filter(|definition| Some(definition.scope.as_slice()) == module)
+            .flat_map(|definition| {
+                let derive_default = definition.settings().ok().is_some_and(|settings| {
+                    matches!(
+                        settings.body,
+                        crate::project::custom_types::TypeBody::Structure {
+                            derive_default: true,
+                            ..
+                        }
+                    )
+                });
+                definition
+                    .constructors()
+                    .into_iter()
+                    .map(move |constructor| (constructor, derive_default))
+            })
+            .collect();
         if let Some(f) = doc.functions.items.get(index) {
             self.last_functions.insert(doc.path.clone(), f.name.clone());
         }
         let camera = doc.select_camera(index);
+        if !self.graph_needs_save() && let Some(current) = &self.document {
+            self.graph_histories.park(current, self.function, std::mem::take(&mut self.edit_history));
+        }
+        let history = self.graph_histories.resume(&doc, index);
         self.function = index;
         if !self.tabs.contains(&doc.path) {
             self.tabs.push(doc.path.clone());
         }
-        self.status = format!(
-            "Opened {}",
-            doc.path.file_name().unwrap_or_default().to_string_lossy()
-        );
-        let _ = self.analyzer.sync(&doc.path, &doc.source);
+        self.status = match doc.read_only_reason() {
+            Some(reason) => format!("Read only. {reason}"),
+            None => format!("Opened {}", doc.path.file_name().unwrap_or_default().to_string_lossy()),
+        };
+        let _ = self
+            .analyzer
+            .sync(&doc.path, &doc.source, doc.revision().value());
+        if self.analyzer.busy() {
+            self.analyzer.invalidate();
+        }
         self.file_actions.dismiss();
         self.sidebar.outline_menu = None;
         self.sidebar.selected_folder = None;
@@ -245,6 +417,12 @@ impl Editor {
         self.document = Some(doc);
         self.refresh_project_symbols();
         self.set_graph(graph);
+        if let Some(history) = history {
+            self.edit_history = history;
+        }
+        if super::outline::sync_constructor_nodes(&mut self.graph, &constructors)? {
+            self.changed();
+        }
         if let Some((pan, zoom, selected)) = camera
             && pan.iter().all(|v| v.is_finite())
             && zoom.is_finite()
@@ -339,9 +517,17 @@ impl Editor {
                     self.calls.extend(calls);
                 }
             }
+            if let Some(entrypoint_path) = self
+                .entrypoint_index_for(&doc.path, &doc.source, &doc.functions)
+                .and_then(|index| doc.functions.items[index].local_call())
+                .map(|function| function.path.clone())
+            {
+                self.calls.retain(|call| call.path != entrypoint_path);
+            }
         }
         self.calls.sort_by(|a, b| a.path.cmp(&b.path));
         self.calls.dedup_by(|a, b| a.path == b.path);
+        self.reload_actions();
     }
     pub(super) fn enter_definition(&mut self, id: NodeId) -> bool {
         let result = (|| {
@@ -402,13 +588,17 @@ impl Editor {
                 Document::open(&path).and_then(|doc| self.install_document(doc, Some(idx)));
             if result.is_ok() {
                 self.navigation.pop();
-                self.selected = Some(id)
+                self.selected = self.graph.nodes.contains_key(&id).then_some(id);
+                self.frame_selection();
             }
             self.report(result);
         }
     }
     pub(super) fn refresh_node_issues(&mut self) {
+        self.ownership.clear();
+        self.moved_fields.clear();
         self.node_issues = self.graph.http_issues(&self.handlers).into_iter().collect();
+        self.checks.has_node_errors = !self.node_issues.is_empty();
         let Some(doc) = &self.document else { return };
         if self.problems.is_empty() || self.graph != self.baseline {
             return;
@@ -419,6 +609,13 @@ impl Editor {
         let lines = project::SourceLocation::line_starts(&doc.source);
         let identity = doc.path.canonicalize().unwrap_or_else(|_| doc.path.clone());
         for problem in &self.problems {
+            self.moved_fields.extend(super::ownership::field_moves(problem,doc,&spans,&lines,&self.graph));
+            if let Some(conflict)=super::ownership::Conflict::map(problem,doc,&spans,&lines){
+                for site in &conflict.sites {
+                    self.node_issues.entry(site.id).or_insert_with(||format!("{} · {}",conflict.code,site.label));
+                }
+                self.ownership.push(conflict);
+            }
             if let Some(loc) = &problem.location
                 && loc.matches_file(&doc.path, &identity)
                 && let Some(at) = loc.offset(&doc.source, &lines)
@@ -481,12 +678,25 @@ impl Editor {
     }
     pub(super) fn execute(&mut self, check: bool, cx: &mut Context<Self>) {
         if let Some(job) = &self.job {
+            if check {
+                self.set_status("Wait for Cargo or use Stop before checking again.".into());
+                return;
+            }
             let result = job.stop();
             self.report(result);
             return;
         }
         let result = (|| {
             self.changed();
+            // Rust files imported from disk may already contain a type error.
+            // Allow Cargo to explain it without rewriting an invalid graph.
+            let check_saved = check && self.project.is_some()
+                && self.document.is_some() && !self.graph_needs_save();
+            if !check_saved && let Some(error) = self.checks.local_error.clone() {
+                self.show_tab(Tab::Problems);
+                self.set_status(format!("Graph · {error}"));
+                return Ok(());
+            }
             self.validate_http_workspace()?;
             if !self.preflight.is_empty() {
                 self.show_tab(Tab::Problems);
@@ -497,11 +707,23 @@ impl Editor {
                 return Ok(());
             }
             ensure!(
-                self.graph.http_issues(&self.handlers).is_empty(),
+                check_saved || self.graph.http_issues(&self.handlers).is_empty(),
                 "Resolve graph issues in Problems before building"
             );
+            if check && self.project.is_none() {
+                self.show_tab(Tab::Problems);
+                self.set_status("Graph checked. Open a Cargo project for workspace checks.".into());
+                return Ok(());
+            }
             if self.document.is_some() && self.graph_needs_save() {
                 self.save()?;
+            }
+            // Guarantee the analyzer reflects the saved state before Run/Check,
+            // so subsequent analysis is not stale relative to what Cargo builds.
+            if let Some(doc) = &self.document {
+                let _ = self
+                    .analyzer
+                    .sync(&doc.path, &doc.source, doc.revision().value());
             }
             let job = if let Some(project) = &self.project {
                 let (p, t) = self.target.context("No Cargo target")?;
@@ -529,9 +751,11 @@ impl Editor {
                 )?
             };
             self.problems.clear();
+            self.problem = Default::default();
             self.refresh_node_issues();
             self.console.clear();
             self.show_tab(Tab::Console);
+            self.checks.start(check && self.project.is_some());
             self.job = Some(job);
             self.status = if check {
                 "Checking workspace…"
@@ -542,13 +766,16 @@ impl Editor {
             self.watch_jobs(cx);
             Ok(())
         })();
+        if check && self.project.is_some() && result.is_err() {
+            self.checks.cargo = super::checks::Phase::Failed;
+        }
         self.report(result);
         if !self.preflight.is_empty() || !self.graph.http_issues(&self.handlers).is_empty() {
             self.show_tab(Tab::Problems);
         }
     }
     pub(super) fn poll_jobs(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut dirty = self.poll_libraries() | self.poll_file_actions(cx) | self.poll_analyzer();
+        let mut dirty = self.extract.poll() | self.find.poll() | self.poll_actions() | self.poll_libraries() | self.poll_file_actions(cx) | self.poll_analyzer();
         if let Some(received) = self.standard_loader.as_ref().map(|rx| rx.try_recv()) {
             match received {
                 Ok(result) => {
@@ -591,20 +818,29 @@ impl Editor {
             match job.events.try_recv() {
                 Ok(RunEvent::Output(text)) => self.console.push_str(&text),
                 Ok(RunEvent::Problem(problem)) => {
-                    if !self.problems.contains(&problem) {
-                        self.problems.push(problem);
+                    if self.checks.accepts_results() && !self.problems.contains(&problem) {
+                        self.problems.push(*problem);
                         self.refresh_node_issues();
                     }
                 }
                 Ok(RunEvent::Finished(result)) => {
                     self.job = None;
-                    self.status = result.unwrap_or_else(|e| format!("{e:#}"));
-                    self.console.push_str(&format!("\n{}\n", self.status));
+                    self.checks.finish(result.as_deref().ok());
+                    let outcome = result.unwrap_or_else(|e| format!("{e:#}"));
+                    self.console.push_str(&format!("\n{outcome}\n"));
+                    if self.checks.accepts_results() {
+                        self.status = outcome;
+                    } else {
+                        self.console.push_str("Stale result · source changed during the job.\n");
+                    }
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.job = None;
-                    self.status = "Cargo worker stopped".into();
+                    self.checks.finish(None);
+                    if self.checks.accepts_results() {
+                        self.status = "Cargo worker stopped".into();
+                    }
                 }
             }
             dirty = true;
@@ -614,6 +850,15 @@ impl Editor {
     pub(super) fn finish_form(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let form = self.form.context("No command selected")?;
         let name = self.field.read(cx).value().trim().to_owned();
+        if form == Form::Extract {
+            if !self.extract.busy() {
+                self.extract = Default::default();
+                if let Err(error) = self.begin_extraction(&name,cx) {
+                    self.extract.error = Some(format!("{error:#}"));
+                }
+            }
+            return Ok(());
+        }
         ensure!(!name.is_empty(), "Enter a name");
         if let Form::Project(kind) = form {
             if let Some(parent) = rfd::FileDialog::new()
@@ -687,6 +932,51 @@ impl Editor {
             }
         }
         self.form = None;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod entrypoint_tests {
+    use super::*;
+
+    #[test]
+    fn only_top_level_main_in_runnable_target_file_is_entrypoint() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let target_path = directory.path().join("main.rs");
+        let other_path = directory.path().join("other.rs");
+        std::fs::write(&target_path, "fn main() {}\nfn helper() { fn main() {} }\n")?;
+        std::fs::write(&other_path, "fn main() {}\n")?;
+        let source = std::fs::read_to_string(&target_path)?;
+        let functions = project::reverse::Functions::parse(&source)?;
+
+        assert_eq!(
+            entrypoint_index_for(&target_path, &target_path, true, &source, &functions),
+            Some(0)
+        );
+        assert_eq!(
+            entrypoint_index_for(&target_path, &other_path, true, &source, &functions),
+            None
+        );
+        assert_eq!(
+            entrypoint_index_for(&target_path, &target_path, false, &source, &functions),
+            None
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nested_main_is_not_an_entrypoint() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let target_path = directory.path().join("main.rs");
+        let source = "fn outer() { fn main() {} }\n";
+        std::fs::write(&target_path, source)?;
+        let functions = project::reverse::Functions::parse(source)?;
+
+        assert_eq!(
+            entrypoint_index_for(&target_path, &target_path, true, source, &functions),
+            None
+        );
         Ok(())
     }
 }

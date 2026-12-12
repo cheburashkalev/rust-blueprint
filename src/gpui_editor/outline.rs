@@ -8,7 +8,7 @@ use super::{
 use crate::{
     graph::LocalBinding,
     project::{
-        custom_types::{EnumVariant, TypeBody, TypeField, TypeKind, TypeSettings},
+        custom_types::{EnumVariant, FieldVisibility, TypeBody, TypeField, TypeKind, TypeSettings},
         reverse::{Functions, MemberKind},
     },
 };
@@ -18,10 +18,14 @@ use gpui::{
 };
 
 use super::inspector::{Properties, action, property};
+mod context;
 mod member;
+mod lifetime_fixes;
 mod parameters;
 mod quick;
 mod rename;
+#[cfg(test)] pub(super) use rename::local_offset;
+pub(super) use context::ContextTarget;
 use member::MemberFields;
 pub(super) use quick::InlineName;
 pub(super) use rename::{NameField, RenameTarget, SymbolSelection};
@@ -159,6 +163,7 @@ impl Editor {
         body = body.bg(rgb(0x191a1c)).child(toolbar);
         let mut function_rows = Vec::new();
         let mut local_rows = Vec::new();
+        let selected_local=self.selected_local();
         let mut type_rows = Vec::new();
         let mut values = Vec::new();
         let mut macros = Vec::new();
@@ -231,12 +236,13 @@ impl Editor {
                     cx.notify();
                 },
             ));
+            let row = match caller.and_then(|caller| function.call_from(caller)) {
+                Some(call) => symbol_row(row, Symbol::Call(call)),
+                None => row,
+            };
             function_rows.push(
-                match caller.and_then(|caller| function.call_from(caller)) {
-                    Some(call) => symbol_row(row, Symbol::Call(call)),
-                    None => row,
-                }
-                .into_any_element(),
+                self.context_row(row, super::outline::ContextTarget::Function(index), cx)
+                    .into_any_element(),
             );
         }
         for (&id, node) in &self.graph.nodes {
@@ -262,7 +268,7 @@ impl Editor {
                     "●",
                     caption,
                     0,
-                    self.selected == Some(id),
+                    selected_local == Some(id),
                     0x82c9a0,
                 )
                 .on_click(cx.listener(
@@ -272,11 +278,12 @@ impl Editor {
                         cx.notify();
                     },
                 ));
-                match node.local_binding.as_ref().and_then(Symbol::local) {
+                let row = match node.local_binding.as_ref().and_then(Symbol::local) {
                     Some(symbol) => symbol_row(row, symbol),
                     None => row,
-                }
-                .into_any_element()
+                };
+                self.context_row(row, super::outline::ContextTarget::Local(id), cx)
+                    .into_any_element()
             };
             let picker = self.rust_type_picker(
                 ("outline-local-type", id.0),
@@ -294,7 +301,7 @@ impl Editor {
                 div()
                     .flex()
                     .items_center()
-                    .bg(rgb(if self.selected == Some(id) {
+                    .bg(rgb(if selected_local == Some(id) {
                         0x294b62
                     } else {
                         0x1b2026
@@ -314,6 +321,7 @@ impl Editor {
                 type_rows.push(row.into_any_element());
                 continue;
             }
+            let context_key = key.clone();
             let row = item(
                 ("outline-type", index),
                 "T",
@@ -338,6 +346,14 @@ impl Editor {
                 Some(syntax) => symbol_row(row, Symbol::Constructor(syntax)),
                 None => row,
             };
+            let row = self.context_row(
+                row,
+                super::outline::ContextTarget::Type {
+                    key: context_key,
+                    kind: definition.kind(),
+                },
+                cx,
+            );
             let mut type_line = div()
                 .flex()
                 .items_center()
@@ -396,10 +412,44 @@ impl Editor {
                 Some(symbol) => symbol_row(row, symbol),
                 None => row,
             };
+            let row = self.context_row(
+                row,
+                super::outline::ContextTarget::Member {
+                    key: member.name.clone(),
+                    kind: action,
+                },
+                cx,
+            );
             if member.kind == MemberKind::Macro {
                 macros.push(row.into_any_element())
             } else {
                 values.push(row.into_any_element())
+            }
+        }
+        let mut field_rows = Vec::new();
+        if has_body {
+            for (index, symbol) in self.draggable_fields().into_iter().enumerate() {
+                let Symbol::Field {
+                    name,
+                    write,
+                    receiver_type,
+                    ..
+                } = &symbol
+                else {
+                    continue;
+                };
+                if !matches(name) && !matches(receiver_type) {
+                    continue;
+                }
+                let row = item(
+                    ("outline-field", index),
+                    "◆",
+                    name.clone(),
+                    0,
+                    false,
+                    if write.is_some() { 0x78ceaa } else { 0x9fb9da },
+                );
+                field_rows.push(symbol_row(row, symbol).into_any_element());
             }
         }
         let mut found = false;
@@ -413,6 +463,7 @@ impl Editor {
             ("Macros", macros.len(), macros, Some(AddSymbol::Macro)),
             ("Types", type_rows.len(), type_rows, None),
             ("Constants & statics", values.len(), values, None),
+            ("Fields", field_rows.len(), field_rows, None),
             (
                 "Local variables",
                 local_rows.len(),
@@ -613,9 +664,9 @@ impl Editor {
                         gpui::deferred(
                             gpui::anchored()
                                 .anchor(if align_left {
-                                    gpui::Corner::TopLeft
+                                    gpui::Anchor::TopLeft
                                 } else {
-                                    gpui::Corner::TopRight
+                                    gpui::Anchor::TopRight
                                 })
                                 .child(popup),
                         )
@@ -789,6 +840,7 @@ impl Editor {
                     );
                 }
                 self.parameter_group(&mut form, key, parameters, cx);
+                self.lifetime_fix_rows(&mut form,cx);
                 let group = form.group(collection);
                 let scope = symbol_scope(key);
                 for (index, (name, ty)) in rows.iter().enumerate() {
@@ -826,12 +878,36 @@ impl Editor {
                         },
                     ));
                     let controls = div().flex().gap_1().items_center();
-                    if matches!(settings.body, TypeBody::Structure { .. }) {
+                    if let TypeBody::Structure { .. } = &settings.body {
                         let terms = format!(
                             "Field {} type {} {}",
                             index + 1,
                             name.read(cx).value(),
                             ty.read(cx).value()
+                        );
+                        let TypeBody::Structure { fields, .. } = &settings.body else {
+                            unreachable!("matched Structure above")
+                        };
+                        let visibility = fields[index].visibility;
+                        let visibility = self.select_option(
+                            ("field-visibility", index),
+                            visibility.label(),
+                            FieldVisibility::ALL
+                                .into_iter()
+                                .map(|v| (v.label().to_owned(), v))
+                                .collect(),
+                            cx,
+                            move |editor, visibility, _, cx| {
+                                if let Some(Draft::Type { settings, .. }) =
+                                    &mut editor.panel.outline
+                                    && let TypeBody::Structure { fields, .. } = &mut settings.body
+                                    && let Some(field) = fields.get_mut(index)
+                                {
+                                    field.visibility = visibility;
+                                }
+                                let result = editor.apply_outline(cx);
+                                editor.property_result(result, cx);
+                            },
                         );
                         group.columns(
                             terms,
@@ -844,6 +920,7 @@ impl Editor {
                                     super::picker::TypeScope::Owner(key.clone()),
                                     cx,
                                 )))
+                                .child(div().w(px(70.)).child(visibility))
                                 .child(remove.flex_shrink_0()),
                         );
                     } else {
@@ -1033,7 +1110,9 @@ impl Editor {
                 .count();
             (f.name.clone(), occurrence)
         });
+        let before = document.snapshot();
         save(document, &source)?;
+        let files = document.edits_since(before)?;
         if let Some((name, occurrence)) = current
             && let Some((index, _)) = document
                 .functions
@@ -1046,8 +1125,41 @@ impl Editor {
             self.function = index;
         }
         self.source_view = None;
-        let _ = self.analyzer.sync(&document.path, &document.source);
+        let _ = self.analyzer.sync(
+            &document.path,
+            &document.source,
+            document.revision().value(),
+        );
         self.refresh_calls();
+        self.record_change("Edit declaration", files);
         Ok(())
     }
+}
+
+/// Refresh existing Make nodes from the constructors parsed from the open
+/// Rust file, preserving their graph identity and connections.
+pub(super) fn sync_constructor_nodes(
+    graph: &mut crate::graph::Graph,
+    constructors: &[(crate::graph::RustSyntax, bool)],
+) -> Result<bool> {
+    let mut changed = false;
+    for node in graph.nodes.values_mut() {
+        if node.struct_type.is_empty() || node.kind != crate::graph::Kind::RustSyntax {
+            continue;
+        }
+        let Some(current) = node.syntax.as_ref() else {
+            continue;
+        };
+        let Some(updated) = constructors.iter().find_map(|(candidate, _)| {
+            (candidate.title == current.title && candidate.rust_type == current.rust_type)
+                .then_some(candidate)
+        }) else {
+            continue;
+        };
+        if current != updated {
+            node.syntax = Some(updated.clone());
+            changed = true;
+        }
+    }
+    Ok(changed)
 }

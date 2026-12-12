@@ -1,3 +1,4 @@
+use super::checks::Phase;
 use crate::analyzer::{Position, Session, Snapshot, session::Documents};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use std::{
 pub(super) enum Query {
     Definition,
     Hover,
+    References,
 }
 pub(super) enum Reply {
     Definition {
@@ -19,17 +21,41 @@ pub(super) enum Reply {
         offset: usize,
     },
     Hover(String),
+    References(Vec<ReferenceLocation>),
+}
+
+pub(super) struct ReferenceLocation {
+    pub path: PathBuf,
+    pub offset: usize,
+}
+
+/// A query belongs to a specific document snapshot and byte offset.
+struct Running {
+    receiver: mpsc::Receiver<Result<Reply>>,
+    /// The document revision the query was issued against.
+    revision: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Analyzer {
     session: Option<Session>,
-    pending: Option<mpsc::Receiver<Result<Reply>>>,
+    running: Option<Running>,
+    pub(super) phase: Phase,
+    /// The revision the caller most recently reported for the open document.
+    current_revision: u64,
 }
 
 impl Analyzer {
-    pub(super) fn snapshot(&mut self, path: &Path, source: &str) -> Result<Snapshot> {
-        self.sync(path, source)?;
+    /// Sync the analyzer with `source` at `revision`, then return a snapshot
+    /// stamped with that revision. Callers compare the stamp against the live
+    /// document before using a result.
+    pub(super) fn snapshot(
+        &mut self,
+        path: &Path,
+        source: &str,
+        revision: u64,
+    ) -> Result<Snapshot> {
+        self.sync(path, source, revision)?;
         Ok(self
             .session
             .as_ref()
@@ -37,7 +63,13 @@ impl Analyzer {
             .view
             .clone())
     }
-    pub(super) fn sync(&mut self, path: &Path, source: &str) -> Result<()> {
+    pub(super) fn sync(&mut self, path: &Path, source: &str, revision: u64) -> Result<()> {
+        self.sync_document(path, source, revision).inspect_err(|_| {
+            self.running = None;
+            self.phase = Phase::Failed;
+        })
+    }
+    fn sync_document(&mut self, path: &Path, source: &str, revision: u64) -> Result<()> {
         let path = path.canonicalize()?;
         let cargo = path.ancestors().find(|p| p.join("Cargo.toml").is_file());
         let root = cargo
@@ -52,43 +84,75 @@ impl Analyzer {
         {
             self.session = Some(Session::start_with_wake(root, detached, Arc::new(|| {}))?);
         }
+        self.current_revision = revision;
         let session = self.session.as_mut().context("Missing analyzer session")?;
-        session.sync(Documents::from([(
-            path.clone(),
-            session.view.shared_text(&path, source),
-        )]))?;
+        let changed = session.sync_with_revision(
+            Documents::from([(path.clone(), session.view.shared_text(&path, source))]),
+            revision,
+        )?;
+        if changed && self.phase != Phase::Idle {
+            self.invalidate();
+        }
         Ok(())
     }
 
+    /// Issue a query against the live source. Old offsets cannot be reused after edits.
     pub(super) fn request(
         &mut self,
         path: &Path,
         source: String,
         offset: usize,
         query: Query,
+        revision: u64,
     ) -> Result<()> {
-        let session = self.snapshot(path, &source)?;
+        self.running = None;
+        let session = self.snapshot(path, &source, revision)?;
+        self.phase = Phase::Failed;
         let path = path.canonicalize()?;
-        let (sender, pending) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let worker_path = path;
+        let worker_source = source;
         std::thread::Builder::new()
             .name("gpui-analyzer-query".into())
             .spawn(move || {
-                let _ = sender.send(resolve(&session, &path, &source, offset, query));
+                let _ = sender.send(resolve(
+                    &session,
+                    &worker_path,
+                    &worker_source,
+                    offset,
+                    query,
+                ));
             })?;
-        self.pending = Some(pending);
+        self.running = Some(Running { receiver, revision });
+        self.phase = Phase::Checking;
         Ok(())
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.running.is_some()
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.running = None;
+        self.phase.invalidate();
     }
     pub(super) fn poll(&mut self) -> Option<Result<Reply>> {
-        let result = match self.pending.as_ref()?.try_recv() {
+        let running = self.running.as_ref()?;
+        if running.revision != self.current_revision {
+            self.invalidate();
+            return None;
+        }
+        let result = match running.receiver.try_recv() {
             Ok(reply) => reply,
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!("Analyzer query stopped")),
         };
-        self.pending = None;
+        self.running = None;
+        self.phase = if result.is_ok() {
+            Phase::Passed
+        } else {
+            Phase::Failed
+        };
         Some(result)
     }
 
@@ -99,7 +163,8 @@ impl Analyzer {
     }
 
     pub(super) fn restart(&mut self) {
-        self.pending = None;
+        self.running = None;
+        self.phase = Phase::Idle;
         self.session = None;
     }
 }
@@ -145,7 +210,7 @@ struct Hover {
     contents: Contents,
 }
 
-fn resolve(
+pub(super) fn resolve(
     session: &Snapshot,
     path: &Path,
     source: &str,
@@ -155,8 +220,14 @@ fn resolve(
     let method = match query {
         Query::Definition => "textDocument/definition",
         Query::Hover => "textDocument/hover",
+        Query::References => "textDocument/references",
     };
-    let reply = session.request(path, source, offset, method, serde_json::json!({}))?;
+    let params = if matches!(query, Query::References) {
+        serde_json::json!({"context": {"includeDeclaration": false}})
+    } else {
+        serde_json::json!({})
+    };
+    let reply = session.request(path, source, offset, method, params)?;
     match query {
         Query::Hover => {
             let hover: Option<Hover> = serde_json::from_value(reply)?;
@@ -203,5 +274,56 @@ fn resolve(
                 offset,
             })
         }
+        Query::References => {
+            let locations: Option<Vec<Location>> = serde_json::from_value(reply)?;
+            let mut references = Vec::new();
+            for location in locations.unwrap_or_default() {
+                let target = reqwest::Url::parse(&location.uri)?
+                    .to_file_path()
+                    .map_err(|_| anyhow::anyhow!("Reference is not a local file"))?;
+                let text = if target == path {
+                    source.to_owned()
+                } else if let Some(text) = session.text(&target) {
+                    text.to_owned()
+                } else {
+                    fs::read_to_string(&target)?
+                };
+                let lines = crate::project::SourceLocation::line_starts(&text);
+                let offset = location.range.start.offset(&text, &lines)?;
+                references.push(ReferenceLocation {
+                    path: target.canonicalize().unwrap_or(target),
+                    offset,
+                });
+            }
+            references.sort_by(|a, b| (&a.path, a.offset).cmp(&(&b.path, b.offset)));
+            references.dedup_by(|a, b| a.path == b.path && a.offset == b.offset);
+            Ok(Reply::References(references))
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bp103_old_revision_and_same_revision_edit_drop_late_answers() {
+    for edit in [false, true] {
+        let (sender, receiver) = mpsc::channel();
+        let mut analyzer = Analyzer {
+            current_revision: if edit { 1 } else { 2 },
+            running: Some(Running {
+                receiver,
+                revision: 1,
+            }),
+            phase: Phase::Checking,
+            ..Default::default()
+        };
+        if edit {
+            analyzer.invalidate();
+            assert!(sender.send(Ok(Reply::Hover("old".into()))).is_err());
+        } else {
+            assert!(sender.send(Ok(Reply::Hover("old".into()))).is_ok());
+        }
+        assert!(analyzer.poll().is_none());
+        assert_eq!(analyzer.phase, Phase::Stale);
+        assert!(!analyzer.busy());
     }
 }

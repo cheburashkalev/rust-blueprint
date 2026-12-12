@@ -39,34 +39,76 @@ pub(super) fn arrange(graph: &mut Graph) {
 }
 
 pub(super) fn fit(graph: &Graph, available: [f32; 2]) -> ([f32; 2], f32) {
-    if graph.nodes.is_empty() {
-        return ([0., 0.], 1.);
-    }
+    fit_boxes(
+        graph
+            .nodes
+            .values()
+            .map(|n| (n.position, node_size(n)))
+            .chain(graph.frames.iter().map(|f| (f.position, f.size))),
+        available,
+    )
+    .unwrap_or(([0., 0.], 1.))
+}
+
+pub(super) fn fit_nodes<'a>(
+    nodes: impl Iterator<Item = &'a crate::graph::Node>,
+    available: [f32; 2],
+) -> Option<([f32; 2], f32)> {
+    fit_boxes(nodes.map(|n| (n.position, node_size(n))), available)
+}
+
+pub(super) fn fit_boxes(
+    boxes: impl Iterator<Item = ([f32; 2], [f32; 2])>,
+    available: [f32; 2],
+) -> Option<([f32; 2], f32)> {
     let mut min = [f32::INFINITY; 2];
     let mut max = [f32::NEG_INFINITY; 2];
-    for node in graph.nodes.values() {
-        let size = node_size(node);
+    for (position, size) in boxes {
         for axis in 0..2 {
-            min[axis] = min[axis].min(node.position[axis]);
-            max[axis] = max[axis].max(node.position[axis] + size[axis]);
+            min[axis] = min[axis].min(position[axis]);
+            max[axis] = max[axis].max(position[axis] + size[axis]);
         }
+    }
+    if !min[0].is_finite() {
+        return None;
     }
     let width = (max[0] - min[0]).max(1.);
     let height = (max[1] - min[1]).max(1.);
     let zoom = (((available[0] - 64.).max(1.) / width).min((available[1] - 64.).max(1.) / height))
         .clamp(0.1, 1.);
-    (
+    Some((
         [
             (available[0] - width * zoom) * 0.5 - min[0] * zoom,
             (available[1] - height * zoom) * 0.5 - min[1] * zoom,
         ],
         zoom,
-    )
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn framing_only_selected_nodes_ignores_distant_cards() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        let mut graph = Graph::demo();
+        graph
+            .nodes
+            .get_mut(&NodeId(0))
+            .context("demo entry")?
+            .position = [-5000., -5000.];
+        let size = [1024., 768.];
+        let node = &graph.nodes[&NodeId(1)];
+        let (pan, zoom) = fit_nodes(std::iter::once(node), size).context("one selected node")?;
+        assert!(zoom > fit(&graph, size).1);
+        for axis in 0..2 {
+            let center = node.position[axis] + node_size(node)[axis] * 0.5;
+            assert_eq!(center * zoom + pan[axis], size[axis] * 0.5);
+        }
+        assert!(fit_nodes(std::iter::empty(), size).is_none());
+        Ok(())
+    }
 
     #[test]
     fn fit_includes_nodes_above_and_left_of_origin() {

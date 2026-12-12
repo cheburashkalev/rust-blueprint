@@ -80,8 +80,12 @@ fn imported_formatting_arguments_keep_their_order_and_trivia_after_edits() -> Re
         r#"println!["{} {} {named}", /* first */ 11, /* second */ 22, named = 33, /* tail */];"#
     ));
 
+    let named = *graph.links.iter().find(|l| l.to.node == call && l.to.slot == 4).context("Missing named argument")?;
+    graph.set_route(named, vec![[15., 22.]])?;
     graph.edit_arguments(call, ArgumentEdit::Remove(1))?;
+    assert_eq!(graph.routes[0].link.to.slot, 3);
     graph.edit_arguments(call, ArgumentEdit::Add)?;
+    assert_eq!(graph.route_points(named), &[[15., 22.]]);
     let number = graph.add(Kind::Integer, [0.0, 0.0])?;
     graph
         .nodes
@@ -222,7 +226,10 @@ fn switching_a_nested_call_to_exec_and_back_keeps_its_arguments_and_result() -> 
         .context("Missing argument")?
         .from;
 
+    let data = Link { from: argument, to: pin(result, 0) };
+    graph.set_route(data, vec![[50., 24.]])?;
     graph.switch_call_mode(result)?;
+    assert_eq!(graph.routes[0].link.to, pin(result, 1));
     assert_eq!(graph.nodes[&result].kind, Kind::RustCallExec);
     assert_eq!(
         graph.nodes[&result].pin(0, false),
@@ -245,6 +252,7 @@ fn switching_a_nested_call_to_exec_and_back_keeps_its_arguments_and_result() -> 
     );
 
     graph.switch_call_mode(result)?;
+    assert_eq!(graph.route_points(data), &[[50., 24.]]);
     assert_eq!(graph.nodes[&result].kind, Kind::RustFunctionResult);
     assert_eq!(
         main.replace_body(source, &graph)?,
@@ -582,67 +590,6 @@ fn imported_loop_conditions_assignments_and_bindings_are_editable_graph_parts() 
     let output = super::super::run_program(&updated, &graph.cargo)?;
     assert!(output.lines().any(|line| line == "3 3"), "{output}");
 
-    #[cfg(not(feature = "gpui-ui"))]
-    {
-        use eframe::egui;
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1440.0, 900.0),
-            )),
-            ..Default::default()
-        };
-        let mut canvas = crate::canvas::Canvas::arrange_imported(&mut graph);
-        canvas.fit_graph();
-        let mut drawn = Ok(());
-        let frame = ctx.run(input, |ctx| {
-            drawn = egui::CentralPanel::default()
-                .show(ctx, |ui| {
-                    canvas
-                        .show(
-                            ui,
-                            &mut graph,
-                            Default::default(),
-                            "main",
-                            &Default::default(),
-                            &Default::default(),
-                        )
-                        .1
-                })
-                .inner;
-        });
-        drawn?;
-        let labels: std::collections::BTreeSet<_> = frame
-            .shapes
-            .iter()
-            .filter_map(|shape| {
-                if let egui::Shape::Text(text) = &shape.shape {
-                    Some(text.galley.text())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for label in [
-            "While",
-            "Condition",
-            "Target",
-            "+=",
-            "y",
-            "For",
-            "Iterable",
-            "Loop",
-        ] {
-            assert!(labels.contains(label), "Missing canvas label {label:?}");
-        }
-        for raw in ["let mut y", "while y <", "cells[y] +=", "y +="] {
-            assert!(
-                !labels.iter().any(|label| label.starts_with(raw)),
-                "Raw syntax on canvas: {raw}"
-            );
-        }
-    }
     Ok(())
 }
 #[test]

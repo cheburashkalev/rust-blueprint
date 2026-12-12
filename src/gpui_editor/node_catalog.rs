@@ -6,6 +6,18 @@ use crate::{
 use anyhow::{Context as _, Result};
 use std::collections::BTreeSet;
 
+const HTTP_ACTIONS: [HttpAction; 6] = [
+    HttpAction::CreateServer,
+    HttpAction::AddRoute(HttpMethod::Get),
+    HttpAction::Serve,
+    HttpAction::ReadJson,
+    HttpAction::MakeJson,
+    HttpAction::Respond(ResponseFormat::Json),
+];
+#[cfg(test)]
+#[path = "catalog_matrix.rs"]
+mod matrix;
+
 pub(super) struct NodeAction {
     pub category: String,
     pub title: String,
@@ -99,14 +111,7 @@ fn blueprint_symbols(
 impl Editor {
     pub(super) fn node_catalog(&self) -> Result<Vec<NodeAction>> {
         let mut nodes = blueprint_symbols(&self.graph, self.document.as_ref(), self.function)?;
-        for action in [
-            HttpAction::CreateServer,
-            HttpAction::AddRoute(HttpMethod::Get),
-            HttpAction::Serve,
-            HttpAction::ReadJson,
-            HttpAction::MakeJson,
-            HttpAction::Respond(ResponseFormat::Json),
-        ] {
+        for action in HTTP_ACTIONS {
             let kind = Kind::HttpAction(action);
             nodes.push(NodeAction::new(
                 "HTTP API",
@@ -131,7 +136,12 @@ impl Editor {
                     continue;
                 }
                 let tag = if kind == Kind::Println { "macro" } else { tag };
-                nodes.push(NodeAction::new(group, kind.name(), tag, Node::new(kind)));
+                nodes.push(NodeAction::new(
+                    group,
+                    kind.name(),
+                    tag,
+                    Node::palette(kind),
+                ));
             }
         }
         for template in NODE_TEMPLATES

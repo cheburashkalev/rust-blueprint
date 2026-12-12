@@ -2,11 +2,96 @@ use std::borrow::Cow;
 
 use anyhow::{Result, ensure};
 
-use super::{Graph, Kind, Link, Node, NodeId, Operator, Signal};
+use super::{Graph, Kind, Link, Node, NodeId, Operator, Pin, Signal};
 use crate::rust_nodes::RustFunction;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinFit {
+    Direct,
+    Unknown,
+    NumericAdapter,
+    Forbidden,
+}
+
+impl PinFit {
+    fn can_wire(self) -> bool {
+        matches!(self, Self::Direct | Self::Unknown)
+    }
+}
+
 impl Node {
+    pub(super) fn shift_defaults(&mut self, at: usize, inserting: bool) {
+        self.input_defaults = std::mem::take(&mut self.input_defaults)
+            .into_iter()
+            .filter_map(|(slot, text)| {
+                if slot < at {
+                    Some((slot, text))
+                } else if inserting {
+                    Some((slot + 1, text))
+                } else if slot == at {
+                    None
+                } else {
+                    Some((slot - 1, text))
+                }
+            })
+            .collect();
+    }
+    pub fn input_type(&self, slot: usize) -> Option<&str> {
+        let input = input_on_node(self, slot)?;
+        if input.receiver
+            || input.signal == Signal::Flow
+            || (input.name == "Target" && self.syntax.is_some())
+        {
+            return None;
+        }
+        input
+            .ty
+            .filter(|ty| !ty.is_empty())
+            .or_else(|| input.signal.rust_type())
+    }
+
+    pub fn default_at(&self, slot: usize) -> Option<&str> {
+        if let Some(arg) = self.function.as_ref().and_then(|f| {
+            f.parameters
+                .get(slot.checked_sub(self.kind.inputs().len())?)
+        }) {
+            return (!arg.value.is_empty()).then_some(arg.value.as_str());
+        }
+        self.input_defaults.get(&slot).map(String::as_str)
+    }
+
+    pub fn set_default(&mut self, slot: usize, value: Option<String>) -> Result<()> {
+        ensure!(
+            self.pin(slot, false)
+                .is_some_and(|(_, s)| s != Signal::Flow),
+            "Missing value pin"
+        );
+        ensure!(
+            self.pin(slot, false)
+                .is_none_or(|(name, _)| name != "Target" || self.syntax.is_none()),
+            "A field target requires a receiver"
+        );
+        if let Some(text) = &value {
+            crate::rust_nodes::validate_expression(text)?;
+        }
+        if let Some(arg) = self.function.as_mut().and_then(|f| {
+            f.parameters
+                .get_mut(slot.checked_sub(self.kind.inputs().len())?)
+        }) {
+            ensure!(arg.name != "self", "Cannot replace the receiver");
+            arg.value = value.unwrap_or_default();
+        } else if let Some(text) = value {
+            self.input_defaults.insert(slot, text);
+        } else {
+            self.input_defaults.remove(&slot);
+        }
+        Ok(())
+    }
+
     pub fn display_name(&self) -> Cow<'_, str> {
+        if matches!(self.kind, Kind::BreakStruct | Kind::SetMembers) && !self.value.is_empty() {
+            return Cow::Owned(format!("{} · {}", self.kind.name(), self.value));
+        }
         if self.kind == Kind::RustLet
             && let Some(super::LocalBinding::Named { name, .. }) = &self.local_binding
         {
@@ -27,6 +112,12 @@ impl Node {
     }
 
     pub fn pin_count(&self, output: bool) -> usize {
+        if self.kind == Kind::BreakStruct {
+            return if output { self.struct_fields.len() } else { 1 };
+        }
+        if self.kind == Kind::SetMembers && !output {
+            return 2 + self.struct_fields.len();
+        }
         if output && self.kind == Kind::Start {
             return 1 + self.entry_inputs.len();
         }
@@ -54,6 +145,25 @@ impl Node {
     }
 
     pub fn pin(&self, slot: usize, output: bool) -> Option<(&str, Signal)> {
+        if self.kind == Kind::BreakStruct && output {
+            let field = self.struct_fields.get(slot)?;
+            return Some((&field.name, rust_signal(&field.rust_type)));
+        }
+        if self.kind == Kind::BreakStruct && !output && slot == 0 {
+            return Some(("Struct", rust_signal(&self.struct_type)));
+        }
+        if self.kind == Kind::SetMembers && !output {
+            if slot == 1 {
+                return Some(("Target", rust_signal(&self.struct_type)));
+            }
+            if slot >= 2 {
+                let field = self.struct_fields.get(slot - 2)?;
+                if !field.selected {
+                    return None;
+                }
+                return Some((&field.name, rust_signal(&field.rust_type)));
+            }
+        }
         if !output && slot == 1 && !self.return_type.is_empty() {
             return Some((&self.return_type, rust_signal(&self.return_type)));
         }
@@ -84,7 +194,9 @@ impl Node {
             && let Some(slot) = slot.checked_sub(self.kind.inputs().len())
         {
             return syntax.inputs.get(slot).map(|name| {
-                let signal = if self.kind == Kind::VariableSet {
+                let signal = if slot == 0 && name == "Target" && !self.struct_type.is_empty() {
+                    rust_signal(&self.struct_type)
+                } else if self.kind == Kind::VariableSet {
                     syntax
                         .rust_type
                         .as_deref()
@@ -137,7 +249,7 @@ impl Node {
     }
 }
 
-fn rust_signal(ty: &str) -> Signal {
+pub(super) fn rust_signal(ty: &str) -> Signal {
     match ty {
         "bool" => Signal::Bool,
         "i64" => Signal::Int,
@@ -158,6 +270,11 @@ impl Graph {
         ensure!(
             previous.is_unary() == operator.is_unary(),
             "Operator arity must stay the same"
+        );
+        ensure!(
+            node.input_defaults.is_empty()
+                || node.kind.inputs() == Kind::Operator(operator).inputs(),
+            "Clear input literals before changing the operator input types"
         );
         node.kind = Kind::Operator(operator);
         let result = self
@@ -183,22 +300,60 @@ impl Graph {
 
     pub fn check_link(&self, link: Link) -> Result<Signal> {
         self.check_link_with_hint(link, None)
+            .map(|(signal, _)| signal)
+    }
+
+    /// Find an output on `source` that can feed the selected input pin.
+    pub fn output_slot_to(&self, target: Pin, source: &Node) -> Option<usize> {
+        let input = self
+            .nodes
+            .get(&target.node)
+            .and_then(|node| input_on_node(node, target.slot))?;
+        (0..source.pin_count(true))
+            .filter_map(|slot| {
+                let output = OutputType::from_node(source, slot)?;
+                let fit = output.fit_on(input, &self.nodes[&target.node], target.slot);
+                fit.can_wire().then_some((fit == PinFit::Unknown, slot))
+            })
+            .min()
+            .map(|(_, slot)| slot)
     }
 
     pub(super) fn check_link_with_hint(
         &self,
         link: Link,
         inferred: Option<&str>,
-    ) -> Result<Signal> {
+    ) -> Result<(Signal, PinFit)> {
         let (output, input) = self.link_types(link)?;
         let output = output.with_inferred_type(inferred);
+        let mut fit = output.fit_on(input, &self.nodes[&link.to.node], link.to.slot);
+        // Handle descriptive type parameters on a generic return value.
+        if fit == PinFit::Forbidden
+            && output.signal.connects_to(input.signal)
+            && let Some(ty) = input.ty
+            && super::inference::generic_type(&self.nodes[&link.from.node], output.label)
+            && super::inference::compatible_patterns(
+                &self.nodes[&link.from.node],
+                output.label,
+                &self.nodes[&link.to.node],
+                ty,
+            )
+        {
+            fit = PinFit::Direct;
+        }
         ensure!(
-            output.accepts(input),
+            fit != PinFit::NumericAdapter,
+            "Explicit numeric conversion required: {} to {}",
+            output.label,
+            input.ty.unwrap_or(input.name)
+        );
+        ensure!(
+            fit.can_wire(),
             "Incompatible pins: {} to {}",
             output.label,
             input.ty.unwrap_or(input.name)
         );
-        Ok(output.signal)
+        Ok((output.signal, fit))
     }
 
     fn link_types(&self, link: Link) -> Result<(OutputType<'_>, InputType<'_>)> {
@@ -210,20 +365,9 @@ impl Graph {
             .nodes
             .get(&link.to.node)
             .and_then(|node| input_on_node(node, link.to.slot));
-        let (Some(mut output), Some(input)) = (output, input) else {
+        let (Some(output), Some(input)) = (output, input) else {
             anyhow::bail!("Connection references a missing pin");
         };
-        if link.to.slot == 1
-            && self
-                .nodes
-                .get(&link.to.node)
-                .is_some_and(|node| !node.return_type.is_empty())
-            && output.parsed.is_none()
-            && primitive_number(output.label)
-            && input.ty.is_some_and(primitive_number)
-        {
-            output.parsed = syn::parse_str(output.label).ok();
-        }
         Ok((output, input))
     }
 }
@@ -294,6 +438,18 @@ pub struct OutputType<'a> {
 }
 
 impl<'a> OutputType<'a> {
+    pub fn resolved(label: &'a str) -> Option<Self> {
+        Some(Self {
+            label,
+            signal: rust_signal(label),
+            parsed: Some(syn::parse_str(label).ok()?),
+        })
+    }
+
+    pub(super) fn declared_type(&self) -> Option<&str> {
+        self.parsed.as_ref().map(|_| self.label)
+    }
+
     pub fn with_inferred_type(mut self, hint: Option<&'a str>) -> Self {
         if self.parsed.is_none()
             && self.signal == Signal::Rust
@@ -314,6 +470,15 @@ impl<'a> OutputType<'a> {
     }
 
     pub fn from_node(node: &'a Node, slot: usize) -> Option<Self> {
+        if node.kind == Kind::BreakStruct {
+            let field = node.struct_fields.get(slot)?;
+            let parsed = syn::parse_str(&field.rust_type).ok();
+            return Some(Self {
+                label: &field.rust_type,
+                signal: rust_signal(&field.rust_type),
+                parsed,
+            });
+        }
         let (label, signal) = node.pin(slot, true)?;
         if signal == Signal::Flow {
             return Some(Self {
@@ -342,7 +507,7 @@ impl<'a> OutputType<'a> {
                     ),
                     0,
                 ) => Some("String"),
-                _ => signal.rust_type(),
+                _ => literal_type(node).or_else(|| signal.rust_type()),
             })
             .or_else(|| matches!(node.kind, Kind::Variant(_) | Kind::Unit).then_some(label));
         let parsed = if node.entry_input(slot).is_some() && signal == Signal::Rust {
@@ -371,13 +536,92 @@ impl<'a> OutputType<'a> {
     }
 
     pub fn input_on<'b>(&self, node: &'b Node) -> Option<(usize, &'b str)> {
-        (0..node.pin_count(false)).find_map(|slot| {
-            let input = input_on_node(node, slot)?;
-            self.accepts(input).then_some((slot, input.name))
-        })
+        (0..node.pin_count(false))
+            .filter_map(|slot| {
+                let input = input_on_node(node, slot)?;
+                let fit = self.fit_on(input, node, slot);
+                fit.can_wire()
+                    .then_some((slot, input.name, fit == PinFit::Unknown))
+            })
+            .min_by_key(|(slot, _, unknown)| (*unknown, *slot))
+            .map(|(slot, name, _)| (slot, name))
+    }
+
+    fn fit_on(&self, input: InputType<'_>, node: &Node, slot: usize) -> PinFit {
+        if slot == 1
+            && !node.return_type.is_empty()
+            && self.parsed.is_none()
+            && primitive_number(self.label)
+            && input.ty.is_some_and(primitive_number)
+        {
+            return OutputType {
+                label: self.label,
+                signal: self.signal,
+                parsed: syn::parse_str(self.label).ok(),
+            }
+            .fit(input);
+        }
+        let fit = self.fit(input);
+        if fit == PinFit::Forbidden
+            && self.signal.connects_to(input.signal)
+            && input
+                .ty
+                .is_some_and(|ty| super::inference::generic_type(node, ty))
+            && let Some(ty) = input.ty
+            && let Some(source) = &self.parsed
+            && super::inference::accepts_generic(node, ty, source)
+        {
+            return PinFit::Direct;
+        }
+        fit
+    }
+
+    pub fn unresolved_on(&self, node: &Node, slot: usize) -> bool {
+        input_on_node(node, slot)
+            .is_some_and(|input| self.fit_on(input, node, slot) == PinFit::Unknown)
+    }
+
+    pub fn receiver_matches(ty: &str, owner: &str) -> bool {
+        let (Ok(mut source), Ok(target)) = (
+            syn::parse_str::<syn::Type>(ty),
+            syn::parse_str::<syn::Type>(owner),
+        ) else {
+            return true;
+        };
+        while let syn::Type::Reference(r) = source {
+            source = *r.elem;
+        }
+        super::types::compatible(&source, &target, true)
+    }
+
+    pub fn accepts_slot(&self, node: &Node, slot: usize) -> bool {
+        input_on_node(node, slot).is_some_and(|input| self.fit_on(input, node, slot).can_wire())
     }
 
     fn accepts(&self, target: InputType<'_>) -> bool {
+        self.fit(target).can_wire()
+    }
+
+    fn fit(&self, target: InputType<'_>) -> PinFit {
+        if !self.matches_type(target) {
+            return if primitive_number(self.label) && target.ty.is_some_and(primitive_number) {
+                PinFit::NumericAdapter
+            } else {
+                PinFit::Forbidden
+            };
+        }
+        if (matches!(self.signal, Signal::Rust | Signal::Value) && self.parsed.is_none())
+            || (target.signal == Signal::Rust && target.ty.is_none())
+            || matches!(self.parsed, Some(syn::Type::Infer(_)))
+            || target.ty == Some("_")
+        {
+            PinFit::Unknown
+        } else {
+            PinFit::Direct
+        }
+    }
+
+    fn matches_type(&self, target: InputType<'_>) -> bool {
         if target.ty == Some("impl AsRef<str>") {
             if self.signal == Signal::Text {
                 return true;
@@ -412,6 +656,43 @@ impl<'a> OutputType<'a> {
     }
 }
 
+/// Infer literals whose type is explicit or unambiguous. Unsuffixed numbers
+/// remain unconstrained so Rust can infer them from their destination.
+fn literal_type(node: &Node) -> Option<&'static str> {
+    if node.kind != Kind::Literal {
+        return None;
+    }
+    let literal = syn::parse_str::<syn::Lit>(&node.value).ok()?;
+    Some(match literal {
+        syn::Lit::Bool(_) => "bool",
+        syn::Lit::Char(_) => "char",
+        syn::Lit::Byte(_) => "u8",
+        syn::Lit::Str(_) => "&'static str",
+        syn::Lit::ByteStr(_) => "&'static [u8]",
+        syn::Lit::Int(value) => match value.suffix() {
+            "i8" => "i8",
+            "i16" => "i16",
+            "i32" => "i32",
+            "i64" => "i64",
+            "i128" => "i128",
+            "isize" => "isize",
+            "u8" => "u8",
+            "u16" => "u16",
+            "u32" => "u32",
+            "u64" => "u64",
+            "u128" => "u128",
+            "usize" => "usize",
+            _ => return None,
+        },
+        syn::Lit::Float(value) => match value.suffix() {
+            "f32" => "f32",
+            "f64" => "f64",
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct InputType<'a> {
     name: &'a str,
@@ -421,12 +702,50 @@ struct InputType<'a> {
 }
 
 fn input_on_node(node: &Node, slot: usize) -> Option<InputType<'_>> {
+    if node.kind == Kind::BreakStruct && slot == 0 {
+        return Some(InputType {
+            name: "Struct",
+            signal: rust_signal(&node.struct_type),
+            ty: Some(&node.struct_type),
+            receiver: false,
+        });
+    }
+    if node.kind == Kind::SetMembers {
+        if slot == 1 {
+            return Some(InputType {
+                name: "Target",
+                signal: rust_signal(&node.struct_type),
+                ty: Some(&node.struct_type),
+                receiver: false,
+            });
+        }
+        if slot >= 2 {
+            let field = node.struct_fields.get(slot - 2)?;
+            if !field.selected {
+                return None;
+            }
+            return Some(InputType {
+                name: &field.name,
+                signal: rust_signal(&field.rust_type),
+                ty: Some(&field.rust_type),
+                receiver: false,
+            });
+        }
+    }
     if !node.return_type.is_empty()
         || node.has_json_fields(false)
         || node.syntax.is_some()
         || node.local_binding.is_some()
     {
         let (name, signal) = node.pin(slot, false)?;
+        if name == "Target" && slot == node.kind.inputs().len() && !node.struct_type.is_empty() {
+            return Some(InputType {
+                name,
+                signal,
+                ty: Some(&node.struct_type),
+                receiver: true,
+            });
+        }
         Some(InputType {
             name,
             signal,
@@ -501,6 +820,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn field_menu_checks_the_receiver_separately_from_the_field_value() -> Result<()> {
+        let mut graph = Graph::demo();
+        let mut source = Node::field_get("customer", "&Customer");
+        source.struct_type = "Order".into();
+        let from = graph.place(source, [0., 0.])?;
+        for mut node in [
+            Node::field_get("active", "bool"),
+            Node::field_set("active", "bool"),
+        ] {
+            node.struct_type = "Customer".into();
+            let slot = node.kind.inputs().len();
+            let output =
+                OutputType::from_node(&graph.nodes[&from], 0).context("missing receiver")?;
+            assert!(output.accepts_slot(&node, slot));
+            assert!(!output.accepts_slot(&node, slot + 1));
+            let to = graph.place(node, [0., 0.])?;
+            graph.connect(Link {
+                from: Pin {
+                    node: from,
+                    slot: 0,
+                },
+                to: Pin { node: to, slot },
+            })?;
+        }
+        graph.validate_saved()
+    }
+
+    #[test]
     fn picker_respects_execution_and_finds_later_rust_arguments() -> Result<()> {
         let graph = Graph::demo();
         let integer = graph
@@ -523,6 +870,31 @@ mod tests {
             Some((1, "delta"))
         );
         assert_eq!(output.input_slot(Kind::RustCall, Some(unsigned)), None);
+        let unsigned_arg = input_at(Kind::RustCall, Some(unsigned), 0).context("missing number")?;
+        assert_eq!(output.fit(unsigned_arg), PinFit::NumericAdapter);
+        let unknown = OutputType {
+            label: "_",
+            signal: Signal::Rust,
+            parsed: None,
+        };
+        assert_eq!(unknown.fit(unsigned_arg), PinFit::Unknown);
+        let mut candidate = graph.clone();
+        let id = candidate.place(Node::call(unsigned.clone()), [0., 0.])?;
+        let conversion = Link {
+            from: graph.links[1].from,
+            to: Pin {
+                node: id,
+                slot: Kind::RustCallExec.inputs().len(),
+            },
+        };
+        let before = candidate.clone();
+        assert!(
+            candidate
+                .connect(conversion)
+                .is_err_and(|e| e.to_string().contains("numeric conversion"))
+        );
+        assert_eq!(candidate, before);
+        assert_eq!(candidate.output_slot_to(conversion.to, integer), None);
         assert_eq!(output.input_slot(Kind::Print, None), Some((1, "Value")));
         assert_eq!(output.input_slot(Kind::Branch, None), None);
 
@@ -541,6 +913,38 @@ mod tests {
             output.input_slot(Kind::RustCallExec, Some(offset)),
             Some((2, "delta"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_checks_cycles_stale_endpoints_and_flow_before_replacing() -> Result<()> {
+        let mut graph = Graph::demo();
+        let flow = graph.links[0];
+        let sum = graph.links[3];
+        let input = graph.links[1];
+        let print = graph.add(Kind::Print, [800., 100.])?;
+        let another = Link {
+            from: flow.from,
+            to: Pin {
+                node: print,
+                slot: 0,
+            },
+        };
+        let cycle = Link {
+            from: sum.from,
+            to: input.to,
+        };
+        let original = graph.clone();
+        assert!(graph.connection_plan(cycle, None, Some(sum)).is_err());
+        assert!(graph.connection_plan(another, None, Some(input)).is_err());
+        assert!(graph.connection_plan(flow, None, Some(another)).is_err());
+        assert_eq!(graph, original);
+        let planned = graph.connection_plan(another, None, Some(flow))?;
+        assert_eq!(graph, original);
+        assert!(planned.contains(&another) && !planned.contains(&flow));
+        assert_eq!(planned.len(), original.links.len());
+        graph.links = planned;
+        graph.validate_saved()?;
         Ok(())
     }
 

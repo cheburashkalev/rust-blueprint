@@ -25,12 +25,7 @@ impl Editor {
         if self.libs.query.is_none() {
             self.libs.query = Some(cx.new(|cx| TextInput::new("", cx)));
         }
-        let mut panel = div()
-            .id("libraries-panel")
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut panel = div().id("libraries-panel").p_3().flex().flex_col().gap_2();
         let Some(manifest) = &self.libs.manifest else {
             return panel.child("Open a Cargo project to manage dependencies");
         };

@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use super::{CompilerExtension, NodeSpans, missing_input};
 use crate::{
-    graph::{Graph, HttpAction, Kind, Node, NodeId, Pin, Variant},
+    graph::{CallEvaluation, Graph, HttpAction, Kind, Node, NodeId, Pin, Variant},
     rust_nodes::validate_expression,
 };
 
@@ -44,9 +44,19 @@ impl<'a> Values<'a> {
         }
     }
 
+    // Function calls already read Parameter::value in call_expression.
+    fn fallback(&self, pin: Pin) -> Option<String> {
+        self.graph
+            .nodes
+            .get(&pin.node)?
+            .input_defaults
+            .get(&pin.slot)
+            .cloned()
+    }
+
     pub fn connected(&mut self, pin: Pin, target: (&mut String, &str)) -> Result<Option<String>> {
         let Some(&root) = self.inputs.get(&pin) else {
-            return Ok(None);
+            return Ok(self.fallback(pin));
         };
         let (code, indent) = target;
         let mut pending = vec![(root, false)];
@@ -58,9 +68,22 @@ impl<'a> Values<'a> {
             let node = self.graph.nodes.get(&id).context("Missing value node")?;
             if node.entry_input(pin.slot).is_some()
                 || node.kind == Kind::Unit
-                || matches!(node.kind, Kind::RustCallExec | Kind::RustFunctionResult)
+                || matches!(
+                    node.call_evaluation(),
+                    Some(CallEvaluation::OnExec | CallEvaluation::PerUse)
+                )
                 || matches!(node.kind, Kind::HttpAction(action) if action != HttpAction::MakeJson)
             {
+                continue;
+            }
+            if node.kind == Kind::BreakStruct {
+                // A projection is a Rust place. Keep the receiver in place and never
+                // materialize unused siblings (which may not implement Copy).
+                if let Some(&source) = self.inputs.get(&Pin { node: id, slot: 0 })
+                    && !is_projection_place(&self.graph.nodes[&source.node])
+                {
+                    pending.push((source, false));
+                }
                 continue;
             }
             if ready {
@@ -73,7 +96,10 @@ impl<'a> Values<'a> {
                 self.emitted.insert(id);
             } else {
                 pending.push((pin, true));
-                let count = if matches!(node.kind, Kind::RustSyntax | Kind::Operator(_)) {
+                let count = if matches!(
+                    node.kind,
+                    Kind::Select | Kind::RustSyntax | Kind::Operator(_)
+                ) {
                     0
                 } else {
                     self.extension
@@ -145,6 +171,23 @@ impl<'a> Values<'a> {
         {
             return Ok(format!("v{}.{}", pin.node.0, pin.slot));
         }
+        if node.kind == Kind::BreakStruct {
+            return self.expression_with(pin, node, |slot| {
+                let input = Pin {
+                    node: pin.node,
+                    slot,
+                };
+                if self
+                    .inputs
+                    .get(&input)
+                    .is_some_and(|p| is_projection_place(&self.graph.nodes[&p.node]))
+                {
+                    self.inline_input(input)
+                } else {
+                    self.input(input)
+                }
+            });
+        }
         if node.kind == Kind::HttpAction(HttpAction::ReadJson) {
             return Ok(format!("v{}_{}", pin.node.0, pin.slot));
         }
@@ -154,7 +197,7 @@ impl<'a> Values<'a> {
         if node.kind == Kind::Unit {
             return Ok("()".into());
         }
-        if node.kind == Kind::RustFunctionResult {
+        if node.call_evaluation() == Some(CallEvaluation::PerUse) {
             return self.inline_value(pin);
         }
         Ok(self.extension.map_or_else(
@@ -164,17 +207,17 @@ impl<'a> Values<'a> {
     }
 
     pub fn input(&self, pin: Pin) -> Result<Option<String>> {
-        self.inputs
-            .get(&pin)
-            .map(|pin| self.reference(*pin))
-            .transpose()
+        match self.inputs.get(&pin) {
+            Some(source) => self.reference(*source).map(Some),
+            None => Ok(self.fallback(pin)),
+        }
     }
 
     pub(super) fn inline_input(&self, pin: Pin) -> Result<Option<String>> {
-        self.inputs
-            .get(&pin)
-            .map(|&source| self.inline_value(source))
-            .transpose()
+        match self.inputs.get(&pin) {
+            Some(source) => self.inline_value(*source).map(Some),
+            None => Ok(self.fallback(pin)),
+        }
     }
 
     pub(super) fn record_input(&self, pin: Pin, start: usize, value: &str) {
@@ -273,7 +316,7 @@ impl<'a> Values<'a> {
             .get(&pin.node)
             .context("Missing value node")?;
         if node.entry_input(pin.slot).is_some()
-            || node.kind == Kind::RustCallExec
+            || node.call_evaluation() == Some(CallEvaluation::OnExec)
             || matches!(node.kind, Kind::HttpAction(action) if action != HttpAction::MakeJson)
         {
             return self.reference(pin);
@@ -288,13 +331,10 @@ impl<'a> Values<'a> {
             return Ok(node.value.clone());
         }
         let expression = self.expression_with(pin, node, |slot| {
-            self.inputs
-                .get(&Pin {
-                    node: pin.node,
-                    slot,
-                })
-                .map(|&input| self.inline_value(input))
-                .transpose()
+            self.inline_input(Pin {
+                node: pin.node,
+                slot,
+            })
         })?;
         if let Kind::JsonOp(op) = node.kind
             && op.outputs().len() > 1
@@ -318,21 +358,44 @@ impl<'a> Values<'a> {
             Kind::HttpAction(HttpAction::MakeJson) => super::api_nodes::object(node, id, input)?,
             Kind::HttpAction(_) => self.reference(pin)?,
             Kind::Literal => literal_source(&node.value)?,
+            Kind::BreakStruct => {
+                let field = node
+                    .struct_fields
+                    .get(pin.slot)
+                    .context("Missing field projection")?;
+                let value = required(0)?;
+                let prefix = if field.borrow { "(&(" } else { "((" };
+                self.track_slots(id, vec![(0, prefix.len()..prefix.len() + value.len())]);
+                format!("{prefix}{value}).{})", field.name)
+            }
             Kind::Unit => "()".into(),
             Kind::RustSyntax => self.syntax_expression(id, node)?,
             Kind::RustFunctionResult if node.syntax.is_some() => {
                 self.syntax_expression(id, node)?
+            }
+            Kind::Select => {
+                let mut text = String::new();
+                let mut parts = Vec::new();
+                for (slot, prefix) in ["(if (", ") { ", " } else { "].into_iter().enumerate() {
+                    let value = self
+                        .inline_input(Pin { node: id, slot })?
+                        .with_context(|| missing_input(node, id, slot))?;
+                    text.push_str(prefix);
+                    let start = text.len();
+                    text.push_str(&value);
+                    parts.push((slot, start..text.len()));
+                }
+                text.push_str(" })");
+                self.track_slots(id, parts);
+                text
             }
             Kind::Operator(operator) => {
                 if node.syntax.is_some() && node.value == operator.symbol() {
                     self.syntax_expression(id, node)?
                 } else {
                     let operand = |slot| {
-                        let source = self
-                            .inputs
-                            .get(&Pin { node: id, slot })
-                            .with_context(|| missing_input(node, id, slot))?;
-                        self.inline_value(*source)
+                        self.inline_input(Pin { node: id, slot })?
+                            .with_context(|| missing_input(node, id, slot))
                     };
                     let left = operand(0)?;
                     if matches!(
@@ -460,6 +523,7 @@ impl<'a> Values<'a> {
             Kind::Start
             | Kind::Print
             | Kind::Println
+            | Kind::Sequence(_)
             | Kind::Branch
             | Kind::RustBlock
             | Kind::RustStatement
@@ -472,6 +536,7 @@ impl<'a> Values<'a> {
             | Kind::RustElseIf
             | Kind::RustMatch(_)
             | Kind::RustInvoke
+            | Kind::SetMembers
             | Kind::RustLoop
             | Kind::Loop(_, _) => {
                 anyhow::bail!("Node #{} has no value", id.0)
@@ -494,13 +559,16 @@ impl<'a> Values<'a> {
                                 | Kind::Println
                                 | Kind::VariableSet
                         ));
-                    let from = self
-                        .inputs
-                        .get(&Pin { node: id, slot })
-                        .with_context(|| missing_input(node, id, slot))?;
+                    let pin = Pin { node: id, slot };
                     let start = source.len();
-                    source.push_str(&self.inline_value(*from)?);
-                    children.push((start..source.len(), *from));
+                    source.push_str(
+                        &self
+                            .inline_input(pin)?
+                            .with_context(|| missing_input(node, id, slot))?,
+                    );
+                    if let Some(&from) = self.inputs.get(&pin) {
+                        children.push((start..source.len(), from));
+                    }
                     source.push_str(fragment);
                 }
                 self.children.borrow_mut().insert(id, children);
@@ -517,6 +585,11 @@ impl<'a> Values<'a> {
 }
 
 type CallSource = (String, Vec<(usize, std::ops::Range<usize>)>);
+
+fn is_projection_place(node: &Node) -> bool {
+    is_variable_read(node)
+        || (node.kind == Kind::RustExpr && syn::parse_str::<syn::ExprPath>(&node.value).is_ok())
+}
 
 fn is_variable_read(node: &Node) -> bool {
     node.kind == Kind::RustSyntax

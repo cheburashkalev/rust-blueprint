@@ -8,6 +8,63 @@ use crate::{
 };
 
 #[test]
+fn bp00_run_reference_projects() -> Result<()> {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bp00");
+    let temp = tempfile::tempdir()?;
+    for name in ["discount", "handlers", "http-health"] {
+        let fixture = fixtures.join(name);
+        let root = project::export_cargo_project(&fixture, temp.path())?;
+        let mut command = project::cargo_command(&root);
+        command.arg("run").arg("--quiet");
+        let started = std::time::Instant::now();
+        if name != "http-health" {
+            let output = command.output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(output.stdout)?.replace("\r\n", "\n"),
+                fs::read_to_string(fixture.join("expected.txt"))?.replace("\r\n", "\n"),
+                "{name}"
+            );
+        } else {
+            // Only the exported copy may be changed. Let the OS choose a free port.
+            let path = root.join("src/main.rs");
+            let source = fs::read_to_string(&path)?;
+            assert_eq!(source.matches("127.0.0.1:3000").count(), 1);
+            fs::write(&path, source.replace("127.0.0.1:3000", "127.0.0.1:0"))?;
+            let job = project::run_cargo(command, root, None, ())?;
+            let address = wait_for_server(&job)?;
+            let cases: Vec<serde_json::Value> =
+                serde_json::from_slice(&fs::read(fixture.join("expected.json"))?)?;
+            assert_eq!(cases.len(), 3);
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()?;
+            for case in cases {
+                let url = format!("http://{address}{}", case["path"].as_str().context("path")?);
+                let response = match case["method"].as_str() {
+                    Some("GET") => client.get(url),
+                    Some("POST") => client.post(url).json(&case["input"]),
+                    _ => anyhow::bail!("Unsupported fixture method"),
+                }
+                .send()?;
+                assert_eq!(case["status"], response.status().as_u16());
+                if let Some(body) = case.get("body") {
+                    assert_eq!(&response.json::<serde_json::Value>()?, body);
+                }
+            }
+            job.stop()?;
+            wait_for_stop(&job)?;
+        }
+        println!("{name}: Cargo + execution {:?}", started.elapsed());
+    }
+    Ok(())
+}
+
+#[test]
 fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let manifest =
@@ -111,20 +168,7 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
     let mut command = project::cargo_command(&exported);
     command.arg("run");
     let job = project::run_cargo(command, exported, None, ())?;
-    let address = loop {
-        match job.events.recv_timeout(Duration::from_secs(180))? {
-            RunEvent::Output(line) => {
-                print!("{line}");
-                if let Some((_, address)) = line.split_once("Listening on http://") {
-                    break address.trim().to_owned();
-                }
-            }
-            RunEvent::Finished(result) => {
-                anyhow::bail!("Server exited before readiness: {}", result?)
-            }
-            RunEvent::Problem(_) => {}
-        }
-    };
+    let address = wait_for_server(&job)?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()?;
@@ -169,12 +213,7 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
         Ok(())
     })?;
     job.stop()?;
-    loop {
-        if let RunEvent::Finished(result) = job.events.recv_timeout(Duration::from_secs(15))? {
-            assert_eq!(result?, "Stopped");
-            break;
-        }
-    }
+    wait_for_stop(&job)?;
     assert!(
         client
             .get(format!("http://{address}/health"))
@@ -185,4 +224,30 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
         "PASS health GET, invalid JSON 400, eight independent concurrent POST responses, RunJob Stop releases server"
     );
     Ok(())
+}
+
+fn wait_for_server(job: &project::RunJob) -> Result<String> {
+    loop {
+        match job.events.recv_timeout(Duration::from_secs(180))? {
+            RunEvent::Output(line) => {
+                print!("{line}");
+                if let Some((_, address)) = line.split_once("Listening on http://") {
+                    return Ok(address.trim().to_owned());
+                }
+            }
+            RunEvent::Finished(result) => {
+                anyhow::bail!("Server exited before readiness: {}", result?)
+            }
+            RunEvent::Problem(_) => {}
+        }
+    }
+}
+
+fn wait_for_stop(job: &project::RunJob) -> Result<()> {
+    loop {
+        if let RunEvent::Finished(result) = job.events.recv_timeout(Duration::from_secs(15))? {
+            assert_eq!(result?, "Stopped");
+            return Ok(());
+        }
+    }
 }

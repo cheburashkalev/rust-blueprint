@@ -27,14 +27,19 @@ pub(super) struct PanelState {
     )>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Field {
     Value,
     Status,
-    JsonName(usize),
+    /// Keyed by the JSON field name so a cached input survives removals and
+    /// reordering of other fields; `None` only while the field has no name yet.
+    JsonName(Option<String>),
     ReturnType,
     Argument(usize),
     LoopLabel,
+    JumpLabel,
+    MatchPattern(usize),
+    FlowInput(usize),
 }
 
 pub(super) fn button(
@@ -65,21 +70,37 @@ pub(super) fn label(value: impl Into<gpui::SharedString>) -> gpui::Div {
 
 impl Editor {
     fn field(&mut self, field: Field, value: String, cx: &mut Context<Self>) -> Entity<TextInput> {
-        if let Some((_, input, _)) = self.panel.fields.iter().find(|(key, _, _)| *key == field) {
-            return input.clone();
+        let cached = self
+            .panel
+            .fields
+            .iter()
+            .find(|(key, _, _)| *key == field)
+            .map(|(_, input, _)| input.clone());
+        if let Some(input) = cached {
+            return input;
         }
         let input = cx.new(|cx| TextInput::property(value, cx));
+        let key = field.clone();
         let subscription = cx.subscribe(&input, move |editor, input, _: &Change, cx| {
             let value = input.read(cx).value().to_owned();
             let Some(id) = editor.selected else { return };
-            match field {
-                Field::JsonName(index) => {
+            match &key {
+                Field::JsonName(name) => {
                     let Some(node) = editor.graph.nodes.get(&id) else {
                         return;
                     };
                     let mut fields = node.json_fields.clone();
-                    if let Some(field) = fields.get_mut(index) {
-                        field.name = value;
+                    let target = match name {
+                        Some(name) => fields.iter_mut().find(|field| &field.name == name),
+                        None => fields.first_mut(),
+                    };
+                    match target {
+                        Some(field) => field.name = value,
+                        None => {
+                            editor.set_status("This JSON field no longer exists".into());
+                            cx.notify();
+                            return;
+                        }
                     }
                     editor.graph.apply_json_fields(
                         id,
@@ -93,7 +114,7 @@ impl Editor {
                     let Some(node) = editor.graph.nodes.get_mut(&id) else {
                         return;
                     };
-                    match field {
+                    match key {
                         Field::Value => node.value = value,
                         Field::Status => match value.parse::<u16>() {
                             Ok(status @ 100..=599) => node.http_status = Some(status),
@@ -114,7 +135,21 @@ impl Editor {
                         }
                         Field::ReturnType => node.return_type = value,
                         Field::LoopLabel => node.loop_label = value,
-                        Field::JsonName(_) => unreachable!(),
+                        Field::JumpLabel => node.set_jump_label(&value),
+                        Field::MatchPattern(index) => {
+                            let Some(arm) = node.match_arms.get_mut(index) else {
+                                return;
+                            };
+                            arm.pattern = value;
+                        }
+                        Field::FlowInput(slot) => {
+                            if value.trim().is_empty() {
+                                node.input_defaults.remove(&slot);
+                            } else {
+                                node.input_defaults.insert(slot, value);
+                            }
+                        }
+                        Field::JsonName(_) => {}
                     }
                 }
             }
@@ -125,10 +160,103 @@ impl Editor {
         input
     }
 
+    /// Drops cached JSON name inputs whose field no longer exists, so a
+    /// removal never leaves a stale subscription behind.
+    fn sync_json_field_inputs(&mut self, fields: &[JsonField]) {
+        self.panel.fields.retain(|(key, _, _)| match key {
+            Field::JsonName(Some(name)) => fields.iter().any(|field| &field.name == name),
+            _ => true,
+        });
+    }
+
     pub(super) fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_rename_field(cx);
-        let sheet = self.detail_properties(cx);
+        let mut sheet = self.detail_properties(cx);
+        self.ownership_rows(&mut sheet, cx);
         self.inspector(sheet, cx)
+    }
+
+    fn match_properties(
+        &mut self,
+        content: &mut Properties,
+        id: NodeId,
+        node: &crate::graph::Node,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::graph::ArmEdit;
+        let group = content.group("Match arms");
+        let edit = |name: &'static str,
+                    index: usize,
+                    caption: &'static str,
+                    op: ArmEdit,
+                    cx: &mut Context<Self>| {
+            action((name, index), caption).on_click(cx.listener(move |editor, _, _, cx| {
+                if editor.selected != Some(id) {
+                    return;
+                }
+                match editor.graph.edit_arm(id, op) {
+                    Ok(()) => {
+                        editor.panel.fields.clear();
+                        editor.record_change("Edit match arms", Vec::new());
+                    }
+                    Err(error) => editor.set_status(error.to_string()),
+                }
+                cx.notify();
+            }))
+        };
+        for (index, arm) in node.match_arms.iter().enumerate() {
+            let input = self.field(Field::MatchPattern(index), arm.pattern.clone(), cx);
+            group.row(format!("Pattern {}", index + 1), input);
+            let mut controls = div().flex().gap_1();
+            if index > 0 {
+                controls = controls.child(edit(
+                    "arm-up",
+                    index,
+                    "↑",
+                    ArmEdit::Swap(index, index - 1),
+                    cx,
+                ));
+            }
+            if index + 1 < node.match_arms.len() {
+                controls = controls.child(edit(
+                    "arm-down",
+                    index,
+                    "↓",
+                    ArmEdit::Swap(index, index + 1),
+                    cx,
+                ));
+            }
+            controls = controls.child(edit(
+                "arm-remove",
+                index,
+                "Remove",
+                ArmEdit::Remove(index),
+                cx,
+            ));
+            group.columns(
+                "Arm order and style".to_owned(),
+                edit(
+                    "arm-block",
+                    index,
+                    if arm.block {
+                        "Block { … }"
+                    } else {
+                        "Expression"
+                    },
+                    ArmEdit::ToggleBlock(index),
+                    cx,
+                ),
+                controls,
+            );
+        }
+        group.row(
+            "New pattern",
+            edit("arm-add", 0, "+ Add arm", ArmEdit::Add, cx),
+        );
+        group.value(
+            "Order",
+            "First match wins. Keep _ last. Replace _ if false to enable a new arm.",
+        );
     }
 
     fn detail_properties(&mut self, cx: &mut Context<Self>) -> Properties {
@@ -168,6 +296,20 @@ impl Editor {
         }
         let mut content = Properties::default();
         content.group("Node").value("Name", node.display_name());
+        let owner = self.selected_local();
+        if let Some(owner) = owner {
+            if let Some(crate::graph::LocalBinding::Named {
+                name, rust_type, ..
+            }) = self.graph.nodes[&owner].local_binding.as_ref()
+            {
+                let group = content.group("Variable");
+                self.rename_property(group, "Variable name", name);
+                if !rust_type.is_empty() {
+                    group.value("Declared type", rust_type);
+                }
+            }
+            self.usage_rows(&mut content, owner, cx);
+        }
         if let Kind::JsonOp(op) = node.kind {
             use crate::graph::JsonOp;
             let hint = match op {
@@ -189,15 +331,32 @@ impl Editor {
                 content.group("Node").value("Description", hint);
             }
         }
+        use crate::graph::{LoopKind, RustAction};
         let value_label = match node.kind {
+            Kind::Loop(LoopKind::For, _) => "Binding pattern",
+            Kind::RustMatch(_) => "Scrutinee if unwired",
+            Kind::RustIf | Kind::RustElseIf => "Condition if unwired",
             Kind::JsonOp(op) if op.has_field_name() => "Field name (when unconnected)",
             Kind::HttpAction(HttpAction::AddRoute(_)) | Kind::HttpRoute(_) => "Path",
             Kind::HttpAction(HttpAction::Serve) | Kind::HttpBind => "Listen address",
             Kind::Literal | Kind::Integer | Kind::Text | Kind::Boolean => "Value",
             _ => "Rust / value",
         };
-        if matches!(node.kind, Kind::JsonOp(op) if op.has_field_name())
-            || !node.value.is_empty()
+        if let Some(label) = node.jump_label() {
+            content.group("Flow Control").row(
+                "Target label",
+                self.field(Field::JumpLabel, label.to_owned(), cx),
+            );
+        } else if node.kind == Kind::RustAction(RustAction::Return(true)) && node.value == "return"
+        {
+            content.group("Flow Control").value(
+                "Exit",
+                "Return from this function. The value input is optional for ().",
+            );
+        } else if matches!(node.kind, Kind::JsonOp(op) if op.has_field_name())
+            || (!node.value.is_empty()
+                && owner.is_none()
+                && !matches!(node.kind, Kind::BreakStruct | Kind::SetMembers))
             || matches!(
                 node.kind,
                 Kind::Literal
@@ -207,6 +366,10 @@ impl Editor {
                     | Kind::RustExpr
                     | Kind::RustBlock
                     | Kind::RustStatement
+                    | Kind::Loop(LoopKind::For, _)
+                    | Kind::RustMatch(_)
+                    | Kind::RustIf
+                    | Kind::RustElseIf
                     | Kind::HttpAction(HttpAction::AddRoute(_) | HttpAction::Serve)
             )
         {
@@ -317,9 +480,14 @@ impl Editor {
                 | Kind::HttpJsonRead
                 | Kind::HttpAction(HttpAction::MakeJson | HttpAction::ReadJson)
         ) {
+            self.sync_json_field_inputs(&node.json_fields);
             let fields = content.group("JSON Fields");
             for (index, field) in node.json_fields.iter().enumerate() {
-                let input = self.field(Field::JsonName(index), field.name.clone(), cx);
+                let input = self.field(
+                    Field::JsonName(Some(field.name.clone())),
+                    field.name.clone(),
+                    cx,
+                );
                 let options = JsonFieldType::ALL
                     .into_iter()
                     .map(|k| (k.label().to_owned(), k))
@@ -364,7 +532,10 @@ impl Editor {
                                         removed: Some(index),
                                     },
                                 );
-                                editor.panel.fields.clear();
+                                if let Some(node) = editor.graph.nodes.get(&id) {
+                                    let fields = node.json_fields.clone();
+                                    editor.sync_json_field_inputs(&fields);
+                                }
                                 editor.changed();
                                 cx.notify();
                             }
@@ -436,27 +607,43 @@ impl Editor {
                 .group("Function")
                 .value("Return type", function.returns.clone());
             for (index, argument) in function.parameters.iter().enumerate() {
+                if argument.name == "self" {
+                    content
+                        .group("Receiver")
+                        .value("Target", argument.rust_type.clone());
+                    continue;
+                }
                 content.group("Arguments").row(
                     format!("{} ({})", argument.name, argument.rust_type),
                     self.field(Field::Argument(index), argument.value.clone(), cx),
                 );
             }
         }
-        if node.other_call_mode().is_some() {
+        let adapter = node.adapter();
+        if let Some(action) = &adapter {
+            let group = content.group("Conversion");
+            group.value("Types", format!("{} → {}", action.source, action.target));
+            group.value("Behavior", action.note());
+        }
+        if let Some(mode) = node.call_evaluation() {
+            let group = content.group("Evaluation");
+            group.value("When", mode.badge());
+            group.value("Effects", "May have side effects");
+            group.value("Behavior", mode.explanation());
+        }
+        if let Some(label) = node.call_switch_label() {
             content.group("Function").row(
                 "Call mode",
-                action("switch-call-mode", "Switch mode").on_click(cx.listener(
-                    move |editor, _, _, cx| {
-                        match editor.graph.switch_call_mode(id) {
-                            Ok(()) => {
-                                editor.panel.fields.clear();
-                                editor.changed();
-                            }
-                            Err(error) => editor.set_status(error.to_string()),
+                action("switch-call-mode", label).on_click(cx.listener(move |editor, _, _, cx| {
+                    match editor.graph.switch_call_mode(id) {
+                        Ok(()) => {
+                            editor.panel.fields.clear();
+                            editor.changed();
                         }
-                        cx.notify();
-                    },
-                )),
+                        Err(error) => editor.set_status(error.to_string()),
+                    }
+                    cx.notify();
+                })),
             );
         }
         if node.kind == Kind::Start || !node.return_type.is_empty() {
@@ -466,17 +653,137 @@ impl Editor {
                 self.type_choices(output, Some("No return value"), cx),
             );
         }
-        if matches!(node.kind, Kind::Loop(_, _) | Kind::RustLoop) {
+        if let Some(label) = match node.kind {
+            Kind::Loop(LoopKind::For, _) => Some("Iterable if unwired"),
+            Kind::RustAction(RustAction::Return(_) | RustAction::Break(_)) => {
+                Some("Value if unwired")
+            }
+            _ => None,
+        } {
+            content.group("Flow Control").row(
+                label,
+                self.field(
+                    Field::FlowInput(1),
+                    node.default_at(1).unwrap_or_default().into(),
+                    cx,
+                ),
+            );
+        }
+        if node.kind == Kind::BreakStruct {
+            let group = content.group("Field access");
+            for (slot, field) in node.struct_fields.iter().enumerate() {
+                let wired = self
+                    .graph
+                    .links
+                    .iter()
+                    .any(|l| l.from.node == id && l.from.slot == slot);
+                let status = if self.moved_fields.contains(&(id, field.name.clone())) {
+                    "Moved · E0382"
+                } else if field.borrow {
+                    "Shared borrow"
+                } else if crate::project::type_resolution::is_copy(&field.rust_type) {
+                    "Copy"
+                } else if wired {
+                    "Connected · may move"
+                } else {
+                    "Unused · available here"
+                };
+                group.value(&field.name, status);
+            }
+            group.value(
+                "Ownership",
+                "Only connected fields are read. Check Rust diagnostics for moves on other paths.",
+            );
+        }
+        if let Kind::Sequence(count) = node.kind {
+            let group = content.group("Sequence");
+            group.value("Order","Connected steps run from top to bottom. A return or jump skips the remaining steps.");
+            for (name, caption, next) in [
+                ("add-step", "+ Add output", count.saturating_add(1)),
+                ("remove-step", "Remove last", count.saturating_sub(1)),
+            ] {
+                if (1..=32).contains(&next) {
+                    group.row(
+                        if next > count { "Extend" } else { "Shrink" },
+                        action(name, caption).on_click(cx.listener(move |editor, _, _, cx| {
+                            if editor.selected != Some(id) {
+                                return;
+                            }
+                            match editor.graph.resize_sequence(id, next) {
+                                Ok(()) => editor.record_change("Resize Sequence", Vec::new()),
+                                Err(error) => editor.set_status(error.to_string()),
+                            }
+                            cx.notify();
+                        })),
+                    );
+                }
+            }
+        }
+        if let Some(hint) = node.collection_help() {
+            let group = content.group("Collection / Variant");
+            group.value("Behavior", hint);
+            for slot in node.kind.inputs().len()..node.pin_count(false) {
+                if let Some((name, _)) = node.pin(slot, false) {
+                    group.row(
+                        name,
+                        self.field(
+                            Field::FlowInput(slot),
+                            node.default_at(slot).unwrap_or_default().into(),
+                            cx,
+                        ),
+                    );
+                }
+            }
+        }
+        if node.kind == Kind::Operator(crate::graph::Operator::Try) {
+            content.group("Flow Control").value(
+                "Propagation",
+                "Returns early for None or Err. The enclosing function must support ?.",
+            );
+        }
+        if node.kind == Kind::Select {
+            let group = content.group("Select");
+            group.value("Evaluation","Only the selected alternative runs. Connected pins override these Rust expressions.");
+            for (slot, label) in ["Condition", "True", "False"].into_iter().enumerate() {
+                group.row(
+                    label,
+                    self.field(
+                        Field::FlowInput(slot),
+                        node.default_at(slot).unwrap_or_default().into(),
+                        cx,
+                    ),
+                );
+            }
+        }
+        if matches!(node.kind, Kind::RustMatch(_)) {
+            self.match_properties(&mut content, id, &node, cx);
+        }
+        if matches!(node.kind, Kind::Loop(_, _)) {
             content.group("Properties").row(
                 "Loop label",
                 self.field(Field::LoopLabel, node.loop_label.clone(), cx),
             );
         }
         self.extension_fields(id, &mut content, cx);
+        let inferred = self.graph.inferred_pins().unwrap_or_default();
         for (out, title) in [(false, "Input Pins"), (true, "Output Pins")] {
             for slot in 0..node.pin_count(out) {
                 if let Some((name, signal)) = node.pin(slot, out) {
-                    content.group(title).value(name, format!("{signal:?}"));
+                    if let Some(action) = &adapter {
+                        let ty = if out {
+                            &action.target
+                        } else {
+                            node.input_type(slot).unwrap_or(&action.source)
+                        };
+                        content.group(title).value(name, ty.to_owned());
+                        continue;
+                    }
+                    let resolved = inferred.label(crate::graph::Pin { node: id, slot }, out);
+                    content.group(title).value(
+                        name,
+                        resolved
+                            .map_or_else(|| format!("{signal:?}"), |ty| format!("{ty} · inferred")),
+                    );
                 }
             }
         }

@@ -39,6 +39,20 @@ fn duplicate_routes_mark_both_registrations() -> Result<()> {
         .get_mut(&duplicate)
         .context("Missing duplicate")?
         .http_handler = "health::health".into();
+    // Dormant actions cannot register routes. Insert the duplicate in the
+    // actual execution and router chains before checking both diagnostics.
+    assert!(graph.http_issues(&["health::health".into()]).is_empty());
+    for link in &mut graph.links {
+        if link.from.node == first {
+            link.from.node = duplicate;
+        }
+    }
+    for slot in [0, 1] {
+        graph.connect(Link {
+            from: Pin { node: first, slot },
+            to: Pin { node: duplicate, slot },
+        })?;
+    }
     let issues = graph.http_issues(&["health::health".into()]);
     for id in [first, duplicate] {
         assert!(

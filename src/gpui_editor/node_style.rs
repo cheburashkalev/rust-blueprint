@@ -1,0 +1,219 @@
+use super::{Kind, Node, Signal};
+use crate::graph::{Graph, Pin};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn path_wires(graph: &Graph, (out, pin): (bool, Pin)) -> BTreeSet<usize> {
+    let is_flow = |p: Pin| {
+        graph
+            .nodes
+            .get(&p.node)
+            .and_then(|n| n.pin(p.slot, true))
+            .is_some_and(|(_, s)| s == Signal::Flow)
+    };
+    let mut selected = BTreeSet::new();
+    let mut next = Vec::new();
+    let mut adjacency = BTreeMap::new();
+    for (i, link) in graph.links.iter().enumerate() {
+        let (start, end) = if out {
+            (link.from, link.to)
+        } else {
+            (link.to, link.from)
+        };
+        let flow = is_flow(link.from);
+        if start == pin {
+            selected.insert(i);
+            next.push((end.node, flow));
+        } else if start.node != pin.node {
+            adjacency
+                .entry((start.node, flow))
+                .or_insert_with(Vec::new)
+                .push((i, end.node));
+        }
+    }
+    while let Some(key) = next.pop() {
+        if let Some(edges) = adjacency.remove(&key) {
+            for (index, node) in edges {
+                selected.insert(index);
+                next.push((node, key.1));
+            }
+        }
+    }
+    selected
+}
+pub(super) const WIDTH: f32 = 220.;
+pub(super) const HEADER: f32 = 36.;
+pub(super) const ROW: f32 = 36.;
+pub(super) const BORDER: f32 = 1.;
+pub(super) const VALUE_HEIGHT: f32 = 30.;
+pub(super) const PIN_BOX: f32 = 20.;
+pub(super) const PIN_INSET: f32 = BORDER + PIN_BOX * 0.5;
+pub(super) const RADIUS: f32 = 5.;
+pub(super) const FONT: f32 = 12.;
+pub(super) const CAPTION: f32 = 10.;
+pub(super) const DETAIL_ZOOM: f32 = 0.68;
+pub(super) const BODY: u32 = 0x202123;
+pub(super) const BORDER_COLOR: u32 = 0x56595d;
+pub(super) const SELECTED: u32 = 0xf0ac42;
+pub(super) const GROUP: u32 = 0xb37d35;
+pub(super) const TEXT: u32 = 0xe2e6eb;
+pub(super) const MUTED: u32 = 0xb4bec9;
+pub(super) const ISSUE: u32 = 0xffb5ad;
+pub(super) const HIGHLIGHT: u32 = 0x40566e;
+pub(super) const DIM_WIRE: u32 = 0x45484d;
+
+pub(super) fn card_width(node: &Node) -> f32 {
+    match node.kind {
+        Kind::Operator(_) | Kind::Add => 176.,
+        _ => WIDTH,
+    }
+}
+
+pub(super) fn title(node: &Node) -> String {
+    match node.kind {
+        Kind::Operator(op) => op.label().to_owned(),
+        Kind::Add => "+   Add".into(),
+        _ => node.display_name().into_owned(),
+    }
+}
+
+pub(super) fn glyph(signal: Signal, ty: &str, connected: bool) -> &'static str {
+    if signal == Signal::Flow {
+        return if connected { "▶" } else { "▷" };
+    }
+    let mut base = ty.trim_start_matches('&').trim_start();
+    if base.starts_with('\'')
+        && let Some((_, tail)) = base.split_once(' ')
+    {
+        base = tail.trim_start();
+    }
+    let base = base.trim_start_matches("mut ").trim_start();
+    let name = base
+        .split('<')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .rsplit("::")
+        .next()
+        .unwrap_or_default();
+    if base.starts_with('[')
+        || matches!(
+            name,
+            "Vec" | "VecDeque" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
+        )
+    {
+        if connected { "▦" } else { "□" }
+    } else if connected {
+        "●"
+    } else {
+        "○"
+    }
+}
+
+pub(super) fn pin_at(node: &Node, point: [f32; 2]) -> Option<(bool, usize)> {
+    let x = point[0] - node.position[0];
+    let y = point[1] - node.position[1] - HEADER - BORDER;
+    let width = card_width(node);
+    if !(BORDER..width - BORDER).contains(&x) || y < 0. {
+        return None;
+    }
+    let output = x >= width * 0.5;
+    let slot = (y / ROW).floor() as usize;
+    (slot < node.pin_count(output)).then_some((output, slot))
+}
+
+pub(in crate::gpui_editor) struct Hint(pub(in crate::gpui_editor) String);
+
+impl gpui::Render for Hint {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{div, prelude::*, px, rgb};
+        div()
+            .px_2()
+            .py_1()
+            .max_w(px(620.))
+            .rounded_sm()
+            .bg(rgb(BODY))
+            .text_color(rgb(TEXT))
+            .text_size(px(FONT))
+            .child(self.0.clone())
+    }
+}
+
+pub(super) fn header_color(node: &Node) -> u32 {
+    if node.kind.is_signature_node() {
+        return 0x763038;
+    }
+    match node.kind {
+        Kind::HttpRoute(_) => 0x78344e,
+        Kind::JsonOp(_) | Kind::HttpAction(_) => 0x235c66,
+        Kind::Sequence(_)
+        | Kind::Select
+        | Kind::Branch
+        | Kind::RustIf
+        | Kind::RustElseIf
+        | Kind::RustMatch(_) => 0x414755,
+        Kind::RustSyntax
+            if node
+                .syntax
+                .as_ref()
+                .is_some_and(|s| s.title.starts_with("Get Field")) =>
+        {
+            0x295449
+        }
+        Kind::Operator(_) | Kind::Add => 0x4c3a66,
+        Kind::Literal
+        | Kind::Integer
+        | Kind::Boolean
+        | Kind::Text
+        | Kind::Unit
+        | Kind::RustFunctionResult
+        | Kind::RustCall => 0x295449,
+        Kind::RustLet | Kind::VariableSet | Kind::RustAssign(..) => 0x67432f,
+        _ => 0x294e70,
+    }
+}
+
+pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {
+    let rows = f32::from(
+        u16::try_from(node.pin_count(false).max(node.pin_count(true))).unwrap_or(u16::MAX),
+    );
+    [
+        card_width(node),
+        HEADER
+            + ROW * rows
+            + 2. * BORDER
+            + if node.value.is_empty() {
+                0.
+            } else {
+                VALUE_HEIGHT
+            },
+    ]
+}
+
+pub(super) fn pin_offset(node: &Node, slot: usize, output: bool) -> [f32; 2] {
+    let row = f32::from(u16::try_from(slot).unwrap_or(u16::MAX));
+    [
+        node.position[0]
+            + if output {
+                card_width(node) - PIN_INSET
+            } else {
+                PIN_INSET
+            },
+        node.position[1] + BORDER + HEADER + ROW * (row + 0.5),
+    ]
+}
+
+pub(in crate::gpui_editor) fn color(signal: Signal) -> u32 {
+    match signal {
+        Signal::Flow => 0xdce4ee,
+        Signal::Float | Signal::Int => 0x82c9a0,
+        Signal::Text => 0xe7b97d,
+        Signal::Bool => 0xdf8ba3,
+        Signal::Value | Signal::Rust => 0x91baf1,
+        Signal::Router | Signal::Route | Signal::Listener => 0xbba0e7,
+        Signal::Json | Signal::JsonInput => 0x75c8cd,
+    }
+}

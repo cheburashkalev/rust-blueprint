@@ -56,6 +56,9 @@ impl Graph {
             if !node.return_type.is_empty() && output.is_some_and(|ty| ty != node.return_type) {
                 changed.push(id);
             }
+            if node.return_type != output.unwrap_or_default() {
+                node.input_defaults.remove(&1);
+            }
             node.return_type = output.unwrap_or_default().into();
         }
         if let Some((id, implicit_tail)) = end {
@@ -96,6 +99,7 @@ impl Graph {
                 })
                 .collect();
         }
+        self.prune_routes();
         Ok(())
     }
 
@@ -121,12 +125,21 @@ impl Graph {
                     implicit_tail = is_tail_expression(node);
                 }
             }
-            let Some(slot) = node
-                .kind
-                .outputs()
-                .iter()
-                .position(|pin| *pin == ("Then", Signal::Flow))
-            else {
+            let continuation = if let Kind::Sequence(count) = node.kind {
+                // An automatic return belongs after the last connected step.
+                self.links
+                    .iter()
+                    .filter(|l| l.from.node == id)
+                    .map(|l| l.from.slot)
+                    .max()
+                    .or_else(|| usize::from(count).checked_sub(1))
+            } else {
+                node.kind
+                    .outputs()
+                    .iter()
+                    .position(|pin| *pin == ("Then", Signal::Flow))
+            };
+            let Some(slot) = continuation else {
                 break None;
             };
             let pin = Pin { node: id, slot };
@@ -177,7 +190,8 @@ fn is_tail_expression(node: &Node) -> bool {
             .as_ref()
             .and_then(|s| s.fragments.last())
             .is_some_and(|tail| !tail.trim_end().ends_with(';')),
-        Kind::RustIf
+        Kind::Branch
+        | Kind::RustIf
         | Kind::RustLoop
         | Kind::Loop(_, false)
         | Kind::RustMatch(false)

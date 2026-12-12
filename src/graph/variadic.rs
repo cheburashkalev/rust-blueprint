@@ -137,9 +137,11 @@ impl Graph {
         let mut args = syntax.variadic.clone().context("Call has fixed inputs")?;
         ensure!(args.valid(syntax), "Invalid argument list");
         let count = syntax.inputs.len();
+        let shift;
         match edit {
             ArgumentEdit::Add => {
                 let index = args.first_named.unwrap_or(count);
+                shift = (start + index, true);
                 if count == args.first_argument() {
                     let suffix = syntax.fragments[count].split_off(args.opening);
                     syntax.fragments.push(suffix);
@@ -155,6 +157,7 @@ impl Graph {
                     for link in self
                         .links
                         .iter_mut()
+                        .chain(self.routes.iter_mut().map(|route| &mut route.link))
                         .filter(|link| link.to.node == id && link.to.slot >= start + index)
                     {
                         link.to.slot += 1;
@@ -183,7 +186,8 @@ impl Graph {
                     *name = args.label(slot);
                 }
                 let removed = start + index;
-                self.links.retain_mut(|link| {
+                shift = (removed, false);
+                let remap = |link: &mut super::Link| {
                     if link.to.node != id {
                         return true;
                     }
@@ -193,7 +197,9 @@ impl Graph {
                     } else {
                         link.to.slot != removed
                     }
-                });
+                };
+                self.links.retain_mut(remap);
+                self.routes.retain_mut(|route| remap(&mut route.link));
             }
         }
         if syntax.title == "Tuple"
@@ -204,7 +210,18 @@ impl Graph {
             end.insert(0, ',');
             *comma = Some(0);
         }
+        let item = match syntax.title.as_str() {
+            "Make HashMap" => Some("Pair"),
+            "Make Vec" | "Make HashSet" => Some("Item"),
+            _ => None,
+        };
+        if let Some(item) = item {
+            for (index, name) in syntax.inputs.iter_mut().enumerate() {
+                *name = format!("{item} {}", index + 1);
+            }
+        }
         syntax.variadic = Some(args);
+        node.shift_defaults(shift.0, shift.1);
         Ok(())
     }
 }

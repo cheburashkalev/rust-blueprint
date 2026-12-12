@@ -8,6 +8,9 @@ use syn::{Block, Expr, Stmt, spanned::Spanned};
 
 mod actions;
 mod syntax;
+
+// Match 220-wide editor cards with a 24-unit gap on freshly imported graphs.
+const COLUMN: f32 = 244.0;
 pub(super) struct Builder<'a> {
     pub(super) source: &'a str,
     pub(super) graph: Graph,
@@ -305,7 +308,7 @@ impl<'a> Builder<'a> {
     fn add(&mut self, from: Pin, depth: f32, kind: Kind, code: &str, exit: usize) -> Result<Pin> {
         let node = self
             .graph
-            .add(kind, [288.0 + depth * 225.0, 45.0 + self.row * 152.0])?;
+            .add(kind, [288.0 + depth * COLUMN, 45.0 + self.row * 152.0])?;
         self.graph
             .nodes
             .get_mut(&node)

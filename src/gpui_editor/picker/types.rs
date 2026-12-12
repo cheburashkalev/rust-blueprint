@@ -296,30 +296,6 @@ pub(super) fn catalog(
             );
         }
     }
-    let lifetimes = bindings
-        .iter()
-        .filter_map(|p| match p {
-            Argument::Lifetime(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .chain(["'static"]);
-    for lt in lifetimes {
-        for qualifier in ["", " mut"] {
-            let prefix = format!("&{lt}{qualifier}");
-            add(
-                &format!("{prefix} str"),
-                Some("References"),
-                "Borrowed string slice",
-                vec![],
-            );
-            add(
-                &prefix,
-                Some("References"),
-                "Choose the referenced type",
-                vec![Argument::Type("T".into())],
-            );
-        }
-    }
     if let Some(document) = &editor.document {
         for def in &document.functions.types {
             let generics = def.generics();
@@ -378,6 +354,7 @@ pub(super) fn swatch(value: &str) -> Div {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::project::reverse::Functions;
 

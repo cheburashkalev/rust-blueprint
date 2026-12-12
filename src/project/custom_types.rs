@@ -4,6 +4,132 @@ use anyhow::{Context, Result, ensure};
 use quote::{ToTokens, quote};
 use syn::{Item, ItemStruct, ItemType, punctuated::Punctuated, spanned::Spanned};
 
+/// A borrow site whose lifetime is omitted from a type declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElidedBorrow;
+
+/// A named lifetime referenced by a type but not declared by its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnboundLifetime {
+    pub name: String,
+}
+
+/// Borrow/lifetime findings for a field type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BorrowAnalysis {
+    pub elided: Vec<ElidedBorrow>,
+    pub unbound: Vec<UnboundLifetime>,
+}
+
+impl BorrowAnalysis {
+    pub fn is_complete(&self) -> bool {
+        self.elided.is_empty() && self.unbound.is_empty()
+    }
+}
+
+/// Small diagnostic context consumed by the quick-fix picker.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldDiagnostic {
+    pub error: bool,
+}
+
+/// Analyze explicit and elided lifetime references in a type.
+pub fn analyze_borrows(ty: &syn::Type, bound: &[String]) -> BorrowAnalysis {
+    struct Visitor<'a> {
+        bound: &'a [String],
+        result: BorrowAnalysis,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {
+        fn visit_type_reference(&mut self, reference: &'ast syn::TypeReference) {
+            if let Some(lifetime) = &reference.lifetime {
+                let name = lifetime.ident.to_string();
+                if name != "static"
+                    && !self.bound.iter().any(|bound| bound.trim_start_matches('\'') == name)
+                    && !self.result.unbound.iter().any(|item| item.name == lifetime.to_string())
+                {
+                    self.result.unbound.push(UnboundLifetime { name: lifetime.to_string() });
+                }
+            } else {
+                self.result.elided.push(ElidedBorrow);
+            }
+            syn::visit::visit_type_reference(self, reference);
+        }
+    }
+    let mut visitor = Visitor {
+        bound,
+        result: BorrowAnalysis::default(),
+    };
+    syn::visit::visit_type(&mut visitor, ty);
+    visitor.result
+}
+
+/// Resolve elided borrows in a type declaration by assigning fresh lifetime
+/// parameters. The update is conservative: malformed type text is left alone.
+pub fn resolve_elided_borrows(settings: &TypeSettings) -> Result<(TypeSettings, usize)> {
+    use syn::visit_mut::VisitMut;
+    struct Resolver {
+        next: usize,
+        added: usize,
+    }
+    impl VisitMut for Resolver {
+        fn visit_type_reference_mut(&mut self, reference: &mut syn::TypeReference) {
+            if reference.lifetime.is_none() {
+                let name = format!("'{}", lifetime_name(self.next));
+                self.next += 1;
+                self.added += 1;
+                reference.lifetime = Some(syn::Lifetime::new(&name, reference.and_token.span));
+            }
+            syn::visit_mut::visit_type_reference_mut(self, reference);
+        }
+    }
+
+    let mut updated = settings.clone();
+    let used = settings.parameters.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    let mut resolver = Resolver { next: 0, added: 0 };
+    while used.contains(&lifetime_name(resolver.next)) {
+        resolver.next += 1;
+    }
+    let mut resolve = |text: &mut String| -> Result<()> {
+        let Ok(mut ty) = syn::parse_str::<syn::Type>(text) else { return Ok(()) };
+        resolver.visit_type_mut(&mut ty);
+        *text = quote::ToTokens::to_token_stream(&ty).to_string();
+        Ok(())
+    };
+    match &mut updated.body {
+        TypeBody::Structure { fields, .. } => {
+            for field in fields { resolve(&mut field.rust_type)?; }
+        }
+        TypeBody::Enum { variants } => {
+            for variant in variants { resolve(&mut variant.payload)?; }
+        }
+        TypeBody::Alias { target } => resolve(target)?,
+    }
+    if resolver.added > 0 {
+        let lifetimes = (0..resolver.next)
+            .filter(|index| used.contains(&lifetime_name(*index)) || *index >= resolver.next - resolver.added)
+            .map(|index| format!("'{}", lifetime_name(index)))
+            .collect::<Vec<_>>();
+        let existing = settings.parameters.trim().trim_matches(',').trim();
+        updated.parameters = if existing.is_empty() { lifetimes.join(", ") }
+            else { format!("{existing}, {}", lifetimes.iter().filter(|l| !existing.contains(l.as_str())).cloned().collect::<Vec<_>>().join(", ")) };
+    }
+    Ok((updated, resolver.added))
+}
+
+fn lifetime_name(index: usize) -> String {
+    let mut value = index;
+    let mut name = String::new();
+    loop {
+        name.insert(0, char::from(b'a' + (value % 26) as u8));
+        if value < 26 { break; }
+        value = value / 26 - 1;
+    }
+    name
+}
+
 mod implementations;
 pub(crate) use implementations::impl_header;
 
@@ -24,11 +150,46 @@ impl TypeKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldVisibility {
+    Private,
+    Crate,
+    Public,
+}
+
+impl FieldVisibility {
+    pub const ALL: [Self; 3] = [Self::Private, Self::Crate, Self::Public];
+
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Private => "",
+            Self::Crate => "pub(crate)",
+            Self::Public => "pub",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Private => "Private",
+            Self::Crate => "Crate",
+            Self::Public => "Public",
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        match text.replace(' ', "").as_str() {
+            "pub" => Self::Public,
+            "pub(crate)" => Self::Crate,
+            _ => Self::Private,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct TypeField {
     pub name: String,
     pub rust_type: String,
-    pub visibility: String,
+    pub visibility: FieldVisibility,
     original_name: Option<String>,
 }
 
@@ -37,7 +198,7 @@ impl TypeField {
         Self {
             name,
             rust_type,
-            visibility: "pub".into(),
+            visibility: FieldVisibility::Public,
             original_name: None,
         }
     }
@@ -80,6 +241,86 @@ pub fn parameter_name(p: &syn::GenericParam) -> String {
         syn::GenericParam::Const(c) => c.ident.to_string(),
         syn::GenericParam::Lifetime(l) => l.lifetime.to_string(),
     }
+}
+
+/// Rejects references whose lifetime is not bound by the type's own generic
+/// parameters, and borrows whose lifetime is elided (`&str`, `&mut Vec<T>`).
+/// Without this check the editor happily renders `field_1: &'a mut Vec<T>`
+/// for a struct with no `'a` parameter, or a field typed `&str`, and the
+/// generated code only fails later at compile time with a confusing
+/// "missing lifetime specifier" / "unknown lifetime" error far from the
+/// edited panel.
+fn ensure_lifetimes_bound(
+    rust_type: &str,
+    parameters: &Punctuated<syn::GenericParam, syn::Token![,]>,
+) -> Result<()> {
+    let bounds: Vec<String> = parameters
+        .iter()
+        .filter_map(|param| match param {
+            syn::GenericParam::Lifetime(lifetime) => {
+                Some(lifetime.lifetime.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    let ty: syn::Type = syn::parse_str(rust_type).context("Select a valid field type")?;
+    for lifetime in collect_lifetimes(&ty) {
+        let name = lifetime.ident.to_string();
+        if name == "static" {
+            continue;
+        }
+        ensure!(
+            bounds.iter().any(|bound| *bound == name),
+            "Lifetime '{name}' is not a parameter of this type. \
+             Add it to Type parameters or pick another borrow."
+        );
+    }
+    ensure_borrows_are_explicit(&ty)?;
+    Ok(())
+}
+
+/// Rejects borrows with an elided lifetime. A struct field, enum payload or
+/// alias target typed `&str` is invalid on its own: it needs a lifetime
+/// parameter, `'static`, or an owned type. Borrows inside function pointer
+/// types (`fn(&str)`, `Box<dyn Fn(&str)>`) are exempt: each elided lifetime
+/// there becomes a fresh parameter, which rustc accepts.
+fn ensure_borrows_are_explicit(ty: &syn::Type) -> Result<()> {
+    struct Collector {
+        elided: bool,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Collector {
+        fn visit_type_reference(&mut self, node: &'ast syn::TypeReference) {
+            self.elided |= node.lifetime.is_none();
+            syn::visit::visit_type_reference(self, node);
+        }
+        fn visit_type_bare_fn(&mut self, _: &'ast syn::TypeBareFn) {}
+        fn visit_path_arguments(&mut self, arguments: &'ast syn::PathArguments) {
+            if matches!(arguments, syn::PathArguments::Parenthesized(_)) {
+                return;
+            }
+            syn::visit::visit_path_arguments(self, arguments);
+        }
+    }
+    let mut collector = Collector { elided: false };
+    syn::visit::visit_type(&mut collector, ty);
+    ensure!(
+        !collector.elided,
+        "A borrow needs an explicit lifetime here: add a lifetime parameter like 'a and pick it, use 'static, or choose an owned type such as String."
+    );
+    Ok(())
+}
+
+fn collect_lifetimes(ty: &syn::Type) -> Vec<syn::Lifetime> {
+    let mut found = Vec::new();
+    struct Collector<'ast>(&'ast mut Vec<syn::Lifetime>);
+    impl<'ast> syn::visit::Visit<'ast> for Collector<'ast> {
+        fn visit_lifetime(&mut self, node: &'ast syn::Lifetime) {
+            self.0.push(node.clone());
+            syn::visit::visit_lifetime(self, node);
+        }
+    }
+    syn::visit::visit_type(&mut Collector(&mut found), ty);
+    found
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -147,6 +388,13 @@ pub struct TypeDefinition {
 }
 
 impl TypeDefinition {
+    pub(crate) fn structure(&self) -> Option<&syn::ItemStruct> {
+        match &self.declaration {
+            Declaration::Structure(item) => Some(item),
+            _ => None,
+        }
+    }
+
     pub fn generics(&self) -> &syn::Generics {
         match &self.declaration {
             Declaration::Enum(i) => &i.generics,
@@ -318,7 +566,9 @@ impl TypeDefinition {
                             original_name: Some(name.clone()),
                             name,
                             rust_type: field.ty.to_token_stream().to_string(),
-                            visibility: field.vis.to_token_stream().to_string(),
+                            visibility: FieldVisibility::parse(
+                                &field.vis.to_token_stream().to_string(),
+                            ),
                         })
                     })
                     .collect::<Result<_>>()?;
@@ -353,6 +603,10 @@ impl TypeDefinition {
         let visibility: syn::Visibility =
             syn::parse_str(&settings.visibility).context("Invalid visibility")?;
         let generics = settings.generics(self.generics())?;
+        let bound: Punctuated<syn::GenericParam, syn::Token![,]> = generics.params.clone();
+        let bound_lifetimes = |rust_type: &str| -> Result<()> {
+            ensure_lifetimes_bound(rust_type, &bound)
+        };
         match (&self.declaration, &settings.body) {
             (Declaration::Enum(original), TypeBody::Enum { variants }) => {
                 let mut item = original.clone();
@@ -382,6 +636,7 @@ impl TypeDefinition {
                     if variant.payload.trim().is_empty() {
                         value.fields = syn::Fields::Unit;
                     } else {
+                        bound_lifetimes(&variant.payload)?;
                         let ty: syn::Type = syn::parse_str(&variant.payload)
                             .context("Invalid variant payload type")?;
                         if let syn::Fields::Unnamed(fields) = &mut value.fields {
@@ -419,6 +674,7 @@ impl TypeDefinition {
                 item.ident = name;
                 item.vis = visibility;
                 item.generics = generics;
+                bound_lifetimes(target)?;
                 *item.ty = syn::parse_str(target).context("Select a valid aliased type")?;
                 Ok(item.to_token_stream().to_string())
             }
@@ -443,10 +699,11 @@ impl TypeDefinition {
                         names.insert(ident.to_string().trim_start_matches("r#").to_owned()),
                         "Duplicate field name: {ident}"
                     );
+                    bound_lifetimes(&field.rust_type)?;
                     let ty: syn::Type =
                         syn::parse_str(&field.rust_type).context("Select a valid field type")?;
-                    let vis: syn::Visibility =
-                        syn::parse_str(&field.visibility).context("Invalid field visibility")?;
+                    let vis: syn::Visibility = syn::parse_str(field.visibility.token())
+                        .context("Invalid field visibility")?;
                     let mut parsed: syn::Field = syn::parse_quote!(#vis #ident: #ty);
                     if let Some(previous) = original.fields.iter().find(|previous| {
                         previous.ident.as_ref().map(ToString::to_string) == field.original_name
@@ -637,6 +894,75 @@ mod generic_tests {
     use super::*;
 
     #[test]
+    fn field_visibility_round_trips_through_render_and_settings() -> Result<()> {
+        for (visibility, expected) in [
+            (FieldVisibility::Private, "pub struct Point"),
+            (FieldVisibility::Crate, "pub struct Point"),
+            (FieldVisibility::Public, "pub struct Point"),
+        ] {
+            let item: Item = syn::parse_quote! {
+                pub struct Point {
+                    x: i64,
+                }
+            };
+            let definition = TypeDefinition::from_item(&item, &[], 0).context("struct")?;
+            let mut settings = definition.settings()?;
+            let TypeBody::Structure { fields, .. } = &mut settings.body else {
+                anyhow::bail!("expected structure")
+            };
+            fields[0].visibility = visibility;
+            let rendered = definition.render(&settings)?;
+            assert!(
+                rendered.contains(expected),
+                "expected {expected:?} in {rendered:?}"
+            );
+            let field_line = rendered
+                .lines()
+                .find(|line| line.contains('x'))
+                .unwrap_or_default();
+            match visibility {
+                FieldVisibility::Private => {
+                    assert!(
+                        !field_line.contains("pub"),
+                        "private field leaked visibility: {field_line:?}"
+                    );
+                }
+                FieldVisibility::Crate => {
+                    assert!(
+                        field_line.contains("pub (crate)"),
+                        "crate field lost visibility: {field_line:?}"
+                    );
+                }
+                FieldVisibility::Public => {
+                    assert!(
+                        field_line.contains("pub x"),
+                        "public field lost visibility: {field_line:?}"
+                    );
+                }
+            }
+
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("point.rs");
+            std::fs::write(&path, &rendered)?;
+            let reopened = crate::project::reverse::Functions::parse(
+                &std::fs::read_to_string(&path)?,
+            )?;
+            let saved = reopened
+                .types
+                .first()
+                .context("missing struct after reopen")?;
+            let TypeBody::Structure { fields, .. } = saved.settings()?.body else {
+                anyhow::bail!("expected structure after reopen")
+            };
+            assert_eq!(fields[0].visibility, visibility);
+        }
+        assert_eq!(FieldVisibility::parse("pub (crate)"), FieldVisibility::Crate);
+        assert_eq!(FieldVisibility::parse("invented"), FieldVisibility::Private);
+        assert_eq!(FieldVisibility::Public.token(), "pub");
+        Ok(())
+    }
+
+    #[test]
     fn edit_and_reopen_keeps_parameters_where_clause_and_payloads() -> Result<()> {
         let item: Item = syn::parse_quote! {
             enum Answer<'a, T: Clone, const N: usize> where T: 'a {
@@ -679,6 +1005,133 @@ mod generic_tests {
         assert_eq!(variants[2].payload, "E");
         settings.parameters = "T, T".into();
         assert!(definition.render(&settings).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn unbound_lifetimes_in_fields_variants_and_aliases_are_rejected() -> Result<()> {
+        let item: Item = syn::parse_quote! {
+            struct Wrapper {
+                data: Vec<u8>,
+            }
+        };
+        let definition = TypeDefinition::from_item(&item, &[], 0).context("struct")?;
+
+        // The screenshot case: a field typed `&'a mut Vec<T>` on a struct that
+        // has no `'a` parameter must fail in the editor, not at rustc.
+        let mut settings = definition.settings()?;
+        if let TypeBody::Structure { fields, .. } = &mut settings.body {
+            fields[0].rust_type = "&'a mut Vec<T>".into();
+        }
+        let error = definition.render(&settings).err().context("expected error")?;
+        assert!(
+            format!("{error:#}").contains("'a"),
+            "error should name the unbound lifetime: {error:#}"
+        );
+
+        // 'static is always valid.
+        if let TypeBody::Structure { fields, .. } = &mut settings.body {
+            fields[0].rust_type = "&'static str".into();
+        }
+        assert!(definition.render(&settings).is_ok());
+
+        // Adding the lifetime as a type parameter makes the borrow valid.
+        if let TypeBody::Structure { fields, .. } = &mut settings.body {
+            fields[0].rust_type = "&'a Vec<T>".into();
+        }
+        settings.parameters = "'a, T".into();
+        let rendered = definition.render(&settings)?;
+        assert!(rendered.contains("& 'a Vec"), "unexpected render: {rendered}");
+
+        // The same rule applies to enum variant payloads.
+        let enum_item: Item = syn::parse_quote! {
+            enum Boxed {
+                Empty,
+            }
+        };
+        let enum_definition = TypeDefinition::from_item(&enum_item, &[], 0).context("enum")?;
+        let mut settings = enum_definition.settings()?;
+        if let TypeBody::Enum { variants, .. } = &mut settings.body {
+            variants[0].payload = "&'a str".into();
+        }
+        assert!(enum_definition.render(&settings).is_err());
+
+        // And to alias targets.
+        let alias_item: Item = syn::parse_quote! {
+            type Alias = u64;
+        };
+        let alias_definition = TypeDefinition::from_item(&alias_item, &[], 0).context("alias")?;
+        let mut settings = alias_definition.settings()?;
+        settings.body = TypeBody::Alias {
+            target: "&'a str".into(),
+        };
+        assert!(alias_definition.render(&settings).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn elided_lifetime_borrows_are_rejected_everywhere() -> Result<()> {
+        let item: Item = syn::parse_quote! {
+            struct Wrapper {
+                data: Vec<u8>,
+            }
+        };
+        let definition = TypeDefinition::from_item(&item, &[], 0).context("struct")?;
+        let mut settings = definition.settings()?;
+
+        for rust_type in ["&str", "&mut str", "Vec<&u8>"] {
+            if let TypeBody::Structure { fields, .. } = &mut settings.body {
+                fields[0].rust_type = rust_type.into();
+            }
+            let error = definition.render(&settings).err().context("expected error")?;
+            assert!(
+                format!("{error:#}").to_lowercase().contains("lifetime"),
+                "error should explain the missing lifetime for {rust_type}: {error:#}"
+            );
+        }
+
+        // An explicit lifetime bound by a parameter keeps working.
+        if let TypeBody::Structure { fields, .. } = &mut settings.body {
+            fields[0].rust_type = "&'a str".into();
+        }
+        settings.parameters = "'a".into();
+        assert!(definition.render(&settings).is_ok());
+
+        // Elided borrows inside function pointer types are exempt: each one
+        // becomes a fresh lifetime parameter there.
+        for rust_type in ["fn(&str)", "Box<dyn Fn(&str)>", "fn(&str) -> &u8"] {
+            if let TypeBody::Structure { fields, .. } = &mut settings.body {
+                fields[0].rust_type = rust_type.into();
+            }
+            assert!(
+                definition.render(&settings).is_ok(),
+                "{rust_type} should stay valid"
+            );
+        }
+
+        // Enum variant payloads get the same rule.
+        let enum_item: Item = syn::parse_quote! {
+            enum Boxed {
+                Empty,
+            }
+        };
+        let enum_definition = TypeDefinition::from_item(&enum_item, &[], 0).context("enum")?;
+        let mut settings = enum_definition.settings()?;
+        if let TypeBody::Enum { variants, .. } = &mut settings.body {
+            variants[0].payload = "&str".into();
+        }
+        assert!(enum_definition.render(&settings).is_err());
+
+        // And so do alias targets.
+        let alias_item: Item = syn::parse_quote! {
+            type Alias = u64;
+        };
+        let alias_definition = TypeDefinition::from_item(&alias_item, &[], 0).context("alias")?;
+        let mut settings = alias_definition.settings()?;
+        settings.body = TypeBody::Alias {
+            target: "&str".into(),
+        };
+        assert!(alias_definition.render(&settings).is_err());
         Ok(())
     }
 }

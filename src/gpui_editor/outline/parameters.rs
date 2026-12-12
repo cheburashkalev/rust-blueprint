@@ -21,7 +21,7 @@ enum ParameterKind {
     Const,
 }
 
-fn parameter_text(param: &GenericParam) -> String {
+pub(super) fn parameter_text(param: &GenericParam) -> String {
     match param {
         GenericParam::Const(p) => p.ident.to_string(),
         GenericParam::Lifetime(p) if p.attrs.is_empty() && p.bounds.is_empty() => {
@@ -446,6 +446,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::project::reverse::Functions;
 

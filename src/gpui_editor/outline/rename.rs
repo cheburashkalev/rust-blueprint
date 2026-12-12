@@ -28,6 +28,30 @@ pub(in crate::gpui_editor) struct NameField {
 }
 
 impl Editor {
+    pub(super) fn is_protected_entrypoint_target(&self, target: &RenameTarget) -> bool {
+        let RenameTarget::Item(AddSymbol::Function, key) = target else {
+            return false;
+        };
+        self.document.as_ref().is_some_and(|document| {
+            document
+                .functions
+                .items
+                .iter()
+                .enumerate()
+                .any(|(index, function)| {
+                    function.name == *key && self.is_active_entrypoint(index)
+                })
+        })
+    }
+
+    pub(super) fn ensure_not_entrypoint_rename(&self, target: &RenameTarget) -> Result<()> {
+        ensure!(
+            !self.is_protected_entrypoint_target(target),
+            "The active binary entry point cannot be renamed"
+        );
+        Ok(())
+    }
+
     pub(in crate::gpui_editor) fn symbol_selection(&self) -> Option<SymbolSelection> {
         Some(SymbolSelection {
             path: self.document.as_ref()?.path.clone(),
@@ -39,8 +63,8 @@ impl Editor {
     pub(in crate::gpui_editor) fn selected_rename_target(&self) -> Option<RenameTarget> {
         let doc = self.document.as_ref()?;
         if let Some(node) = self.selected.and_then(|id| self.graph.nodes.get(&id)) {
-            if matches!(node.local_binding, Some(LocalBinding::Named { .. })) {
-                return self.selected.map(RenameTarget::Local);
+            if let Some(owner)=self.selected_local(){
+                return Some(RenameTarget::Local(owner));
             }
             if !node.kind.is_signature_node() {
                 return None;
@@ -80,7 +104,7 @@ impl Editor {
         if clicks == 2 {
             self.edit_selected_symbol(window, cx);
         } else if let Some(focus) = &self.sidebar.outline_focus {
-            window.focus(focus);
+            window.focus(focus, cx);
         }
     }
 
@@ -88,8 +112,13 @@ impl Editor {
         let Some(target) = self.selected_rename_target() else {
             return;
         };
+        if let Err(error) = self.ensure_not_entrypoint_rename(&target) {
+            self.report(Err(error));
+            return;
+        }
         let result = match target {
             RenameTarget::Local(id) => {
+                self.select_local(id,true);
                 let name = self.rename_name(&target).unwrap_or_default().to_owned();
                 self.start_local_name(id, name, true, window, cx)
             }
@@ -104,6 +133,10 @@ impl Editor {
             self.panel.rename_field = None;
             return;
         };
+        if self.is_protected_entrypoint_target(&selection.target) {
+            self.panel.rename_field = None;
+            return;
+        }
         let name = self
             .rename_name(&selection.target)
             .unwrap_or_default()
@@ -152,6 +185,20 @@ impl Editor {
         old: &str,
         name: &str,
     ) -> Result<usize> {
+        ensure!(
+            !(kind == AddSymbol::Function
+                && self.document.as_ref().is_some_and(|document| {
+                    document
+                        .functions
+                        .items
+                        .iter()
+                        .enumerate()
+                        .any(|(index, function)| {
+                            function.name == key && self.is_active_entrypoint(index)
+                        })
+                })),
+            "The active binary entry point cannot be renamed"
+        );
         let doc = self.document.as_ref().context("Open a Rust file")?;
         let f = doc.functions.items.get(self.function);
         let (offset, scope, owner) = match kind {
@@ -196,6 +243,7 @@ impl Editor {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.ensure_not_entrypoint_rename(target)?;
         let ident = syn::parse_str::<syn::Ident>(name).context("Enter a valid Rust identifier")?;
         ensure!(ident.to_string() == name, "Enter just the name");
         let old = self
@@ -261,7 +309,7 @@ impl Editor {
     }
 }
 
-fn local_offset(source: &str, spans: &NodeSpans, id: NodeId, name: &str) -> Result<usize> {
+pub(in crate::gpui_editor) fn local_offset(source: &str, spans: &NodeSpans, id: NodeId, name: &str) -> Result<usize> {
     struct Binding<'a> {
         spans: &'a NodeSpans,
         id: NodeId,
@@ -295,6 +343,7 @@ fn local_offset(source: &str, spans: &NodeSpans, id: NodeId, name: &str) -> Resu
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::project::reverse::Functions;
 

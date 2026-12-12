@@ -1,10 +1,18 @@
-use super::super::{Editor, analyzer::Query};
-use crate::graph::{ArgumentEdit, Kind, NodeId};
+use super::super::{Editor, analyzer::Query, shortcuts};
+use super::alignment::Alignment;
+use crate::graph::{ArgumentEdit, NodeId};
 use gpui::{Context, Div, MouseButton, div, prelude::*, px, rgb};
 
 #[derive(Clone, Copy)]
 enum Action {
     Copy,
+    Duplicate,
+    Frame,
+    Collapse,
+    Extract,
+    Comment,
+    Note,
+    Align(Alignment),
     Paste,
     Switch,
     Argument(ArgumentEdit),
@@ -18,6 +26,7 @@ impl Editor {
         let mut menu = div();
         let Some(super::NodeMenu {
             id,
+            anchor,
             position,
             paste_at,
             can_paste,
@@ -54,19 +63,17 @@ impl Editor {
                 Action::Copy,
             ),
             ("Paste here".into(), Action::Paste),
+            ("Duplicate".into(), Action::Duplicate),
+            ("Frame selection".into(), Action::Frame),
             ("Go to definition".to_owned(), Action::Definition),
             ("Type information".to_owned(), Action::Hover),
         ];
-        if let Some(mode) = node.other_call_mode() {
-            actions.push((
-                if mode == Kind::RustCallExec {
-                    "Convert to execution"
-                } else {
-                    "Convert to result"
-                }
-                .into(),
-                Action::Switch,
-            ));
+        if count>=2 {actions.push(("Collapse nodes".into(),Action::Collapse));}
+        if count>0 && self.document.is_some() {actions.push(("Extract Function…".into(),Action::Extract));}
+        actions.push(("Wrap in comment".into(), Action::Comment));
+        actions.push(("Edit canvas note".into(), Action::Note));
+        if let Some(label) = node.call_switch_label() {
+            actions.push((label.into(), Action::Switch));
         }
         if let Some(syntax) = &node.syntax
             && let Some(args) = &syntax.variadic
@@ -77,6 +84,29 @@ impl Editor {
                     actions.push((
                         format!("Remove {label}"),
                         Action::Argument(ArgumentEdit::Remove(slot)),
+                    ));
+                }
+            }
+        }
+        if self.canvas_state.selection.len() >= 2 {
+            for (label, operation) in Alignment::MENU {
+                if matches!(operation, Alignment::Space(_)) && self.canvas_state.selection.len() < 3
+                {
+                    continue;
+                }
+                actions.push((label.into(), Action::Align(operation)));
+            }
+            for &link in &self.graph.links {
+                if (link.from.node == anchor || link.to.node == anchor)
+                    && self.canvas_state.selection.contains(&link.from.node)
+                    && self.canvas_state.selection.contains(&link.to.node)
+                {
+                    actions.push((
+                        format!(
+                            "Straighten {}.{} → {}.{}",
+                            link.from.node.0, link.from.slot, link.to.node.0, link.to.slot
+                        ),
+                        Action::Align(Alignment::Straighten(link)),
                     ));
                 }
             }
@@ -104,14 +134,21 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (index, (label, action)) in actions.into_iter().enumerate() {
             let enabled = match action {
-                Action::Copy => count > 0,
+                Action::Copy | Action::Duplicate => count > 0,
                 Action::Paste => can_paste,
                 _ => true,
             };
             let shortcut = match action {
-                Action::Copy => "Ctrl+C",
-                Action::Paste => "Ctrl+V",
-                Action::Remove => "Del",
+                Action::Copy => shortcuts::COPY,
+                Action::Duplicate => shortcuts::DUPLICATE,
+                Action::Frame => shortcuts::FRAME,
+                Action::Collapse => shortcuts::COLLAPSE,
+                Action::Comment => shortcuts::COMMENT,
+                Action::Note => shortcuts::NOTE,
+                Action::Paste => shortcuts::PASTE,
+                Action::Remove => shortcuts::REMOVE,
+                Action::Definition => shortcuts::DEFINITION,
+                Action::Hover => shortcuts::INFO,
                 _ => "",
             };
             let row = div()
@@ -141,9 +178,38 @@ impl Editor {
                         this.selected = Some(id);
                         let result = match action {
                             Action::Copy => this.copy_nodes(cx),
+                            Action::Duplicate => this.duplicate_nodes(),
+                            Action::Align(operation) => {
+                                operation.apply(
+                                    &mut this.graph,
+                                    &this.canvas_state.selection,
+                                    anchor,
+                                );
+                                this.selected = Some(anchor);
+                                this.record_change("Align nodes", Vec::new());
+                                Ok(())
+                            }
+                            Action::Comment => {
+                                this.create_frame(paste_at);
+                                Ok(())
+                            }
+                            Action::Note => {
+                                this.edit_annotation(window, cx);
+                                Ok(())
+                            }
+                            Action::Collapse => this.collapse_selection(),
+                            Action::Extract => {this.show_form(crate::gpui_editor::Form::Extract,window,cx);Ok(())}
+                            Action::Frame => {
+                                this.remember_view();
+                                this.frame_selection();
+                                Ok(())
+                            }
                             Action::Paste => this.paste_nodes(paste_at, window, cx),
                             Action::Switch => this.graph.switch_call_mode(id),
-                            Action::Argument(edit) => this.graph.edit_arguments(id, edit),
+                            Action::Argument(edit) => {
+                                this.panel.fields.clear();
+                                this.graph.edit_arguments(id, edit)
+                            }
                             Action::Definition => {
                                 this.canvas_definition(id, cx);
                                 return;
@@ -168,7 +234,7 @@ impl Editor {
             .left(px(position[0].min((self.bounds[0] - 240.).max(0.))))
             .top(px(top))
             .w(px(240.).min(px(self.bounds[0])))
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
                 super::super::scroll::ScrollArea::new(
                     "node-commands",

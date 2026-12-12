@@ -55,9 +55,7 @@ fn uri(path: &Path) -> Result<Url> {
     Url::from_file_path(path).map_err(|_| anyhow::anyhow!("Invalid file path {}", path.display()))
 }
 
-#[path = "app/rust_files/analyzer/connection.rs"]
 mod connection;
-#[path = "app/rust_files/analyzer/session.rs"]
 pub(crate) mod session;
 pub(crate) use session::{Session, Snapshot};
 

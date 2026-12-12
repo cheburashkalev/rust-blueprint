@@ -108,14 +108,14 @@ fn editable_initializer(graph: &Graph, id: NodeId) -> Option<NodeId> {
         .then_some(source)
 }
 
-fn default_expression(ty: &str) -> Option<&'static str> {
-    Some(match ty {
+pub(super) fn default_expression(ty: &str) -> Option<&'static str> {
+    Some(match ty.trim().replace(' ', "").as_str() {
         "bool" => "false",
         "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
         | "usize" => "0",
         "f32" | "f64" => "0.0",
         "String" => "String::new()",
-        "&str" => r#""""#,
+        "&str" | "&'astr" | "&'staticstr" => r#""""#,
         "char" => "'\\0'",
         "()" => "()",
         "Vec<String>" => "Vec::new()",
@@ -269,7 +269,7 @@ impl Editor {
             .on_action(cx.listener(|e, _: &Save, w, cx| e.finish_local_name(true, w, cx)))
             .on_action(cx.listener(|e, _: &ClosePopup, w, cx| {
                 e.panel.local_name = None;
-                w.focus(&e.focus);
+                w.focus(&e.focus, cx);
                 cx.stop_propagation();
                 cx.notify();
             }))
@@ -281,7 +281,7 @@ impl Editor {
                 if let Some(id) = self.selected {
                     self.select_local(id, false);
                 }
-                w.focus(&self.focus);
+                w.focus(&self.focus, cx);
                 if save {
                     self.save_current();
                 }
@@ -369,6 +369,7 @@ impl Editor {
                 );
             }
         }
+        self.usage_rows(&mut sheet, id, cx);
         sheet
     }
 
@@ -488,6 +489,10 @@ impl Editor {
             }
         }
         let ambiguous = name_taken(&graph, &name, Some(id));
+        let declaration = id;
+        if ambiguous {
+            self.prepare_source_view();
+        }
         let mut affected = std::collections::BTreeSet::from([id]);
         for (&id, n) in &mut graph.nodes {
             if let Some(s) = &mut n.syntax
@@ -497,7 +502,12 @@ impl Editor {
                     || (n.kind == Kind::VariableSet
                         && s.fragments.first() == Some(&format!("{name} = "))))
             {
-                s.rust_type = (!ambiguous && !ty.is_empty()).then(|| ty.to_owned());
+                if ambiguous
+                    && self.local_index().and_then(|index| index.owner(id)) != Some(declaration)
+                {
+                    continue;
+                }
+                s.rust_type = (!ty.is_empty()).then(|| ty.to_owned());
                 affected.insert(id);
             }
         }
@@ -519,8 +529,7 @@ impl Editor {
 mod tests {
     use super::super::{Settings, document::Document};
     use super::*;
-    use gpui::{AnyWindowHandle, Application, KeyBinding, Keystroke, WindowOptions};
-    use std::{cell::Cell, rc::Rc};
+    use gpui::{AnyWindowHandle, KeyBinding, Keystroke, WindowOptions};
 
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]
@@ -532,12 +541,10 @@ mod tests {
             "fn check(new_var: bool) -> bool { let taken = new_var; taken }\nfn other() {}\n",
         )?;
         let doc = Document::open(&path)?;
-        let result = Rc::new(Cell::new(None));
-        let done = result.clone();
-        Application::new().run(move |cx| {
-            let run = (|| -> Result<()> {
+        super::super::run_window_test(
+            move |cx| {
                 cx.bind_keys([KeyBinding::new("enter", ConfirmForm, Some("ProjectForm"))]);
-                let handle = cx.open_window(
+                cx.open_window(
                     WindowOptions {
                         show: false,
                         focus: false,
@@ -550,7 +557,9 @@ mod tests {
                             e
                         })
                     },
-                )?;
+                )
+            },
+            move |cx, handle| {
                 let (id, before) = handle.update(cx, |e, w, cx| -> Result<_> {
                     e.install_document(doc, Some(0))?;
                     let before = e.graph.clone();
@@ -570,9 +579,9 @@ mod tests {
                     Ok((edit.id, before))
                 })??;
                 let window = AnyWindowHandle::from(handle);
-                let type_keys = |keys: &[&str], cx: &mut gpui::App| -> Result<()> {
+                let type_keys = |keys: &[&'static str], cx: &mut gpui::App| -> Result<()> {
                     window.update(cx, |_, w, cx| -> Result<()> {
-                        w.draw(cx).clear();
+                        w.draw(cx).clear(cx);
                         for key in keys {
                             w.dispatch_keystroke(Keystroke::parse(key)?, cx);
                         }
@@ -622,12 +631,7 @@ mod tests {
                     Ok(())
                 })??;
                 Ok(())
-            })();
-            done.set(Some(run));
-            cx.quit();
-        });
-        result
-            .take()
-            .context("window closed before finishing the test")?
+            },
+        )
     }
 }

@@ -2,7 +2,7 @@
 //! The viewport and its scrollbar gutters occupy disjoint parts of the frame.
 use gpui::{
     Along, App, Axis, Bounds, CursorStyle, Div, ElementId, HitboxBehavior, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, ScrollWheelEvent,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, ScrollHandle,
     StyleRefinement, UniformList, UniformListScrollHandle, Window, canvas, div, fill, prelude::*,
     px, rgb,
 };
@@ -81,10 +81,10 @@ struct Gutters {
 impl Gutters {
     fn required(self, scroll: &ScrollHandle, axis: Option<Axis>) -> Self {
         let max = scroll.max_offset();
-        let right = axis != Some(Axis::Horizontal) && max.height >= px(1.);
-        let bottom = axis != Some(Axis::Vertical) && max.width >= px(1.);
+        let right = axis != Some(Axis::Horizontal) && max.y >= px(1.);
+        let bottom = axis != Some(Axis::Vertical) && max.x >= px(1.);
         // At an exact fit the two gutters can otherwise keep each other alive.
-        if self.right && self.bottom && max.width <= GUTTER && max.height <= GUTTER {
+        if self.right && self.bottom && max.x <= GUTTER && max.y <= GUTTER {
             return Self::default();
         }
         Self { right, bottom }
@@ -117,7 +117,7 @@ impl RenderOnce for ScrollArea {
             Viewport::List(list, track) => {
                 let tracked = track.unwrap_or_else(|| state.handle.clone());
                 let handle = tracked.0.borrow().base_handle.clone();
-                (list.track_scroll(tracked).into_any_element(), handle)
+                (list.track_scroll(&tracked).into_any_element(), handle)
             }
         };
         let measured = handle.clone();
@@ -192,7 +192,7 @@ impl RenderOnce for ScrollArea {
                     w.paint_quad(thumb);
                     let wheel_hit = hit.clone();
                     let wheel_scroll = handle.clone();
-                    w.on_mouse_event(move |ev: &ScrollWheelEvent, phase, w, cx| {
+                    w.on_mouse_event(move |ev: &ScrollEvent, phase, w, cx| {
                         if phase.bubble() && wheel_hit.should_handle_scroll(w) {
                             let delta = ev.delta.pixel_delta(w.line_height());
                             let amount = if bar.axis == Axis::Horizontal && delta.x == px(0.) {
@@ -272,8 +272,8 @@ fn axis_cursor(axis: Axis) -> CursorStyle {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use anyhow::{Context as _, Result};
-    use gpui::{AnyWindowHandle, AppContext, Application, Context, Render, WindowOptions};
+    use anyhow::Result;
+    use gpui::{AnyWindowHandle, AppContext, Context, Render, WindowOptions};
 
     struct Sample {
         handle: ScrollHandle,
@@ -294,84 +294,83 @@ mod tests {
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]
     fn overflow_reacts_to_layout_and_drag_reaches_both_edges() -> Result<()> {
-        fn check(cx: &mut App) -> Result<()> {
-            let handle = ScrollHandle::new();
-            let view = cx.open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
-                |_, cx| {
-                    cx.new(|_| Sample {
-                        handle: handle.clone(),
-                        content: 40.,
-                    })
-                },
-            )?;
-            let window = AnyWindowHandle::from(view);
-            for extent in [40., 450., 100.] {
-                view.update(cx, |sample, _, cx| {
-                    sample.content = extent;
-                    cx.notify();
-                })?;
-                for _ in 0..3 {
-                    window.update(cx, |_, w, cx| w.draw(cx).clear())?;
-                }
-                if extent > 100. {
-                    let origin = gpui::point(px(80.), px(70.));
-                    let mode = Cell::new(Gesture::Grab {
-                        origin,
-                        offset: handle.offset(),
-                        moved: false,
-                    });
-                    for (dx, expected, grabbed) in
-                        [(-2., 0., false), (-30., -30., true), (0., 0., true)]
-                    {
+        let handle = ScrollHandle::new();
+        let handle_for_window = handle.clone();
+        super::super::run_window_test(
+            move |cx| {
+                cx.open_window(
+                    WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |_, cx| {
+                        cx.new(|_| Sample {
+                            handle: handle_for_window.clone(),
+                            content: 40.,
+                        })
+                    },
+                )
+            },
+            move |cx, view| {
+                let window = AnyWindowHandle::from(view);
+                for extent in [40., 450., 100.] {
+                    view.update(cx, |sample, _, cx| {
+                        sample.content = extent;
+                        cx.notify();
+                    })?;
+                    for _ in 0..3 {
+                        window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
+                    }
+                    if extent > 100. {
+                        let origin = gpui::point(px(80.), px(70.));
+                        let mode = Cell::new(Gesture::Grab {
+                            origin,
+                            offset: handle.offset(),
+                            moved: false,
+                        });
+                        for (dx, expected, grabbed) in
+                            [(-2., 0., false), (-30., -30., true), (0., 0., true)]
+                        {
+                            assert_eq!(
+                                gestures::grab_to(
+                                    &mode,
+                                    &handle,
+                                    None,
+                                    origin + gpui::point(px(dx), px(0.))
+                                ),
+                                grabbed
+                            );
+                            assert_eq!(handle.offset(), gpui::point(px(expected), px(0.)));
+                        }
+                    }
+                    for axis in [Axis::Vertical, Axis::Horizontal] {
+                        let frame =
+                            Bounds::new(handle.bounds().origin, gpui::size(px(100.), px(100.)));
+                        let bar = Bar::measure(axis, &handle, frame);
+                        assert_eq!(bar.is_some(), extent > 100.);
                         assert_eq!(
-                            gestures::grab_to(
-                                &mode,
-                                &handle,
-                                None,
-                                origin + gpui::point(px(dx), px(0.))
-                            ),
-                            grabbed
+                            handle.bounds().size.along(axis),
+                            if extent > 100. { px(91.) } else { px(100.) }
                         );
-                        assert_eq!(handle.offset(), gpui::point(px(expected), px(0.)));
+                        if let Some(bar) = bar {
+                            let across = axis.invert();
+                            assert_eq!(
+                                bar.track.origin.along(across),
+                                handle.bounds().origin.along(across)
+                                    + handle.bounds().size.along(across)
+                            );
+                            assert_eq!(bar.track.size.along(across), GUTTER);
+                            bar.scroll(&handle, px(200.));
+                            assert_eq!(handle.offset().along(axis), px(-359.));
+                            bar.scroll(&handle, px(-50.));
+                            assert_eq!(handle.offset().along(axis), px(0.));
+                        }
                     }
                 }
-                for axis in [Axis::Vertical, Axis::Horizontal] {
-                    let frame = Bounds::new(handle.bounds().origin, gpui::size(px(100.), px(100.)));
-                    let bar = Bar::measure(axis, &handle, frame);
-                    assert_eq!(bar.is_some(), extent > 100.);
-                    assert_eq!(
-                        handle.bounds().size.along(axis),
-                        if extent > 100. { px(91.) } else { px(100.) }
-                    );
-                    if let Some(bar) = bar {
-                        let across = axis.invert();
-                        assert_eq!(
-                            bar.track.origin.along(across),
-                            handle.bounds().origin.along(across)
-                                + handle.bounds().size.along(across)
-                        );
-                        assert_eq!(bar.track.size.along(across), GUTTER);
-                        bar.scroll(&handle, px(200.));
-                        assert_eq!(handle.offset().along(axis), px(-359.));
-                        bar.scroll(&handle, px(-50.));
-                        assert_eq!(handle.offset().along(axis), px(0.));
-                    }
-                }
-            }
-            Ok(())
-        }
-        let result = Rc::new(Cell::new(None));
-        let output = result.clone();
-        Application::new().run(move |cx| {
-            output.set(Some(check(cx)));
-            cx.quit();
-        });
-        result.take().context("Scroll test did not run")?
+                Ok(())
+            },
+        )
     }
 }
 

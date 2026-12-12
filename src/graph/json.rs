@@ -98,10 +98,22 @@ impl Graph {
         if !node.has_json_fields(output) {
             return 0;
         }
+        if !output {
+            if let Some(index) = edit.removed {
+                node.shift_defaults(index, false);
+            }
+            node.input_defaults.retain(|&index, _| {
+                let old = index + usize::from(edit.removed.is_some_and(|removed| index >= removed));
+                node.json_fields
+                    .get(old)
+                    .zip(edit.fields.get(index))
+                    .is_some_and(|(a, b)| a.kind == b.kind)
+            });
+        }
         node.json_fields = edit.fields;
         let previous = self.links.len();
         let mut links = std::mem::take(&mut self.links);
-        links.retain_mut(|link| {
+        let remap = |link: &mut super::Link| {
             let pin = if output { &mut link.from } else { &mut link.to };
             if pin.node != id {
                 return true;
@@ -115,9 +127,12 @@ impl Graph {
                     pin.slot -= 1;
                 }
             }
-            self.check_link(*link).is_ok()
-        });
+            true
+        };
+        links.retain_mut(|link| remap(link) && self.check_link(*link).is_ok());
+        self.routes.retain_mut(|route| remap(&mut route.link));
         self.links = links;
+        self.prune_routes();
         previous - self.links.len()
     }
 }
@@ -158,6 +173,7 @@ mod tests {
             to: target,
         })?;
 
+        graph.set_route(graph.links[0], vec![[15., 17.]])?;
         let update = |kind, removed| JsonFieldEdit {
             fields: vec![JsonField {
                 name: "renamed".into(),
@@ -179,11 +195,13 @@ mod tests {
                 to: target
             }]
         );
+        assert_eq!(graph.route_points(graph.links[0]), &[[15., 17.]]);
         assert_eq!(
             graph.apply_json_fields(read, update(JsonFieldType::Boolean, None)),
             1
         );
         assert!(graph.links.is_empty());
+        assert!(graph.routes.is_empty());
         Ok(())
     }
 }

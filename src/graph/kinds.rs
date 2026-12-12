@@ -10,6 +10,8 @@ pub enum Kind {
     Print,
     Println,
     Branch,
+    Sequence(u8),
+    Select,
     Literal,
     Unit,
     Integer,
@@ -35,6 +37,8 @@ pub enum Kind {
     RustAssign(Assignment, bool),
     RustLet,
     VariableSet,
+    BreakStruct,
+    SetMembers,
     RustLetElse,
     RustIf,
     RustElseIf,
@@ -64,6 +68,8 @@ impl Kind {
                 Self::Print,
                 Self::Println,
                 Self::Branch,
+                Self::Sequence(2),
+                Self::Select,
                 Self::RustAction(RustAction::Evaluate(true)),
                 Self::RustAction(RustAction::Evaluate(false)),
                 Self::RustAction(RustAction::Return(true)),
@@ -141,6 +147,8 @@ impl Kind {
             | Self::Print
             | Self::Println
             | Self::Branch
+            | Self::Sequence(_)
+            | Self::Select
             | Self::Literal
             | Self::Unit
             | Self::Integer
@@ -160,6 +168,8 @@ impl Kind {
             | Self::RustAssign(_, _)
             | Self::RustLet
             | Self::VariableSet
+            | Self::BreakStruct
+            | Self::SetMembers
             | Self::RustLetElse
             | Self::RustIf
             | Self::RustElseIf
@@ -186,6 +196,8 @@ impl Kind {
             Self::Print => "Print",
             Self::Println => "println!",
             Self::Branch => "Branch",
+            Self::Sequence(_) => "Sequence",
+            Self::Select => "Select",
             Self::Literal => "Literal",
             Self::Unit => "Unit · ()",
             Self::Integer => "Integer",
@@ -211,6 +223,8 @@ impl Kind {
             Self::RustAssign(operator, _) => operator.symbol(),
             Self::RustLet => "let",
             Self::VariableSet => "Set",
+            Self::BreakStruct => "Break Struct",
+            Self::SetMembers => "Set Members",
             Self::RustLetElse => "let … else",
             Self::RustIf => "if",
             Self::RustElseIf => "else if",
@@ -248,6 +262,8 @@ impl Kind {
             | Self::HttpRouter
             | Self::HttpBind => &[],
             Self::Print => &[("Exec", Flow), ("Value", Value)],
+            Self::Sequence(_) => &[("Exec", Flow)],
+            Self::Select => &[("Condition", Bool), ("True", Value), ("False", Value)],
             Self::Branch => &[("Exec", Flow), ("Condition", Bool)],
             Self::Add
             | Self::Less
@@ -270,6 +286,8 @@ impl Kind {
             | Self::Println
             | Self::RustInvoke
             | Self::VariableSet => &[("Exec", Flow)],
+            Self::SetMembers => &[("Exec", Flow), ("Target", Value)],
+            Self::BreakStruct => &[("Struct", Value)],
             Self::Loop(LoopKind::While, _) => &[("Exec", Flow), ("Condition", Bool)],
             Self::Loop(LoopKind::For, _) => &[("Exec", Flow), ("Iterable", Value)],
             Self::RustAssign(_, _) => &[("Exec", Flow), ("Value", Value), ("Target", Value)],
@@ -319,17 +337,60 @@ impl Kind {
             | Self::RustAssign(_, _)
             | Self::RustLet
             | Self::VariableSet
+            | Self::SetMembers
             | Self::RustInvoke
             | Self::RustMatch(_) => &[("Then", Flow)],
             Self::RustLetElse => &[("Then", Flow), ("Else", Flow)],
-            Self::RustIf => &[("True", Flow), ("False", Flow), ("Then", Flow)],
+            Self::Select => &[("Value", Signal::Rust)],
+            Self::Sequence(count) => {
+                const STEPS: &[(&str, Signal)] = &[
+                    ("Then 0", Flow),
+                    ("Then 1", Flow),
+                    ("Then 2", Flow),
+                    ("Then 3", Flow),
+                    ("Then 4", Flow),
+                    ("Then 5", Flow),
+                    ("Then 6", Flow),
+                    ("Then 7", Flow),
+                    ("Then 8", Flow),
+                    ("Then 9", Flow),
+                    ("Then 10", Flow),
+                    ("Then 11", Flow),
+                    ("Then 12", Flow),
+                    ("Then 13", Flow),
+                    ("Then 14", Flow),
+                    ("Then 15", Flow),
+                    ("Then 16", Flow),
+                    ("Then 17", Flow),
+                    ("Then 18", Flow),
+                    ("Then 19", Flow),
+                    ("Then 20", Flow),
+                    ("Then 21", Flow),
+                    ("Then 22", Flow),
+                    ("Then 23", Flow),
+                    ("Then 24", Flow),
+                    ("Then 25", Flow),
+                    ("Then 26", Flow),
+                    ("Then 27", Flow),
+                    ("Then 28", Flow),
+                    ("Then 29", Flow),
+                    ("Then 30", Flow),
+                    ("Then 31", Flow),
+                ];
+                if count as usize > STEPS.len() {
+                    &[]
+                } else {
+                    STEPS.split_at(count as usize).0
+                }
+            }
+            Self::Branch | Self::RustIf => &[("True", Flow), ("False", Flow), ("Then", Flow)],
             Self::RustElseIf => &[("True", Flow), ("False", Flow)],
             Self::RustLoop | Self::Loop(_, _) => &[("Body", Flow), ("Then", Flow)],
-            Self::Branch => &[("True", Flow), ("False", Flow)],
             Self::HttpRoute(_) => &[("Then", Flow), ("Body", Text), ("Route", Signal::Route)],
             Self::HttpRouter | Self::HttpRegister => &[("Router", Signal::Router)],
             Self::HttpBind => &[("Listener", Signal::Listener)],
             Self::HttpServe => &[("Then", Flow)],
+            Self::BreakStruct => &[("value", Signal::Rust)],
             Self::HttpResponse(_) | Self::HttpJsonRead => &[],
             Self::HttpJsonObject => &[("JSON", Signal::Json)],
             Self::Integer | Self::Add => &[("i64", Int)],

@@ -28,10 +28,13 @@ impl Graph {
             let Kind::HttpAction(action) = node.kind else {
                 continue;
             };
-            let mut issue = |message: String| issues.push((id, message));
             if action != HttpAction::MakeJson && !reachable.contains(&id) {
-                issue(format!("Connect {} to execution from Start", node.name()));
+                // An action outside the execution chain is dormant. Leave it
+                // in the graph without reporting its missing Exec/input pins;
+                // it cannot affect the current run until it is connected.
+                continue;
             }
+            let mut issue = |message: String| issues.push((id, message));
             for slot in 0..node.pin_count(false) {
                 if !self
                     .links

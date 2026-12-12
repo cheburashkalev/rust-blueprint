@@ -31,21 +31,28 @@ impl Graph {
         }
         let previous = std::mem::replace(&mut start.entry_inputs, inputs);
         let current = start.entry_inputs.as_slice();
+        // Legacy graphs have no persistent parameter IDs. Only infer a rename
+        // when a single name changed in place. Never infer two rewrites by slot.
+        let single_rename = previous.len() == current.len()
+            && previous
+                .iter()
+                .zip(current)
+                .filter(|(a, b)| a.name != b.name)
+                .count()
+                == 1;
         let slot_map: Vec<_> = previous
             .iter()
             .enumerate()
             .map(|(index, old)| {
-                current
+                if previous.iter().filter(|p| p.name == old.name).count() != 1 {
+                    return None;
+                }
+                let slot = current
                     .iter()
-                    .position(|new| new.name == old.name)
-                    .or_else(|| {
-                        (previous.len() == current.len()
-                            && !previous
-                                .iter()
-                                .any(|input| input.name == current[index].name))
-                        .then_some(index)
-                    })
-                    .map(|slot| slot + 1)
+                    .position(|p| p.name == old.name)
+                    .or_else(|| single_rename.then_some(index))?;
+                let name = &current[slot].name;
+                (current.iter().filter(|p| &p.name == name).count() == 1).then_some(slot + 1)
             })
             .collect();
         let links = std::mem::take(&mut self.links);
@@ -60,6 +67,17 @@ impl Graph {
                 Some(link)
             })
             .collect();
+        for route in &mut self.routes {
+            let pin = &mut route.link.from;
+            if pin.node == id && pin.slot > 0 {
+                pin.slot = slot_map
+                    .get(pin.slot - 1)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(usize::MAX);
+            }
+        }
+        self.prune_routes();
         before - self.links.len()
     }
 }

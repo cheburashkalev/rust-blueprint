@@ -1,8 +1,34 @@
 use super::Editor;
+#[path = "alignment.rs"]
+mod alignment;
+#[path = "folds.rs"]
+mod folds;
+#[path = "bookmarks.rs"]
+mod bookmarks;
+#[path = "comments.rs"]
+mod comments;
+#[path = "pin_literals.rs"]
+mod pin_literals;
+#[path = "promote.rs"]
+mod promote;
+pub(super) use comments::enclosed;
+#[cfg(test)]
+#[path = "node_sheet.rs"]
+mod sheet;
+#[path = "node_style.rs"]
+mod style;
+use style::{HEADER, ROW, header_color, pin_offset};
+pub(super) use style::{Hint, color, node_size};
 #[path = "drag.rs"]
 mod drag;
 #[path = "node_context.rs"]
 mod node_context;
+#[path = "wire_edit.rs"]
+mod wire_edit;
+#[path = "wire_insert.rs"]
+mod wire_insert;
+#[path = "wire_routes.rs"]
+mod wire_routes;
 use crate::graph::{Kind, Link, Node, NodeId, Pin, Signal};
 pub(super) use drag::{Symbol, symbol_row};
 use gpui::{
@@ -11,23 +37,47 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 
-const WIDTH: f32 = 220.;
-const HEADER: f32 = 36.;
-const ROW: f32 = 36.;
-
 #[derive(Default)]
 pub(super) struct CanvasState {
+    scope: Option<u64>,
+    literal: Option<pin_literals::Edit>,
+    symbol_drop: Option<drag::DropChoice>,
     cursor: super::cursor::GestureCursor,
     pub(super) context: Option<NodeMenu>,
     pub(super) selection: std::collections::BTreeSet<NodeId>,
     origin: Rc<Cell<Point<Pixels>>>,
     right_press: Option<RightPress>,
-    drag: Option<(Option<NodeId>, Point<Pixels>)>,
-    moved: bool,
+    drag: Option<CanvasDrag>,
     connecting: Option<Pin>,
+    connecting_input: Option<Pin>,
+    moving_wire: Option<Link>,
+    navigation: bookmarks::Navigation,
+    comments: comments::Comments,
+    point_drag: Option<(Link, usize, [f32; 2])>,
+    wire_menu: Option<wire_edit::WireMenu>,
+    insertion: Option<wire_insert::Insertion>,
     marquee: Option<Marquee>,
     pointer: Point<Pixels>,
+    hovered_pin: Option<(bool, Pin)>,
     error: Option<String>,
+}
+
+struct CanvasDrag {
+    origin: Point<Pixels>,
+    pan: [f32; 2],
+    anchor: Option<NodeId>,
+    positions: std::collections::BTreeMap<NodeId, [f32; 2]>,
+    folded_frames: Vec<usize>,
+    moved: bool,
+    free: bool,
+    scrolling: Option<gpui::Task<()>>,
+}
+
+fn edge_speed(pointer: f32, extent: f32) -> f32 {
+    if extent < 80. {
+        return 0.;
+    }
+    ((36. - pointer).clamp(0., 36.) - (pointer + 36. - extent).clamp(0., 36.)) / 3.
 }
 
 struct RightPress {
@@ -47,34 +97,92 @@ enum RightTarget {
 #[derive(Clone, Copy)]
 pub(super) struct NodeMenu {
     id: NodeId,
+    anchor: NodeId,
     position: [f32; 2],
     paste_at: [f32; 2],
     can_paste: bool,
 }
 
 struct Marquee {
+    previous: (Option<NodeId>, std::collections::BTreeSet<NodeId>),
     start: [f32; 2],
     end: [f32; 2],
     base: std::collections::BTreeSet<NodeId>,
     toggle: bool,
 }
 
-fn header_color(node: &Node) -> u32 {
-    if node.kind.is_signature_node() {
-        return 0x763038;
+#[cfg(test)]
+#[path = "canvas_timings.rs"]
+mod timings;
+
+#[cfg(all(test, windows))]
+#[path = "canvas_interaction_tests.rs"]
+mod interaction_tests;
+
+#[derive(Default)]
+struct WireGeometry {
+    inferred: crate::graph::InferredPins,
+    wires: Vec<([f32; 2], [f32; 2], u32)>,
+    connected_pins: std::collections::BTreeSet<(bool, Pin)>,
+}
+
+#[cfg(test)]
+fn wire_geometry(graph: &crate::graph::Graph, hover: Option<(bool, Pin)>) -> WireGeometry {
+    projected_wires(graph, hover, &folds::View::new(graph, None))
+}
+
+fn projected_wires(
+    graph: &crate::graph::Graph,
+    hover: Option<(bool, Pin)>,
+    view: &folds::View,
+) -> WireGeometry {
+    let inferred = graph.inferred_pins().unwrap_or_default();
+    let highlighted = hover
+        .map(|pin| style::path_wires(graph, pin))
+        .unwrap_or_default();
+    let mut wires = Vec::new();
+    let mut connected_pins = std::collections::BTreeSet::new();
+    for (index, link) in graph.links.iter().enumerate() {
+        connected_pins.insert((false, link.to));
+        connected_pins.insert((true, link.from));
+        if let (Some(from), Some(to)) = (
+            graph.nodes.get(&link.from.node),
+            graph.nodes.get(&link.to.node),
+        ) {
+            let signal = from
+                .pin(link.from.slot, true)
+                .map_or(Signal::Value, |(_, signal)| signal);
+            let signal = inferred.signal(link.from, true).unwrap_or(signal);
+            let Some((mut a, end)) = view.endpoints(
+                *link,
+                pin_offset(from, link.from.slot, true),
+                pin_offset(to, link.to.slot, false),
+            ) else {
+                continue;
+            };
+            let points = if view.direct(*link) {
+                graph.route_points(*link)
+            } else {
+                &[]
+            };
+            for b in points.iter().copied().chain([end]) {
+                wires.push((
+                    a,
+                    b,
+                    if !highlighted.is_empty() && !highlighted.contains(&index) {
+                        style::DIM_WIRE
+                    } else {
+                        color(signal)
+                    },
+                ));
+                a = b;
+            }
+        }
     }
-    match node.kind {
-        Kind::JsonOp(_) | Kind::HttpAction(_) => 0x235c66,
-        Kind::Operator(_) | Kind::Add => 0x4c3a66,
-        Kind::Literal
-        | Kind::Integer
-        | Kind::Boolean
-        | Kind::Text
-        | Kind::Unit
-        | Kind::RustFunctionResult
-        | Kind::RustCall => 0x295449,
-        Kind::RustLet | Kind::VariableSet | Kind::RustAssign(..) => 0x67432f,
-        _ => 0x294e70,
+    WireGeometry {
+        inferred,
+        wires,
+        connected_pins,
     }
 }
 
@@ -105,39 +213,15 @@ fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &mut gpu
     }
 }
 
-pub(super) fn node_size(node: &Node) -> [f32; 2] {
-    let rows = f32::from(
-        u16::try_from(node.pin_count(false).max(node.pin_count(true))).unwrap_or(u16::MAX),
-    );
-    [
-        WIDTH,
-        HEADER + ROW * rows + if node.value.is_empty() { 2. } else { 32. },
-    ]
-}
-
-fn pin_offset(node: &Node, slot: usize, output: bool) -> [f32; 2] {
-    let row = f32::from(u16::try_from(slot).unwrap_or(u16::MAX));
-    [
-        node.position[0] + if output { WIDTH - 10. } else { 10. },
-        node.position[1] + HEADER + ROW * (row + 0.5),
-    ]
-}
-
-pub(super) fn color(signal: Signal) -> u32 {
-    match signal {
-        Signal::Flow => 0xdce4ee,
-        Signal::Float | Signal::Int => 0x82c9a0,
-        Signal::Text => 0xe7b97d,
-        Signal::Bool => 0xdf8ba3,
-        Signal::Value | Signal::Rust => 0x91baf1,
-        Signal::Router | Signal::Route | Signal::Listener => 0xbba0e7,
-        Signal::Json | Signal::JsonInput => 0x75c8cd,
-    }
-}
-
 impl Editor {
     fn begin_right_press(&mut self, origin: Point<Pixels>, target: RightTarget) {
+        self.canvas_state.symbol_drop = None;
+        self.canvas_state.insertion = None;
         self.canvas_state.context = None;
+        self.canvas_state.wire_menu = None;
+        if self.canvas_state.moving_wire.is_some() {
+            self.clear_wire();
+        }
         self.canvas_state.right_press = Some(RightPress {
             origin,
             pan: self.pan,
@@ -145,13 +229,234 @@ impl Editor {
             moved: false,
         });
     }
-    fn finish_canvas_drag(&mut self) {
-        self.canvas_state.drag = None;
-        if std::mem::take(&mut self.canvas_state.moved) {
-            self.changed();
+    pub(super) fn canvas_shortcuts_enabled(&self, window: &gpui::Window) -> bool {
+        self.focus.is_focused(window)
+            && self.canvas_state.literal.is_none()
+            && self.canvas_state.symbol_drop.is_none()
+            && self.has_canvas()
+            && !self.welcome_active()
+            && !self.find.visible()
+            && self.panel.menu.is_none()
+            && self.form.is_none()
+            && self.canvas_state.context.is_none()
+            && self.canvas_state.wire_menu.is_none()
+            && self.canvas_state.insertion.is_none()
+            && !self.view_menu
+            && !self.recent_open
+            && self.canvas_state.comments.drag.is_none()
+            && self.canvas_state.comments.edit.is_none()
+            && self.canvas_state.point_drag.is_none()
+            && self.canvas_state.drag.is_none()
+            && self.canvas_state.marquee.is_none()
+            && self.canvas_state.connecting.is_none()
+            && self.canvas_state.connecting_input.is_none()
+            && self.canvas_state.right_press.is_none()
+    }
+
+    fn begin_drag(&mut self, anchor: Option<NodeId>, origin: Point<Pixels>) {
+        self.canvas_state.insertion = None;
+        let mut positions = std::collections::BTreeMap::new();
+        if let Some(id) = anchor {
+            for &key in self
+                .canvas_state
+                .selection
+                .iter()
+                .chain(std::iter::once(&id))
+            {
+                if let Some(node) = self.graph.nodes.get(&key) {
+                    positions.insert(key, node.position);
+                }
+            }
         }
+        let folded_frames = if positions.len() > 1 && !self.graph.folds.is_empty() {
+            (0..self.graph.frames.len())
+                .filter(|&i| {
+                    let (ids, _) = enclosed(&self.graph, i);
+                    !ids.is_empty()
+                        && self.graph.folds.iter().any(|f| {
+                            ids.is_subset(&f.members)
+                                && f.members.iter().all(|id| positions.contains_key(id))
+                        })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.canvas_state.drag = Some(CanvasDrag {
+            folded_frames,
+            origin,
+            pan: self.pan,
+            anchor,
+            positions,
+            moved: false,
+            free: false,
+            scrolling: None,
+        });
+    }
+
+    fn update_drag(&mut self, pointer: Point<Pixels>, free: bool) {
+        let Some(drag) = &mut self.canvas_state.drag else {
+            return;
+        };
+        let offset = pointer - drag.origin;
+        let delta = [f32::from(offset.x), f32::from(offset.y)];
+        if !drag.moved && delta[0] * delta[0] + delta[1] * delta[1] <= 16. {
+            return;
+        }
+        drag.moved = true;
+        drag.free = free;
+        let Some(id) = drag.anchor else {
+            self.pan = [drag.pan[0] + delta[0], drag.pan[1] + delta[1]];
+            return;
+        };
+        let Some(anchor) = drag.positions.get(&id) else {
+            return;
+        };
+        let mut shift = [0.; 2];
+        for axis in 0..2 {
+            shift[axis] = (delta[axis] + drag.pan[axis] - self.pan[axis]) / self.zoom;
+            if !free {
+                shift[axis] = ((anchor[axis] + shift[axis]) / 16.).round() * 16. - anchor[axis];
+            }
+        }
+        for (id, start) in &drag.positions {
+            if let Some(node) = self.graph.nodes.get_mut(id) {
+                node.position = [start[0] + shift[0], start[1] + shift[1]];
+            }
+        }
+        let single = drag.positions.len() == 1;
+        self.canvas_state.insertion = if single && !free {
+            self.insertion_at(id, self.canvas_position(pointer))
+        } else {
+            None
+        };
+    }
+
+    fn edge_delta(&self) -> [f32; 2] {
+        let local = self.canvas_state.pointer - self.canvas_state.origin.get();
+        [
+            edge_speed(f32::from(local.x), self.bounds[0]),
+            edge_speed(f32::from(local.y), self.bounds[1]),
+        ]
+    }
+
+    fn track_edge(&mut self, cx: &mut Context<Self>) {
+        let at_edge = self.edge_delta() != [0.; 2];
+        let Some(drag) = self.canvas_state.drag.as_mut() else {
+            return;
+        };
+        if !at_edge {
+            drag.scrolling = None;
+            return;
+        }
+        if drag.anchor.is_none() || !drag.moved || drag.scrolling.is_some() {
+            return;
+        }
+        // Dropping the gesture cancels its timer, including on Esc or a graph switch.
+        drag.scrolling = Some(cx.spawn(async move |editor, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                if !editor
+                    .update(cx, |e, cx| {
+                        let Some(free) = e.canvas_state.drag.as_ref().map(|d| d.free) else {
+                            return false;
+                        };
+                        let delta = e.edge_delta();
+                        if delta != [0.; 2] {
+                            e.pan[0] += delta[0];
+                            e.pan[1] += delta[1];
+                            e.update_drag(e.canvas_state.pointer, free);
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn cancel_canvas_gesture(&mut self) {
+        self.canvas_state.literal = None;
+        self.canvas_state.symbol_drop = None;
+        self.canvas_state.navigation.open = false;
+        self.finish_comment(true);
+        self.canvas_state.comments.edit = None;
+        self.finish_point(true);
+        self.canvas_state.insertion = None;
+        if let Some(drag) = self.canvas_state.drag.take() {
+            self.pan = drag.pan;
+            for (id, start) in drag.positions {
+                if let Some(node) = self.graph.nodes.get_mut(&id) {
+                    node.position = start;
+                }
+            }
+        }
+        if let Some(press) = self.canvas_state.right_press.take() {
+            self.pan = press.pan;
+        }
+        if let Some(m) = self.canvas_state.marquee.take() {
+            (self.selected, self.canvas_state.selection) = m.previous;
+        }
+        self.clear_wire();
+        self.canvas_state.error = None;
+    }
+
+    fn finish_canvas_drag(&mut self) {
+        self.finish_comment(false);
+        self.finish_point(false);
+        let Some(drag) = self.canvas_state.drag.take() else {
+            return;
+        };
+        if !drag.moved || drag.anchor.is_none() {
+            return;
+        }
+        if let Some(plan) = &self.canvas_state.insertion {
+            // Keep the underlying graph unchanged while the user chooses a pair.
+            if let Some(node) = self.graph.nodes.get_mut(&plan.id) {
+                node.position = drag.positions[&plan.id];
+            }
+            if let [pair] = plan.choices.as_slice() {
+                self.insert_choice(*pair);
+            }
+            return;
+        }
+        if let Some(anchor) = drag.anchor
+            && let Some(start) = drag.positions.get(&anchor)
+            && let Some(end) = self.graph.nodes.get(&anchor).map(|n| n.position)
+        {
+            for i in drag.folded_frames {
+                if let Some(frame) = self.graph.frames.get_mut(i) {
+                    for axis in 0..2 {
+                        frame.position[axis] += end[axis] - start[axis];
+                    }
+                }
+            }
+            for route in &mut self.graph.routes {
+                if drag.positions.contains_key(&route.link.from.node)
+                    && drag.positions.contains_key(&route.link.to.node)
+                {
+                    for point in &mut route.points {
+                        for i in 0..2 {
+                            point[i] += end[i] - start[i];
+                        }
+                    }
+                }
+            }
+        }
+        self.changed();
     }
     pub(super) fn delete_canvas_selection(&mut self) {
+        if let Some(index) = self.selected_frame() {
+            self.graph.frames.remove(index);
+            self.clear_comments();
+            self.record_change("Delete comment", vec![]);
+            return;
+        }
         let mut selection = std::mem::take(&mut self.canvas_state.selection);
         selection.extend(self.selected);
         selection.retain(|id| {
@@ -160,10 +465,16 @@ impl Editor {
                 .get(id)
                 .is_some_and(|node| !node.kind.is_signature_node())
         });
-        self.graph.nodes.retain(|id, _| !selection.contains(id));
-        self.graph.links.retain(|link| {
-            !selection.contains(&link.from.node) && !selection.contains(&link.to.node)
-        });
+        if selection.len() == 1
+            && let Some(id) = selection.first()
+        {
+            self.graph.remove_and_reconnect(*id);
+        } else {
+            self.graph.nodes.retain(|id, _| !selection.contains(id));
+            self.graph.links.retain(|link| {
+                !selection.contains(&link.from.node) && !selection.contains(&link.to.node)
+            });
+        }
         self.selected = self.selected.filter(|id| !selection.contains(id));
         self.changed();
     }
@@ -193,35 +504,64 @@ impl Editor {
         let zoom = self.zoom;
         let pan = self.pan;
         let origin = self.canvas_state.origin.clone();
-        let mut wires = Vec::new();
-        let mut connected_pins = std::collections::BTreeSet::new();
-        for link in &self.graph.links {
-            connected_pins.insert((false, link.to));
-            connected_pins.insert((true, link.from));
-            if let (Some(from), Some(to)) = (
-                self.graph.nodes.get(&link.from.node),
-                self.graph.nodes.get(&link.to.node),
-            ) {
-                let signal = from
-                    .pin(link.from.slot, true)
-                    .map_or(Signal::Value, |(_, signal)| signal);
-                wires.push((
-                    pin_offset(from, link.from.slot, true),
-                    pin_offset(to, link.to.slot, false),
-                    color(signal),
-                ));
+        let owner = self.selected_local();
+        let related = self.related_nodes();
+        let view = folds::View::new(&self.graph, self.canvas_state.scope);
+        let WireGeometry {
+            inferred,
+            mut wires,
+            connected_pins,
+        } = projected_wires(&self.graph, self.canvas_state.hovered_pin, &view);
+        if let Some(plan) = &self.canvas_state.insertion
+            && self.canvas_state.drag.is_some()
+            && let Some(node) = self.graph.nodes.get(&plan.id)
+            && let Some(from) = self.graph.nodes.get(&plan.wire.from.node)
+            && let Some(to) = self.graph.nodes.get(&plan.wire.to.node)
+        {
+            let points = self.graph.route_points(plan.wire);
+            let left = points
+                .get(plan.segment.wrapping_sub(1))
+                .copied()
+                .unwrap_or_else(|| pin_offset(from, plan.wire.from.slot, true));
+            let right = points
+                .get(plan.segment)
+                .copied()
+                .unwrap_or_else(|| pin_offset(to, plan.wire.to.slot, false));
+            wires.retain(|(a, b, _)| *a != left || *b != right);
+            let mut inputs = std::collections::BTreeSet::new();
+            let mut outputs = std::collections::BTreeSet::new();
+            for &(i, o) in &plan.choices {
+                if inputs.insert(i) {
+                    wires.push((left, pin_offset(node, i, false), style::SELECTED));
+                }
+                if outputs.insert(o) {
+                    wires.push((pin_offset(node, o, true), right, style::SELECTED));
+                }
             }
         }
         if let Some(pin) = self.canvas_state.connecting
             && let Some(node) = self.graph.nodes.get(&pin.node)
         {
             wires.push((
-                pin_offset(node, pin.slot, true),
+                view.port_point(true, pin)
+                    .unwrap_or_else(|| pin_offset(node, pin.slot, true)),
                 self.canvas_position(self.canvas_state.pointer),
                 0x91baf1,
             ));
         }
-        let manipulating = self.canvas_state.drag.is_some()
+        if let Some(pin) = self.canvas_state.connecting_input
+            && let Some(node) = self.graph.nodes.get(&pin.node)
+        {
+            wires.push((
+                self.canvas_position(self.canvas_state.pointer),
+                view.port_point(false, pin)
+                    .unwrap_or_else(|| pin_offset(node, pin.slot, false)),
+                0x91baf1,
+            ));
+        }
+        let manipulating = self.canvas_state.comments.drag.is_some()
+            || self.canvas_state.point_drag.is_some()
+            || self.canvas_state.drag.is_some()
             || self
                 .canvas_state
                 .right_press
@@ -229,7 +569,8 @@ impl Editor {
                 .is_some_and(|press| press.moved)
             || self.canvas_state.marquee.is_some();
         let cursor = self.canvas_state.cursor.clone();
-        let wiring = self.canvas_state.connecting.is_some();
+        let wiring =
+            self.canvas_state.connecting.is_some() || self.canvas_state.connecting_input.is_some();
         let mut surface = div()
             .id("graph-canvas")
             .relative()
@@ -240,30 +581,31 @@ impl Editor {
             .when(wiring, |d| d.cursor(CursorStyle::Crosshair))
             .on_drop(cx.listener(|this, symbol: &Symbol, window, cx| {
                 let position = this.canvas_position(window.mouse_position());
-                match symbol
-                    .template(window.modifiers().alt)
-                    .and_then(|node| this.graph.place(node, position))
-                {
-                    Ok(id) => {
-                        this.selected = Some(id);
-                        this.canvas_state.selection.clear();
-                        this.changed();
-                    }
-                    Err(error) => this.report(Err(error)),
-                }
-                window.focus(&this.focus);
+                let mods = window.modifiers();
+                this.drop_symbol(symbol, position, mods.control, mods.alt);
+                window.focus(&this.focus, cx);
                 cx.notify();
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.canvas_state.context = None;
+                    this.canvas_state.wire_menu = None;
+                    this.canvas_state.symbol_drop = None;
+                    this.canvas_state.insertion = None;
+                    this.clear_comments();
+                    this.canvas_state.navigation.open = false;
                     this.panel.outline = None;
                     this.canvas_state.drag = None;
                     if let Some(from) = this.canvas_state.connecting.take() {
                         this.open_palette(event.position, Some(from), window, cx);
+                    } else if event.click_count == 2
+                        && this.add_point(this.canvas_position(event.position))
+                    {
+                        this.canvas_state.marquee = None;
                     } else {
+                        let previous = (this.selected, this.canvas_state.selection.clone());
                         let mut base = std::collections::BTreeSet::new();
                         if event.modifiers.shift || event.modifiers.control {
                             base.clone_from(&this.canvas_state.selection);
@@ -273,6 +615,7 @@ impl Editor {
                         this.selected = base.first().copied();
                         let start = this.canvas_position(event.position);
                         this.canvas_state.marquee = Some(Marquee {
+                            previous,
                             start,
                             end: start,
                             base,
@@ -285,7 +628,7 @@ impl Editor {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.begin_right_press(event.position, RightTarget::Canvas);
                     cx.notify();
                 }),
@@ -293,8 +636,8 @@ impl Editor {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
-                    this.canvas_state.drag = Some((None, event.position));
+                    window.focus(&this.focus, cx);
+                    this.begin_drag(None, event.position);
                     cx.notify();
                 }),
             )
@@ -307,22 +650,31 @@ impl Editor {
                     {
                         match press.target {
                             RightTarget::Canvas => {
-                                let from = this.canvas_state.connecting.take();
-                                this.open_palette(event.position, from, window, cx);
+                                if let Some(from) = this.canvas_state.connecting.take() {
+                                    this.open_palette(event.position, Some(from), window, cx);
+                                } else if let Some(to) = this.canvas_state.connecting_input.take() {
+                                    this.open_input_palette(event.position, to, window, cx);
+                                } else {
+                                    this.open_palette(event.position, None, window, cx);
+                                }
                             }
                             RightTarget::Node(id) => {
+                                let mut anchor = id;
                                 if this.canvas_state.selection.contains(&id)
                                     || this.selected == Some(id)
                                 {
+                                    anchor = this.selected.unwrap_or(id);
                                     this.canvas_state.selection.extend(this.selected);
                                 } else {
                                     this.canvas_state.selection.clear();
                                 }
                                 this.selected = Some(id);
                                 this.canvas_state.connecting = None;
+                                this.canvas_state.connecting_input = None;
                                 let point = event.position - this.canvas_state.origin.get();
                                 this.canvas_state.context = Some(NodeMenu {
                                     id,
+                                    anchor,
                                     paste_at: this.canvas_position(event.position),
                                     can_paste: super::clipboard::has_nodes(cx),
                                     position: [
@@ -334,14 +686,7 @@ impl Editor {
                                 });
                             }
                             RightTarget::Pin { pin, output } => {
-                                this.graph.links.retain(|link| {
-                                    if output {
-                                        link.from != pin
-                                    } else {
-                                        link.to != pin
-                                    }
-                                });
-                                this.changed();
+                                this.open_pin_menu(pin, output, event.position);
                             }
                         }
                     }
@@ -359,11 +704,66 @@ impl Editor {
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 this.canvas_state.pointer = event.position;
                 let world = this.canvas_position(event.position);
+                if this.canvas_state.comments.drag.is_some() {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.move_comment(world);
+                    } else {
+                        this.finish_comment(false);
+                    }
+                    cx.notify();
+                    return;
+                }
+                if this.canvas_state.point_drag.is_some() {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.move_point(world);
+                    } else {
+                        this.finish_canvas_drag();
+                    }
+                    cx.notify();
+                    return;
+                }
+                let hovered = if event.pressed_button.is_none()
+                    || this.canvas_state.connecting.is_some()
+                    || this.canvas_state.connecting_input.is_some()
+                {
+                    let view = folds::View::new(&this.graph, this.canvas_state.scope);
+                    this.graph
+                        .nodes
+                        .iter()
+                        .rev()
+                        .filter(|(id, _)| view.visible(**id))
+                        .find_map(|(&id, node)| {
+                            style::pin_at(node, world)
+                                .map(|(output, slot)| (output, Pin { node: id, slot }))
+                        })
+                        .or_else(|| view.port_at(world))
+                } else {
+                    None
+                };
+                if hovered != this.canvas_state.hovered_pin {
+                    this.canvas_state.hovered_pin = hovered;
+                    cx.notify();
+                }
                 if event.pressed_button == Some(MouseButton::Left) {
                     if let Some(m) = &mut this.canvas_state.marquee {
                         m.end = world;
                         this.canvas_state.selection.clone_from(&m.base);
+                        let view = folds::View::new(&this.graph, this.canvas_state.scope);
+                        for key in view.marquee(m.start, world) {
+                            if let Some(f) = this.graph.folds.iter().find(|f| f.key == key) {
+                                for id in &f.members {
+                                    if m.toggle && m.base.contains(id) {
+                                        this.canvas_state.selection.remove(id);
+                                    } else {
+                                        this.canvas_state.selection.insert(*id);
+                                    }
+                                }
+                            }
+                        }
                         for (&id, node) in &this.graph.nodes {
+                            if !view.visible(id) {
+                                continue;
+                            }
                             let size = node_size(node);
                             if (0..2).all(|i| {
                                 node.position[i] <= m.start[i].max(world[i])
@@ -376,7 +776,12 @@ impl Editor {
                                 }
                             }
                         }
-                        this.selected = this.canvas_state.selection.first().copied();
+                        this.selected = this
+                            .canvas_state
+                            .selection
+                            .iter()
+                            .find(|id| view.visible(**id))
+                            .copied();
                         cx.notify();
                         return;
                     }
@@ -399,27 +804,13 @@ impl Editor {
                 if event.pressed_button.is_none() {
                     this.finish_canvas_drag();
                 }
-                if let Some((node, previous)) = this.canvas_state.drag {
-                    let delta = event.position - previous;
-                    let delta = [f32::from(delta.x), f32::from(delta.y)];
-                    match node {
-                        Some(id) => {
-                            for (node_id, node) in &mut this.graph.nodes {
-                                if *node_id == id || this.canvas_state.selection.contains(node_id) {
-                                    node.position[0] += delta[0] / this.zoom;
-                                    node.position[1] += delta[1] / this.zoom;
-                                }
-                            }
-                            this.canvas_state.moved = true;
-                        }
-                        None => {
-                            this.pan[0] += delta[0];
-                            this.pan[1] += delta[1];
-                        }
-                    }
-                    this.canvas_state.drag = Some((node, event.position));
+                if this.canvas_state.drag.is_some() {
+                    this.update_drag(event.position, event.modifiers.alt);
+                    this.track_edge(cx);
                     cx.notify();
-                } else if this.canvas_state.connecting.is_some() {
+                } else if this.canvas_state.connecting.is_some()
+                    || this.canvas_state.connecting_input.is_some()
+                {
                     cx.notify();
                 }
             }))
@@ -428,8 +819,12 @@ impl Editor {
                 cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.canvas_state.marquee = None;
                     this.finish_canvas_drag();
-                    if let Some(from) = this.canvas_state.connecting.take() {
+                    if this.canvas_state.moving_wire.is_some() {
+                        this.clear_wire();
+                    } else if let Some(from) = this.canvas_state.connecting.take() {
                         this.open_palette(event.position, Some(from), window, cx);
+                    } else if let Some(to) = this.canvas_state.connecting_input.take() {
+                        this.open_input_palette(event.position, to, window, cx);
                     }
                     cx.notify();
                 }),
@@ -445,7 +840,14 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.canvas_state.marquee = None;
-                    this.canvas_state.connecting = None;
+                    // An occluding pin menu also triggers mouse_up_out on the canvas.
+                    // Only cancel a live drag here, otherwise the menu loses its click.
+                    if this.canvas_state.connecting.is_some()
+                        || this.canvas_state.connecting_input.is_some()
+                        || this.canvas_state.moving_wire.is_some()
+                    {
+                        this.clear_wire();
+                    }
                     this.finish_canvas_drag();
                     cx.notify();
                 }),
@@ -457,7 +859,14 @@ impl Editor {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+                if this.canvas_state.comments.drag.is_some()
+                    || this.canvas_state.point_drag.is_some()
+                    || this.canvas_state.drag.is_some()
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 let delta = event.delta.pixel_delta(px(24.));
                 if !event.modifiers.shift {
                     let anchor = this.canvas_position(event.position);
@@ -485,9 +894,9 @@ impl Editor {
                                 + point(px(p[0] * zoom + pan[0]), px(p[1] * zoom + pan[1]))
                         };
                         for (from, to, tint) in wires {
+                            let bend = px(wire_insert::bend(from[0], to[0]) * zoom);
                             let from = screen(from);
                             let to = screen(to);
-                            let bend = px((f32::from(to.x - from.x).abs() * 0.5).max(45. * zoom));
                             let mut path = PathBuilder::stroke(px(2.));
                             path.move_to(from);
                             path.cubic_bezier_to(
@@ -504,23 +913,43 @@ impl Editor {
                 .absolute()
                 .size_full(),
             );
+        surface = self.comment_layer(surface, cx);
+        surface = self.route_handles(surface, cx);
+        surface = self.fold_layer(surface, &view, cx);
         for (&id, node) in &self.graph.nodes {
+            if !view.visible(id) {
+                continue;
+            }
+            let [width, height] = node_size(node);
+            let title = style::title(node);
+            let title_hint = node
+                .function
+                .as_ref()
+                .map_or_else(|| title.clone(), |f| f.path.clone());
+            let evaluation = node.call_evaluation();
+            let title_hint = match evaluation {
+                Some(mode) => format!("{title_hint} · {}", mode.explanation()),
+                None => title_hint,
+            };
+            let detailed = zoom >= style::DETAIL_ZOOM;
             let mut card = div()
                 .id(("node", id.0))
                 .absolute()
                 .left(px(node.position[0] * zoom + pan[0]))
                 .top(px(node.position[1] * zoom + pan[1]))
-                .w(px(WIDTH * zoom))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(
-                    if self.selected == Some(id) || self.canvas_state.selection.contains(&id) {
-                        0xf0ac42
-                    } else {
-                        0x56595d
-                    },
-                ))
-                .bg(rgb(0x202123))
+                .w(px(width * zoom))
+                .h(px(height * zoom))
+                .rounded(px(style::RADIUS * zoom))
+                .p(px(style::BORDER * zoom))
+                .bg(rgb(if self.selected == Some(id) {
+                    style::SELECTED
+                } else if self.canvas_state.selection.contains(&id) {
+                    style::GROUP
+                } else if owner == Some(id) || related.is_some_and(|uses| uses.contains(&id)) {
+                    0x55c7b1
+                } else {
+                    style::BORDER_COLOR
+                }))
                 .cursor(if wiring {
                     CursorStyle::Crosshair
                 } else {
@@ -528,18 +957,23 @@ impl Editor {
                 })
                 .shadow_sm()
                 .overflow_hidden()
-                .text_color(rgb(0xe2e6eb))
-                .text_size(px(12. * zoom))
+                .text_color(rgb(style::TEXT))
+                .text_size(px(style::FONT * zoom))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
+                        this.canvas_state.wire_menu = None;
+                        this.canvas_state.symbol_drop = None;
+                        this.clear_comments();
                         if event.modifiers.control {
                             this.canvas_state.selection.extend(this.selected);
-                            if !this.canvas_state.selection.insert(id) {
+                            if this.canvas_state.selection.insert(id) {
+                                this.selected = Some(id);
+                            } else {
                                 this.canvas_state.selection.remove(&id);
+                                this.selected = this.canvas_state.selection.last().copied();
                             }
-                            this.selected = this.canvas_state.selection.last().copied();
                         } else {
                             if !this.canvas_state.selection.contains(&id) {
                                 this.canvas_state.selection.clear();
@@ -551,7 +985,7 @@ impl Editor {
                         } else if this.selected == Some(id)
                             || this.canvas_state.selection.contains(&id)
                         {
-                            this.canvas_state.drag = Some((Some(id), event.position));
+                            this.begin_drag(Some(id), event.position);
                         }
                         cx.stop_propagation();
                         cx.notify();
@@ -560,7 +994,7 @@ impl Editor {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.begin_right_press(event.position, RightTarget::Node(id));
                         cx.stop_propagation();
                         cx.notify();
@@ -568,68 +1002,154 @@ impl Editor {
                 )
                 .child(
                     div()
+                        .id("card-title")
+                        .tooltip(move |_, cx| cx.new(|_| style::Hint(title_hint.clone())).into())
                         .h(px(HEADER * zoom))
                         .px(px(10. * zoom))
+                        .when(self.node_issues.contains_key(&id), |d| d.pr(px(30. * zoom)))
                         .flex()
                         .items_center()
                         .overflow_hidden()
                         .bg(rgb(header_color(node)))
+                        .text_size(px((style::FONT * zoom).max(9.).min(HEADER * zoom * 0.75)))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(node.display_name().into_owned()),
+                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .when_some(evaluation.filter(|_| detailed), |header, mode| {
+                            header.child(
+                                div()
+                                    .ml_1()
+                                    .px_1()
+                                    .flex_shrink_0()
+                                    .rounded_sm()
+                                    .bg(rgb(0x19232d))
+                                    .text_color(rgb(
+                                        if mode == crate::graph::CallEvaluation::OnExec {
+                                            0xbad9f3
+                                        } else {
+                                            0xffce83
+                                        },
+                                    ))
+                                    .text_size(px((10. * zoom).max(9.)))
+                                    .child(mode.badge()),
+                            )
+                        }),
                 );
-            let mut pins = div().flex();
+            let mut pins = div().flex().bg(rgb(style::BODY));
             for output in [false, true] {
-                let mut column = div().w(px(WIDTH * 0.5 * zoom));
+                let mut column = div().w(px((width * 0.5 - style::BORDER) * zoom));
                 for slot in 0..node.pin_count(output) {
                     let Some((label, signal)) = node.pin(slot, output) else {
                         continue;
                     };
                     let pin = Pin { node: id, slot };
+                    let signal = inferred.signal(pin, output).unwrap_or(signal);
                     let tint = color(signal);
                     let connected = connected_pins.contains(&(output, pin));
-                    let glyph = match (signal == Signal::Flow, connected) {
-                        (true, true) => "▶",
-                        (true, false) => "▷",
-                        (false, true) => "●",
-                        (false, false) => "○",
-                    };
-                    let text = if output {
-                        format!("{label}  {glyph}")
+                    // Show the concrete resolved type for typed pins instead of
+                    // the abstract name/category, so `self` reads `&NewStruct<'a>`.
+                    let display = if signal == Signal::Flow {
+                        label.to_owned()
                     } else {
-                        format!("{glyph}  {label}")
+                        inferred
+                            .label(pin, output)
+                            .map(str::to_owned)
+                            .or_else(|| self.pin_display_type(node, slot, output))
+                            .unwrap_or_else(|| label.to_owned())
                     };
-                    let active = self.canvas_state.connecting == Some(pin) && output;
+                    let glyph = style::glyph(signal, &display, connected);
+                    let hint = if label == display {
+                        display.clone()
+                    } else {
+                        format!("{label} · {display}")
+                    };
+                    let icon = div()
+                        .w(px(style::PIN_BOX * zoom))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(glyph);
+                    let literal = if !output && !connected && !wiring && detailed && zoom >= 0.85 {
+                        self.literal_kind(pin)
+                    } else {
+                        None
+                    };
+                    let display = if literal.is_some() {
+                        label.to_owned()
+                    } else {
+                        display
+                    };
+                    let caption = if label == display {
+                        format!("{signal:?}")
+                    } else {
+                        label.to_owned()
+                    };
+                    let text = div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .when(output, |d| d.items_end())
+                        .when(detailed || signal == Signal::Flow, |d| {
+                            d.child(div().max_w_full().truncate().child(display))
+                        })
+                        .when(
+                            detailed
+                                && signal != Signal::Flow
+                                && literal.is_none()
+                                && !caption.eq_ignore_ascii_case(&hint),
+                            |d| {
+                                d.child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .text_size(px(style::CAPTION * zoom))
+                                        .text_color(rgb(style::MUTED))
+                                        .child(caption),
+                                )
+                            },
+                        )
+                        .when_some(literal, |d, kind| d.child(self.literal_chip(pin, kind, cx)));
+                    let active = (self.canvas_state.connecting == Some(pin) && output)
+                        || (self.canvas_state.connecting_input == Some(pin) && !output);
                     column = column.child(
                         div()
+                            .id((if output { "pin-out" } else { "pin-in" }, slot))
+                            .when(self.canvas_state.wire_menu.is_none(), |d| {
+                                d.tooltip(move |_, cx| cx.new(|_| style::Hint(hint.clone())).into())
+                            })
                             .h(px(ROW * zoom))
-                            .px(px(5. * zoom))
                             .flex()
                             .items_center()
                             .when(output, |row| row.justify_end())
                             .overflow_hidden()
                             .text_color(rgb(tint))
                             .cursor(CursorStyle::Crosshair)
-                            .when(active, |row| row.bg(rgb(0x40566e)))
+                            .when(
+                                active || self.canvas_state.hovered_pin == Some((output, pin)),
+                                |row| row.bg(rgb(style::HIGHLIGHT)),
+                            )
+                            .when(self.problem.pin == Some((output, pin)), |row| row.bg(rgb(0x75383e)).text_color(rgb(0xffdfd4)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(
                                     move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                        window.focus(&this.focus);
+                                        window.focus(&this.focus, cx);
                                         this.canvas_state.drag = None;
-                                        this.canvas_state.error = None;
-                                        this.canvas_state.pointer = event.position;
-                                        if output {
-                                            this.canvas_state.connecting = Some(pin);
-                                        } else if let Some(from) =
-                                            this.canvas_state.connecting.take()
+                                        if this.canvas_state.connecting.is_some()
+                                            && !output
+                                            && !event.modifiers.alt
+                                            && !event.modifiers.control
                                         {
-                                            match this.graph.connect(Link { from, to: pin }) {
-                                                Ok(()) => this.changed(),
-                                                Err(error) => {
-                                                    this.canvas_state.error =
-                                                        Some(error.to_string())
-                                                }
-                                            }
+                                            this.complete_wire(pin, false);
+                                        } else {
+                                            this.start_wire(
+                                                pin,
+                                                output,
+                                                event.modifiers.alt,
+                                                event.modifiers.control,
+                                                event.position,
+                                            );
                                         }
                                         cx.stop_propagation();
                                         cx.notify();
@@ -638,16 +1158,16 @@ impl Editor {
                             )
                             .on_mouse_up(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if !output
-                                        && let Some(from) = this.canvas_state.connecting.take()
+                                cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
+                                    if this.canvas_state.moving_wire.is_some()
+                                        || (!output && this.canvas_state.connecting.is_some())
+                                        || (output && this.canvas_state.connecting_input.is_some())
                                     {
-                                        match this.graph.connect(Link { from, to: pin }) {
-                                            Ok(()) => this.changed(),
-                                            Err(error) => {
-                                                this.canvas_state.error = Some(error.to_string())
-                                            }
-                                        }
+                                        this.complete_wire(pin, output);
+                                    } else if !output
+                                        && let Some(to) = this.canvas_state.connecting_input.take()
+                                    {
+                                        this.open_input_palette(event.position, to, window, cx);
                                     }
                                     cx.stop_propagation();
                                     cx.notify();
@@ -661,7 +1181,9 @@ impl Editor {
                                         return;
                                     };
                                     let center = pin_offset(node, slot, output);
-                                    if (world[0] - center[0]).abs() > 13. || !connected {
+                                    if (world[0] - center[0]).abs() > 13.
+                                        || (!connected && signal == Signal::Flow)
+                                    {
                                         return;
                                     }
                                     this.begin_right_press(
@@ -672,37 +1194,37 @@ impl Editor {
                                     cx.notify();
                                 }),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .when(output, |label| label.items_end())
-                                    .child(text)
-                                    .child(
-                                        div().text_size(px(9. * zoom)).child(format!("{signal:?}")),
-                                    ),
-                            ),
+                            .children(if output { [text, icon] } else { [icon, text] }),
                     );
                 }
                 pins = pins.child(column);
             }
             card = card.child(pins);
-            if self.node_issues.contains_key(&id) {
+            if let Some(issue) = self.node_issues.get(&id) {
+                let message = issue.clone();
+                let badge = (20. * zoom).max(14.).min(HEADER * zoom * 0.85);
                 card = card.child(
                     div()
-                        .px(px(10. * zoom))
-                        .text_color(rgb(0xffb5ad))
-                        .text_size(px(10. * zoom))
+                        .id("node-error")
+                        .tooltip(move |_, cx| cx.new(|_| style::Hint(message.clone())).into())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(badge * 0.5))
+                        .bg(rgb(style::ISSUE))
+                        .text_color(rgb(style::BODY))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_size(px(badge * 0.7))
                         .absolute()
-                        .top(px(6. * zoom))
-                        .right(px(2. * zoom))
-                        .min_w(px(24.))
-                        .min_h(px(24.))
+                        .top(px(((HEADER + 2. * style::BORDER) * zoom - badge) * 0.5))
+                        .right(px(6. * zoom))
+                        .w(px(badge))
+                        .h(px(badge))
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.selected = Some(id);
                                 this.canvas_state.selection.clear();
                                 this.canvas_state.error = this.node_issues.get(&id).cloned();
@@ -716,14 +1238,42 @@ impl Editor {
             if !node.value.is_empty() {
                 card = card.child(
                     div()
+                        .h(px(style::VALUE_HEIGHT * zoom))
+                        .bg(rgb(style::BODY))
                         .px(px(10. * zoom))
-                        .py(px(6. * zoom))
-                        .text_color(rgb(0xa6aeb7))
+                        .flex()
+                        .items_center()
+                        .text_color(rgb(style::MUTED))
                         .overflow_hidden()
-                        .child(node.value.clone()),
+                        .when(detailed, |d| {
+                            let value = if matches!(node.kind, Kind::RustMatch(_))
+                                && connected_pins.contains(&(false, Pin { node: id, slot: 1 }))
+                            {
+                                format!("{} arms · wired input", node.match_arms.len())
+                            } else {
+                                node.value.clone()
+                            };
+                            d.child(div().flex_1().truncate().child(value))
+                        }),
                 );
             }
             surface = surface.child(card);
+            if let Some(note) = self.graph.notes.get(&id) {
+                surface = surface.child(
+                    div()
+                        .absolute()
+                        .left(px(node.position[0] * zoom + pan[0]))
+                        .top(px(node.position[1] * zoom + pan[1] - (29. * zoom).max(24.)))
+                        .max_w(px((width * zoom).max(115.)))
+                        .truncate()
+                        .rounded_md()
+                        .px_2()
+                        .bg(rgb(0x344456))
+                        .text_size(px((13. * zoom).clamp(11., 16.)))
+                        .text_color(rgb(0xe1edf9))
+                        .child(note.clone()),
+                );
+            }
         }
         if let Some(m) = &self.canvas_state.marquee
             && m.start != m.end
@@ -740,7 +1290,22 @@ impl Editor {
                     .border_color(rgb(0x80adcd)),
             );
         }
-        if let Some(error) = &self.canvas_state.error {
+        if wiring && let Some((output, pin)) = self.canvas_state.hovered_pin {
+            let (tint, message) = match self.wire_preview(pin, output) {
+                Ok(label) => (0x204235, label.to_owned()),
+                Err(error) => (0x4a2429, error.to_string()),
+            };
+            surface = surface.child(
+                div()
+                    .absolute()
+                    .bottom_2()
+                    .left_2()
+                    .p_2()
+                    .bg(rgb(tint))
+                    .text_color(rgb(style::TEXT))
+                    .child(message),
+            );
+        } else if let Some(error) = &self.canvas_state.error {
             surface = surface.child(
                 div()
                     .absolute()
@@ -752,6 +1317,13 @@ impl Editor {
                     .child(error.clone()),
             );
         }
-        surface.child(self.node_context(cx))
+        surface
+            .child(self.node_context(cx))
+            .child(self.wire_menu(cx))
+            .child(self.insertion_menu(cx))
+            .child(self.bookmark_panel(cx))
+            .child(self.annotation_form(cx))
+            .child(self.literal_popup(cx))
+            .child(self.symbol_drop_menu(cx))
     }
 }

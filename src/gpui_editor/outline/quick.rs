@@ -256,6 +256,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if existing {
+            self.ensure_not_entrypoint_rename(&super::RenameTarget::Item(kind, key.clone()))?;
+        }
         let input =
             cx.new(|cx| TextInput::new(key.rsplit("::").next().unwrap_or(&key).to_owned(), cx));
         let handle = input.read(cx).focus_handle(cx);
@@ -391,7 +394,7 @@ impl Editor {
                 .on_action(cx.listener(|e, _: &ClosePopup, w, cx| {
                     e.panel.symbol_name = None;
                     e.reveal_symbol_details(false);
-                    w.focus(&e.focus);
+                    w.focus(&e.focus, cx);
                     cx.stop_propagation();
                     cx.notify();
                 })),
@@ -402,7 +405,7 @@ impl Editor {
         match self.commit_symbol_name(cx) {
             Ok(()) => {
                 self.reveal_symbol_details(false);
-                w.focus(&self.focus);
+                w.focus(&self.focus, cx);
             }
             Err(error) => {
                 if let Some(edit) = &mut self.panel.symbol_name {
@@ -417,6 +420,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
 
     #[test]

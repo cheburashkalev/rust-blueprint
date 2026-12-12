@@ -11,3 +11,12 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Local build/probe artifacts and logs
+/build-*.txt
+/errs*.txt
+/*.rlib
+/probe2_tmp.*
+
+# External helper folders not part of the project
+/cs2-ssh/

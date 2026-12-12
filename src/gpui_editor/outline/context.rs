@@ -1,0 +1,510 @@
+use super::{AddSymbol, Editor};
+use crate::{gpui_editor::dock::Pane, graph::NodeId, project::reverse::MemberKind};
+use anyhow::{bail, Context as _, Result};
+use gpui::{div, prelude::*, px, rgb, Context, Div, MouseButton, Stateful, Window};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::gpui_editor) enum ContextTarget {
+    Function(usize),
+    Local(NodeId),
+    Member { key: String, kind: AddSymbol },
+    Type { key: String, kind: crate::project::custom_types::TypeKind },
+}
+
+#[derive(Clone, Copy)]
+enum ContextAction {
+    Open,
+    AddNode,
+    Get,
+    Set,
+    FindReferences,
+    Rename,
+    MakeNode(usize),
+    BreakNode,
+}
+
+impl Editor {
+    pub(super) fn context_row(
+        &self,
+        row: Stateful<Div>,
+        target: ContextTarget,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let right_target = target.clone();
+        let row = row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |editor, _, _, cx| {
+                editor.sidebar.outline_context = Some(right_target.clone());
+                editor.sidebar.outline_menu = None;
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
+        if self.sidebar.outline_context.as_ref() != Some(&target) {
+            return row;
+        }
+        let menu = self.context_menu(target, cx);
+        row.relative().child(
+            div().absolute().left_0().top(px(24.)).child(
+                gpui::deferred(gpui::anchored().anchor(gpui::Anchor::TopLeft).child(menu))
+                    .with_priority(2),
+            ),
+        )
+    }
+
+    fn context_menu(&self, target: ContextTarget, cx: &mut Context<Self>) -> Div {
+        let mut actions: Vec<(String, ContextAction)> = Vec::new();
+        match target.clone() {
+            ContextTarget::Function(index) if self.is_active_entrypoint(index) => {
+                actions.extend([
+                    ("Open graph".into(), ContextAction::Open),
+                    ("Find references".into(), ContextAction::FindReferences),
+                ]);
+            }
+            ContextTarget::Function(_) => {
+                actions.extend([
+                    ("Open graph".into(), ContextAction::Open),
+                    ("Add call node".into(), ContextAction::AddNode),
+                    ("Find references".into(), ContextAction::FindReferences),
+                    ("Rename".into(), ContextAction::Rename),
+                ]);
+            }
+            ContextTarget::Local(id) => {
+                actions.push(("Get node".into(), ContextAction::Get));
+                if self.graph.nodes.get(&id).is_some_and(|node| {
+                    matches!(
+                        &node.local_binding,
+                        Some(crate::graph::LocalBinding::Named { mutable: true, .. })
+                    )
+                }) {
+                    actions.push(("Set node".into(), ContextAction::Set));
+                }
+                actions.extend([
+                    ("Find references".into(), ContextAction::FindReferences),
+                    ("Rename".into(), ContextAction::Rename),
+                ]);
+            }
+            ContextTarget::Member { key: _, kind } => {
+                if kind == AddSymbol::Macro {
+                    actions.push(("Edit macro".into(), ContextAction::Open));
+                    actions.push(("Add macro node".into(), ContextAction::AddNode));
+                } else {
+                    actions.push(("Get node".into(), ContextAction::Get));
+                }
+                actions.extend([
+                    ("Find references".into(), ContextAction::FindReferences),
+                    ("Rename".into(), ContextAction::Rename),
+                ]);
+            }
+            ContextTarget::Type { key, kind } => {
+                actions.push(("Edit type".into(), ContextAction::Open));
+                if let Some(definition) = self
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.functions.types.iter().find(|ty| ty.name == key))
+                {
+                    if let Some(caller) = self
+                        .document
+                        .as_ref()
+                        .and_then(|document| document.functions.items.get(self.function))
+                        && caller.has_body()
+                        && definition.scope == caller.module_path()
+                    {
+                        let constructors = definition.constructors();
+                        for (index, constructor) in constructors.iter().enumerate() {
+                            let title = if constructors.len() == 1 {
+                                "Add Make node".to_owned()
+                            } else {
+                                format!("Add {}", constructor.title)
+                            };
+                            actions.push((title, ContextAction::MakeNode(index)));
+                        }
+                        if kind == crate::project::custom_types::TypeKind::Structure
+                            && definition.generics().params.is_empty()
+                            && definition.settings().is_ok_and(|settings| {
+                                matches!(
+                                    settings.body,
+                                    crate::project::custom_types::TypeBody::Structure { fields, .. }
+                                        if !fields.is_empty()
+                                )
+                            })
+                        {
+                            actions.push(("Add Break node".into(), ContextAction::BreakNode));
+                        }
+                    }
+                }
+                actions.extend([
+                    ("Find references".into(), ContextAction::FindReferences),
+                    ("Rename".into(), ContextAction::Rename),
+                ]);
+            }
+        }
+
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let popup_bounds = bounds.clone();
+        let outside_bounds = popup_bounds.clone();
+        let mut menu = div()
+            .occlude()
+            .w(px(184.))
+            .p_1()
+            .bg(rgb(0x242527))
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(0x4e5054))
+            .shadow_md()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(
+                cx.listener(move |editor, event: &gpui::MouseDownEvent, _, cx| {
+                    if !outside_bounds.get().contains(&event.position) {
+                        editor.sidebar.outline_context = None;
+                        cx.notify();
+                    }
+                }),
+            );
+
+        for (index, (label, action)) in actions.into_iter().enumerate() {
+            let action_target = target.clone();
+            menu = menu.child(
+                div()
+                    .id(("outline-context-action", index))
+                    .h(px(25.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_color(rgb(0xe2e5e9))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0x354b60)))
+                    .child(label)
+                    .on_click(cx.listener(move |editor, _, window, cx| {
+                        editor.sidebar.outline_context = None;
+                        let result = editor.context_action(&action_target, action, window, cx);
+                        editor.report(result);
+                        cx.notify();
+                    })),
+            );
+        }
+        menu.on_children_prepainted(move |children, _, _| {
+            if let Some(bounds) = children.first() {
+                popup_bounds.set(*bounds);
+            }
+        })
+    }
+
+    fn context_action(
+        &mut self,
+        target: &ContextTarget,
+        action: ContextAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        match action {
+            ContextAction::Open => return self.open_context_target(target, cx),
+            ContextAction::AddNode => return self.add_context_node(target),
+            ContextAction::Get => return self.add_context_variable(target, false),
+            ContextAction::Set => return self.add_context_variable(target, true),
+            ContextAction::FindReferences => return self.find_context_references(target, cx),
+            ContextAction::Rename => match target {
+                ContextTarget::Local(id) => {
+                    self.select_local(*id, true);
+                    let name = self.graph.nodes[id]
+                        .local_binding
+                        .as_ref()
+                        .and_then(|binding| match binding {
+                            crate::graph::LocalBinding::Named { name, .. } => Some(name.clone()),
+                            _ => None,
+                        })
+                        .context("Variable no longer exists")?;
+                    return self.start_local_name(*id, name, true, window, cx);
+                }
+                ContextTarget::Function(index) => {
+                    let function = self
+                        .document
+                        .as_ref()
+                        .and_then(|doc| doc.functions.items.get(*index))
+                        .context("Function no longer exists")?;
+                    return self.start_symbol_name(
+                        AddSymbol::Function,
+                        function.name.clone(),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+                ContextTarget::Member { key, kind } => {
+                    return self.start_symbol_name(*kind, key.clone(), true, window, cx);
+                }
+                ContextTarget::Type { key, kind } => {
+                    return self.start_symbol_name(
+                        AddSymbol::Type(*kind),
+                        key.clone(),
+                        true,
+                        window,
+                        cx,
+                    );
+                }
+            },
+            ContextAction::MakeNode(index) => return self.add_type_constructor(target, index),
+            ContextAction::BreakNode => return self.add_break_type_node(target),
+        }
+    }
+
+    fn open_context_target(
+        &mut self,
+        target: &ContextTarget,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        match target {
+            ContextTarget::Function(index) => {
+                let doc = self.document.as_ref().context("Open a Rust file")?;
+                if self.function == *index {
+                    self.select_outline_properties();
+                    self.panel.outline = None;
+                    Ok(())
+                } else {
+                    let path = doc.path.clone();
+                    self.open_source(&path, Some(*index))
+                }
+            }
+            ContextTarget::Local(id) => {
+                self.select_local(*id, true);
+                Ok(())
+            }
+            ContextTarget::Member { key, kind } => self.begin_member(key, *kind, cx),
+            ContextTarget::Type { key, .. } => self.select_outline_type(key, cx),
+        }
+    }
+
+    fn add_context_node(&mut self, target: &ContextTarget) -> Result<()> {
+        let document = self.document.as_ref().context("Open a Rust file")?;
+        let caller = document
+            .functions
+            .items
+            .get(self.function)
+            .context("Select a function with a body")?;
+        let symbol = match target {
+            ContextTarget::Function(index) => {
+                let function = document
+                    .functions
+                    .items
+                    .get(*index)
+                    .context("Function no longer exists")?;
+                crate::gpui_editor::canvas::Symbol::Call(
+                    function
+                        .call_from(caller)
+                        .context("Function is not available from this scope")?,
+                )
+            }
+            ContextTarget::Member {
+                key,
+                kind: AddSymbol::Macro,
+            } => {
+                let member = document
+                    .functions
+                    .members
+                    .iter()
+                    .find(|member| member.name == *key && member.kind == MemberKind::Macro)
+                    .context("Macro no longer exists")?;
+                crate::gpui_editor::canvas::Symbol::member(member, caller, &document.source)
+                    .context("Macro is not available from this scope")?
+            }
+            ContextTarget::Type { .. } => bail!("This type action does not create a call node"),
+            _ => bail!("This symbol cannot be added as a node"),
+        };
+        let node = symbol.template(false)?;
+        let position = self.canvas_position(self.canvas_center());
+        let id = self.graph.place(node, position)?;
+        self.selected = Some(id);
+        self.canvas_state.selection.clear();
+        self.changed();
+        self.reveal_pane(Pane::Blueprint);
+        Ok(())
+    }
+
+    fn add_context_variable(&mut self, target: &ContextTarget, set: bool) -> Result<()> {
+        let symbol = match target {
+            ContextTarget::Local(id) => self
+                .graph
+                .nodes
+                .get(id)
+                .and_then(|node| node.local_binding.as_ref())
+                .and_then(crate::gpui_editor::canvas::Symbol::local)
+                .context("Variable no longer exists")?,
+            ContextTarget::Member { key, kind } => {
+                let document = self.document.as_ref().context("Open a Rust file")?;
+                let caller = document
+                    .functions
+                    .items
+                    .get(self.function)
+                    .context("Select a function with a body")?;
+                let member = document
+                    .functions
+                    .members
+                    .iter()
+                    .find(|member| member.name == *key && AddSymbol::from(member.kind) == *kind)
+                    .context("Variable no longer exists")?;
+                crate::gpui_editor::canvas::Symbol::member(member, caller, &document.source)
+                    .context("Variable is not available from this scope")?
+            }
+            _ => bail!("This symbol is not a variable"),
+        };
+        let node = symbol.template(set)?;
+        let position = self.canvas_position(self.canvas_center());
+        let id = self.graph.place(node, position)?;
+        self.selected = Some(id);
+        self.canvas_state.selection.clear();
+        self.changed();
+        self.reveal_pane(Pane::Blueprint);
+        Ok(())
+    }
+
+    fn find_context_references(
+        &mut self,
+        target: &ContextTarget,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let document = self.document.as_ref().context("Open a Rust file")?;
+        let source = self.live_source()?;
+        let parsed = crate::project::reverse::Functions::parse(&source)?;
+        let query_label = match target {
+            ContextTarget::Function(index) => parsed
+                .items
+                .get(*index)
+                .map(|function| function.name.clone())
+                .context("Function no longer exists")?,
+            ContextTarget::Member { key, .. } | ContextTarget::Type { key, .. } => key.clone(),
+            ContextTarget::Local(id) => self
+                .graph
+                .nodes
+                .get(id)
+                .and_then(|node| node.local_binding.as_ref())
+                .and_then(|binding| match binding {
+                    crate::graph::LocalBinding::Named { name, .. } => Some(name.clone()),
+                    _ => None,
+                })
+                .context("Variable no longer exists")?,
+        };
+        let offset = match target {
+            ContextTarget::Function(index) => parsed
+                .items
+                .get(*index)
+                .map(|function| function.name_offset)
+                .context("Function no longer exists")?,
+            ContextTarget::Member { key, kind } => parsed
+                .members
+                .iter()
+                .find(|member| member.name == *key && AddSymbol::from(member.kind) == *kind)
+                .map(|member| member.name_offset)
+                .context("Symbol no longer exists")?,
+            ContextTarget::Type { key, .. } => parsed
+                .types
+                .iter()
+                .find(|ty| ty.name == *key)
+                .map(|ty| ty.name_offset)
+                .context("Type no longer exists")?,
+            ContextTarget::Local(id) => {
+                let spans = document.source_spans(self.function, &self.graph)?;
+                let name = self.graph.nodes[id]
+                    .local_binding
+                    .as_ref()
+                    .and_then(|binding| match binding {
+                        crate::graph::LocalBinding::Named { name, .. } => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .context("Variable no longer exists")?;
+                super::rename::local_offset(&source, &spans, *id, name)?
+            }
+        };
+        self.analyzer.request(
+            &document.path,
+            source,
+            offset,
+            super::super::analyzer::Query::References,
+            document.revision().value(),
+        )?;
+        self.graph_references.clear();
+        self.reference_query = Some(query_label);
+        self.reference_type = match target {
+            ContextTarget::Type { key, kind }
+                if *kind == crate::project::custom_types::TypeKind::Structure =>
+            {
+                parsed.types.iter().find(|ty| ty.name == *key).map(|ty| {
+                    super::super::references::TypeIdentity {
+                        name: ty.name.clone(),
+                        scope: ty.scope.clone(),
+                    }
+                })
+            }
+            _ => None,
+        };
+        self.show_tab(super::super::Tab::References);
+        self.watch_jobs(cx);
+        Ok(())
+    }
+
+    fn add_type_constructor(&mut self, target: &ContextTarget, index: usize) -> Result<()> {
+        let ContextTarget::Type { key, .. } = target else {
+            bail!("This action requires a type")
+        };
+        let document = self.document.as_ref().context("Open a Rust file")?;
+        let caller = document
+            .functions
+            .items
+            .get(self.function)
+            .context("Select a function with a body")?;
+        let definition = document
+            .functions
+            .types
+            .iter()
+            .find(|ty| ty.name == *key)
+            .context("Type no longer exists")?;
+        anyhow::ensure!(
+            caller.has_body() && definition.scope == caller.module_path(),
+            "Type constructors are only available in the declaring module"
+        );
+        let syntax = definition
+            .constructors()
+            .get(index)
+            .cloned()
+            .context("Type constructor is no longer available")?;
+        let mut node = crate::graph::Node::new(crate::graph::Kind::RustSyntax);
+        node.syntax = Some(syntax);
+        node.struct_type = definition.path_from(caller.module_path());
+        let id = self.graph.place(node, self.canvas_position(self.canvas_center()))?;
+        self.selected = Some(id);
+        self.canvas_state.selection.clear();
+        self.changed();
+        self.reveal_pane(Pane::Blueprint);
+        Ok(())
+    }
+
+    fn add_break_type_node(&mut self, target: &ContextTarget) -> Result<()> {
+        let ContextTarget::Type { key, .. } = target else {
+            bail!("This action requires a type")
+        };
+        let document = self.document.as_ref().context("Open a Rust file")?;
+        let caller = document
+            .functions
+            .items
+            .get(self.function)
+            .context("Select a function with a body")?;
+        anyhow::ensure!(caller.has_body(), "Select a function with a body");
+        let definition = document
+            .functions
+            .types
+            .iter()
+            .find(|ty| ty.name == *key)
+            .context("Type no longer exists")?;
+        let type_name = definition.path_from(caller.module_path());
+        let fields=crate::project::projections::resolve(&type_name,None,&document.functions,caller.module_path()).context("No accessible fields")?.projections();
+        let mut node = crate::graph::Node::break_struct(&type_name, fields);
+        node.value.clone_from(&type_name);
+        let id = self.graph.place(node, self.canvas_position(self.canvas_center()))?;
+        self.selected = Some(id);
+        self.canvas_state.selection.clear();
+        self.changed();
+        self.reveal_pane(Pane::Blueprint);
+        Ok(())
+    }
+}

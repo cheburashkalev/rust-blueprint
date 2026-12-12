@@ -14,6 +14,10 @@ pub(super) enum Command {
     Submit,
     Cancel,
     Save,
+    CompareDisk,
+    ReviewWiring,
+    ReloadDisk,
+    SaveCopy,
     Run(bool),
     View,
     Show(Zone),
@@ -22,11 +26,21 @@ pub(super) enum Command {
     CloseTab(PathBuf),
     Back,
     Palette,
+    Find,
     Zoom(f32),
     Fit,
     Arrange,
+    Collapse,
+    ApplyExtraction,
+    OpenGroup(Option<u64>),
+    Expand(u64),
     Undo(bool),
     Problem(usize),
+    NextProblem,
+    Recheck,
+    ProblemSource,
+    ApplySuggestion,
+    GraphReference(usize),
     Select(NodeId),
     GraphIssue(usize),
     Target(usize, usize),
@@ -91,20 +105,54 @@ impl Editor {
                 Command::Form(f) => self.show_form(f, window, cx),
                 Command::Submit => {
                     self.finish_form(cx)?;
-                    window.focus(&self.focus);
+                    if self.form.is_none() {window.focus(&self.focus, cx);}
+                }
+                Command::ApplyExtraction => {
+                    match self.apply_extraction(cx) {
+                        Ok(()) => window.focus(&self.focus,cx),
+                        Err(error) => self.extract.error=Some(format!("{error:#}")),
+                    }
                 }
                 Command::Cancel => {
+                    self.extract = Default::default();
+                    if self.find.visible(){
+                        self.find.close();
+                        window.focus(&self.focus,cx);
+                        return Ok(());
+                    }
+                    self.cancel_canvas_gesture();
                     self.file_actions.dismiss();
                     self.sidebar.outline_menu = None;
+                    self.sidebar.outline_context = None;
                     self.panel.outline = None;
                     self.canvas_state.context = None;
                     self.form = None;
                     self.panel.menu = None;
                     self.view_menu = false;
                     self.recent_open = false;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
-                Command::Save => self.save_current(),
+                Command::Save => {
+                    self.finish_literal(cx);
+                    self.save_current()
+                }
+                Command::ReviewWiring => {
+                    let report = self
+                        .document
+                        .as_ref()
+                        .context("No open document")?
+                        .wiring_report()?;
+                    self.console.push_str(&format!("\n{report}\n"));
+                    self.show_tab(Tab::Console);
+                }
+                Command::CompareDisk => {
+                    let doc = self.document.as_ref().context("No open document")?;
+                    let comparison = doc.compare_disk(&self.live_source()?)?;
+                    self.console.push_str(&format!("\n{comparison}\n"));
+                    self.show_tab(Tab::Console);
+                }
+                Command::ReloadDisk => self.reload_conflict()?,
+                Command::SaveCopy => self.copy_conflict()?,
                 Command::Run(check) => self.execute(check, cx),
                 Command::View => {
                     self.view_menu = !self.view_menu;
@@ -125,7 +173,7 @@ impl Editor {
                 Command::Source(p, i) => {
                     self.form = None;
                     self.open_source(&p, i)?;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
                 Command::CloseTab(p) => {
                     if self.document.as_ref().is_some_and(|d| d.path == p) {
@@ -143,6 +191,7 @@ impl Editor {
                     }
                     self.tabs.retain(|path| path != &p);
                 }
+                Command::Find => self.open_find(false, window,cx),
                 Command::Palette => {
                     self.open_palette(self.canvas_center(), None, window, cx);
                 }
@@ -155,6 +204,9 @@ impl Editor {
                     }
                 }
                 Command::Fit => self.fit(),
+                Command::Collapse => self.collapse_selection()?,
+                Command::OpenGroup(key) => self.enter_fold(key),
+                Command::Expand(key) => self.expand_fold(key)?,
                 Command::Arrange => {
                     layout::arrange(&mut self.graph);
                     self.fit();
@@ -162,41 +214,28 @@ impl Editor {
                 }
                 Command::Undo(redo) => self.history(redo),
                 Command::Back => self.back(),
-                Command::Problem(i) => {
-                    if let Some(loc) = self.problems.get(i).and_then(|p| p.location.as_ref()) {
-                        let path = loc.path.clone();
-                        let source = std::fs::read_to_string(&path)?;
-                        let offset = loc
-                            .offset(&source, &project::SourceLocation::line_starts(&source))
-                            .unwrap_or_default();
-                        let doc = Document::open(&path)?;
-                        let idx = doc
-                            .functions
-                            .items
-                            .iter()
-                            .position(|f| f.item_range.contains(&offset));
-                        self.open_source(&path, idx)?;
-                        if let Some(doc) = &self.document {
-                            self.selected = doc
-                                .source_spans(self.function, &self.graph)
-                                .ok()
-                                .and_then(|s| s.node_at(offset));
-                        }
+                Command::Problem(i) => self.open_problem(i)?,
+                Command::NextProblem => self.next_problem()?,
+                Command::Recheck => {
+                    self.execute(true, cx);
+                    self.show_tab(Tab::Problems);
+                }
+                Command::ApplySuggestion => self.apply_problem_fix(cx)?,
+                Command::ProblemSource => {
+                    if self.problem.view.is_some() {
+                        self.problem.showing = true;
                         self.show_tab(Tab::Source);
                     }
                 }
-                Command::Select(id) => {
-                    self.selected = Some(id);
-                }
+                Command::GraphReference(i) => self.open_graph_reference(i)?,
+                Command::Select(id) => self.select_local_issue(id),
                 Command::GraphIssue(i) => {
                     if let Some((path, index, id, _)) = self.preflight.get(i).cloned() {
                         self.open_source(&path, Some(index))?;
                         if self.document.as_ref().is_some_and(|d| d.path == path)
                             && self.function == index
                         {
-                            self.selected = Some(id);
-                            self.canvas_state.selection.clear();
-                            self.canvas_state.selection.insert(id);
+                            self.select_local_issue(id);
                         }
                     }
                 }
@@ -255,7 +294,8 @@ impl Editor {
                 Command::RestartAnalyzer => {
                     self.analyzer.restart();
                     if let Some(doc) = &self.document {
-                        self.analyzer.sync(&doc.path, &doc.source)?;
+                        self.analyzer
+                            .sync(&doc.path, &doc.source, doc.revision().value())?;
                     }
                     self.view_menu = false;
                 }
@@ -302,6 +342,7 @@ impl Editor {
             Tab::Console => Pane::Console,
             Tab::Source => Pane::Source,
             Tab::Problems => Pane::Problems,
+            Tab::References => Pane::References,
             Tab::Libraries => Pane::Libraries,
         };
         self.reveal_pane(pane);
@@ -349,7 +390,8 @@ impl Editor {
             .and_then(|s| s.find(token))
             .unwrap_or_default()
             + range.start;
-        self.analyzer.request(&doc.path, source, offset, query)?;
+        self.analyzer
+            .request(&doc.path, source, offset, query, doc.revision().value())?;
         self.watch_jobs(cx);
         Ok(())
     }
@@ -363,6 +405,7 @@ impl Editor {
                 self.show_tab(Tab::Console);
                 Ok(())
             }
+            analyzer::Reply::References(references) => self.collect_graph_references(references),
             analyzer::Reply::Definition {
                 path,
                 source,
@@ -424,17 +467,33 @@ impl Editor {
                 Command::Recent,
                 self.recent_open,
             ))
-            .child(tool(cx, "save", "Save", Command::Save, false))
+            .child(tool(
+                cx,
+                "save",
+                format!("Save · {}", shortcuts::SAVE),
+                Command::Save,
+                false,
+            ))
             .child(tool(
                 cx,
                 "run",
-                if self.job.is_some() { "Stop" } else { "Run" },
+                format!(
+                    "{} · {}",
+                    if self.job.is_some() { "Stop" } else { "Run" },
+                    shortcuts::RUN
+                ),
                 Command::Run(false),
                 true,
             ));
         if self.project.is_some() {
             bar = bar
-                .child(tool(cx, "check", "Check", Command::Run(true), false))
+                .child(tool(
+                    cx,
+                    "check",
+                    format!("Check · {}", shortcuts::CHECK),
+                    Command::Run(true),
+                    false,
+                ))
                 .child(tool(
                     cx,
                     "libraries",
@@ -443,13 +502,24 @@ impl Editor {
                     false,
                 ));
         }
-        bar.child(div().flex_1()).child(tool(
+        bar.when(!self.welcome_active(),|bar|bar.child(tool(cx,"find-graph","Find · Ctrl+F",Command::Find,self.find.visible()))).child(div().flex_1()).child(tool(
             cx,
             "settings",
             "Workspace",
             Command::View,
             self.view_menu,
         ))
+    }
+    fn check_summary(&self) -> Div {
+        let mut line = row().flex_shrink_0();
+        for (name, state) in self.check_labels() {
+            line = line.child(
+                label(format!("{name} · {}", state.label()))
+                    .px_1()
+                    .text_color(rgb(state.color())),
+            );
+        }
+        line
     }
     pub(super) fn pane(&mut self, pane: Pane, cx: &mut Context<Self>) -> AnyElement {
         let content = match pane {
@@ -465,12 +535,62 @@ impl Editor {
                 .child(self.console.clone())
                 .into_any_element(),
             Pane::Problems => {
-                let mut list = div().p_2().flex().flex_col().gap_1();
-                if self.problems.is_empty()
+                let mut list = div().p_2().flex().flex_col().gap_1().child(self.check_summary());
+                let mut actions = row();
+                if !self.problems.is_empty() || self.checks.has_node_errors {
+                    actions = actions.child(tool(cx, "next-problem", format!("Next problem · {}", shortcuts::NEXT_DIAGNOSTIC), Command::NextProblem, false));
+                }
+                if self.project.is_some() && self.job.is_none() {
+                    actions = actions.child(tool(cx, "check-again", "Recheck", Command::Recheck, false));
+                }
+                if self.problem.view.is_some() {
+                    actions = actions.child(tool(cx, "problem-source", "Show source", Command::ProblemSource, false));
+                }
+                list = list.child(actions);
+                if let Some(p) = self.problem.index.and_then(|i| self.problems.get(i)) {
+                    list = list.child(label(self.problem.caption.clone()).text_color(rgb(0x94cdef)));
+                    if !self.problem.excerpt.is_empty() {
+                        list = list.child(div().font_family("Consolas").child(self.problem.excerpt.clone()));
+                    }
+                    list = list.child(p.message.clone());
+                    for line in p.explanation.lines() {
+                        if line == p.message || self.problem.preview.as_ref().is_some_and(|fix|
+                            line.strip_prefix("help · ") == Some(fix.message.as_str())) {
+                            continue;
+                        }
+                        list = list.child(label(line.to_owned()));
+                    }
+                    if let Some(fix) = &self.problem.preview {
+                        list = list.child(label(format!("Preview · {}", fix.message)))
+                            .child(div().font_family("Consolas").text_color(rgb(0xffafa7)).child(format!("− {}", fix.before)))
+                            .child(div().font_family("Consolas").text_color(rgb(0x99e4ba)).child(format!("+ {}", fix.after)));
+                        if fix.applicable && self.job.is_none() {
+                            list = list.child(row().child(tool(cx, "apply-fix", "Apply and recheck", Command::ApplySuggestion, true)));
+                        } else if !fix.applicable {
+                            list = list.child(label("Review manually · compiler could not verify this edit."));
+                        }
+                    }
+                }
+                let local = self.graph.http_issues(&self.handlers);
+                if self.document.is_some() {
+                    list = list.child(label(format!("rust-analyzer · {}", self.analyzer.status())));
+                }
+                if let Some(message) = &self.checks.local_error
+                    && !local.iter().any(|(_, issue)| issue == message)
+                {
+                    list = list.child(label(format!("Graph · {message}")).text_color(rgb(0xff9595)));
+                }
+                if self.checks.local_error.is_none()
+                    && self.problems.is_empty()
                     && self.node_issues.is_empty()
                     && self.preflight.is_empty()
                 {
-                    list = list.child(label("No problems reported."));
+                    list = list.child(label(match self.checks.cargo {
+                        super::checks::Phase::Stale | super::checks::Phase::Modified if self.project.is_some() => "Run Check to update workspace diagnostics.",
+                        super::checks::Phase::Checking => "Checking workspace…",
+                        super::checks::Phase::Failed => "Check failed. See Console for details.",
+                        _ => "No problems reported.",
+                    }));
                 }
                 for (i, (_, _, _, message)) in self.preflight.iter().enumerate() {
                     list = list.child(tool(
@@ -481,10 +601,7 @@ impl Editor {
                         false,
                     ));
                 }
-                for (id, message) in self
-                    .graph
-                    .http_issues(&self.handlers)
-                    .iter()
+                for (id, message) in local.iter()
                     .filter(|_| self.preflight.is_empty())
                 {
                     list = list.child(tool(
@@ -499,10 +616,36 @@ impl Editor {
                     list = list.child(tool(
                         cx,
                         ("problem", i),
-                        format!("{}   {}", p.severity.label(), p.message),
+                        format!("{} {}  {}  {}", p.severity.label(), p.code.as_deref().unwrap_or_default(),
+                            p.location.as_ref().map(|l| format!("{}:{}:{}",l.path.file_name().unwrap_or_default().to_string_lossy(),l.line,l.column)).unwrap_or_default(),p.message),
                         Command::Problem(i),
-                        false,
+                        self.problem.index == Some(i),
                     ));
+                }
+                list.into_any_element()
+            }
+            Pane::References => {
+                let mut list = div().p_2().flex().flex_col().gap_1();
+                if let Some(query) = &self.reference_query {
+                    list = list.child(label(format!("Find References · {query}")));
+                    if self.graph_references.is_empty() {
+                        list = list.child(label(if self.analyzer.busy() {
+                            "Searching graph nodes…"
+                        } else {
+                            "No graph node references found."
+                        }));
+                    }
+                    for (index, reference) in self.graph_references.iter().enumerate() {
+                        list = list.child(tool(
+                            cx,
+                            ("graph-reference", index),
+                            reference.label.clone(),
+                            Command::GraphReference(index),
+                            false,
+                        ));
+                    }
+                } else {
+                    list = list.child(label("Choose Find References from a symbol menu."));
                 }
                 list.into_any_element()
             }
@@ -512,7 +655,9 @@ impl Editor {
             div().size_full().child(content),
         )
         .size_full();
-        if pane == Pane::Blueprint {
+        if pane == Pane::Problems {
+            area.track(&self.problem.scroll).into_any_element()
+        } else if pane == Pane::Blueprint {
             area.track(&self.sidebar.outline_scroll)
                 .bg(rgb(0x191a1c))
                 .into_any_element()
@@ -634,6 +779,19 @@ impl Editor {
                     .unwrap_or_else(|| "Graph".into()),
             ));
         }
+        if self
+            .document
+            .as_ref()
+            .is_some_and(Document::has_wiring_issue)
+        {
+            tabs = tabs.child(tool(
+                cx,
+                "review-wiring",
+                "Review saved wires",
+                Command::ReviewWiring,
+                true,
+            ));
+        }
         let tabs = ScrollArea::new("file-tabs", tabs)
             .axis(gpui::Axis::Horizontal)
             .flex_shrink_0();
@@ -676,29 +834,83 @@ impl Editor {
         if !self.navigation.is_empty() {
             header = header.child(tool(cx, "back", "Back", Command::Back, false));
         }
+        let read_only = self
+            .document
+            .as_ref()
+            .is_some_and(|doc| doc.read_only_reason().is_some());
+        let path = self.fold_path();
+        if !path.is_empty() {
+            header = header.child(tool(
+                cx,
+                "group-root",
+                name.to_owned(),
+                Command::OpenGroup(None),
+                false,
+            ));
+            for (key, title) in &path {
+                header = header.child(label("›")).child(tool(
+                    cx,
+                    ("group-path", *key as usize),
+                    title.clone(),
+                    Command::OpenGroup(Some(*key)),
+                    true,
+                ));
+            }
+        }
+        let name = if path.is_empty() { name } else { "" };
+        let mut selection = self.canvas_state.selection.clone();
+        selection.extend(self.selected);
+        if !read_only {
+            if self.document.is_some() && !selection.is_empty() {
+                header=header.child(tool(cx,"extract-function","Extract Function",Command::Form(Form::Extract),false));
+            }
+            if let Some(key) = self.selected_fold().or_else(|| path.last().map(|p| p.0)) {
+                header = header.child(tool(
+                    cx,
+                    "expand-group",
+                    format!("Expand · {}", shortcuts::EXPAND),
+                    Command::Expand(key),
+                    false,
+                ));
+            }
+            if selection.len() >= 2 && self.selected_fold().is_none() {
+                header = header.child(tool(
+                    cx,
+                    "collapse-group",
+                    "Collapse",
+                    Command::Collapse,
+                    false,
+                ));
+            }
+        }
         header = header
             .child(div().flex_1().overflow_hidden().child(format!(
                 "{}{}",
                 name,
-                if self.graph != self.baseline {
+                if read_only {
+                    "  · Read only"
+                } else if self.graph != self.baseline {
                     "  *"
                 } else {
                     ""
                 }
             )))
-            .child(tool(
-                cx,
-                "add",
-                "+ Node",
-                Command::Palette,
-                self.panel.menu.is_some(),
-            ))
-            .child(tool(cx, "arrange", "Arrange", Command::Arrange, false))
+            .when(!read_only, |header| {
+                header
+                    .child(tool(
+                        cx,
+                        "add",
+                        "+ Node",
+                        Command::Palette,
+                        self.panel.menu.is_some(),
+                    ))
+                    .child(tool(cx, "arrange", "Arrange", Command::Arrange, false))
+            })
             .child(tool(cx, "zoom-out", "−", Command::Zoom(-0.05), false))
             .child(tool(
                 cx,
                 "fit",
-                format!("Fit · {:.0}%", self.zoom * 100.),
+                format!("Fit · {:.0}% · {}", self.zoom * 100., shortcuts::FIT),
                 Command::Fit,
                 false,
             ))
@@ -716,6 +928,46 @@ impl Editor {
             .flex()
             .flex_col()
             .child(tabs)
+            .when(
+                self.document.as_ref().is_some_and(Document::has_conflict),
+                |column| {
+                    let actions = row()
+                        .h(px(34.))
+                        .px_2()
+                        .bg(rgb(0x423824))
+                        .child(
+                            div()
+                                .text_color(rgb(0xffda96))
+                                .child("File changed on disk"),
+                        )
+                        .child(tool(
+                            cx,
+                            "compare-disk",
+                            "Compare",
+                            Command::CompareDisk,
+                            false,
+                        ))
+                        .child(tool(
+                            cx,
+                            "save-copy",
+                            "Save copy…",
+                            Command::SaveCopy,
+                            false,
+                        ))
+                        .child(tool(
+                            cx,
+                            "reload-disk",
+                            "Reload…",
+                            Command::ReloadDisk,
+                            false,
+                        ));
+                    column.child(
+                        ScrollArea::new("conflict-actions", actions)
+                            .axis(gpui::Axis::Horizontal)
+                            .flex_shrink_0(),
+                    )
+                },
+            )
             .child(
                 ScrollArea::new("graph-tools", header)
                     .axis(gpui::Axis::Horizontal)
@@ -741,12 +993,32 @@ impl Editor {
                 Form::Project(_) => ("New project", "Choose parent folder…"),
                 Form::Handler(_) => ("New HTTP handler", "Create handler"),
                 Form::Find => ("Find project file", "Open"),
+                Form::Extract => ("Extract Function · Rust name", "Preview"),
                 Form::Clone => ("Clone repository", "Clone"),
             };
             menu = menu
                 .key_context("ProjectForm")
                 .child(name)
                 .child(self.field.clone());
+            if form == Form::Extract {
+                if self.extract.busy() {
+                    menu = menu.child(label("Analyzing the selection with rust-analyzer…"));
+                }
+                if let Some((before,after,definition,risks)) = self.extract.current(self.field.read(cx).value()) {
+                    for (title,code,color) in [("Selection",before,0xffb3aa),("Replacement",after,0x9de6bc),("New function",definition,0xb4dfff)] {
+                        menu = menu.child(label(title)).child(div().p_2().rounded_sm().bg(rgb(0x191f25))
+                            .font_family("Consolas").text_size(px(13.)).text_color(rgb(color)).child(code.to_owned()));
+                    }
+                    for risk in risks { menu = menu.child(label(risk.clone())); }
+                    menu = menu.child(label("Apply saves the caller and the new helper together. Check the result with Cargo."));
+                    if self.extract.error.is_none() {
+                        menu = menu.child(row().child(tool(cx,"apply-extraction","Apply extraction",Command::ApplyExtraction,true)));
+                    }
+                }
+                if let Some(error)=&self.extract.error {
+                    menu=menu.child(label(error.clone()).text_color(rgb(0xff9990)));
+                }
+            }
             if let Form::Project(kind) = form {
                 let options = [
                     ("HTTP API", ProjectKind::HttpApi),
@@ -792,7 +1064,13 @@ impl Editor {
             menu = menu.child(
                 row()
                     .child(tool(cx, "submit", action, Command::Submit, true))
-                    .child(tool(cx, "cancel", "Cancel", Command::Cancel, false)),
+                    .child(tool(
+                        cx,
+                        "cancel",
+                        format!("Cancel · {}", shortcuts::CANCEL),
+                        Command::Cancel,
+                        false,
+                    )),
             );
         } else if self.recent_open {
             menu = menu.child(label("RECENT PROJECTS"));
@@ -828,8 +1106,20 @@ impl Editor {
             menu = menu
                 .child(
                     row()
-                        .child(tool(cx, "undo", "Undo", Command::Undo(false), false))
-                        .child(tool(cx, "redo", "Redo", Command::Undo(true), false)),
+                        .child(tool(
+                            cx,
+                            "undo",
+                            format!("Undo · {}", shortcuts::UNDO),
+                            Command::Undo(false),
+                            false,
+                        ))
+                        .child(tool(
+                            cx,
+                            "redo",
+                            format!("Redo · {}", shortcuts::REDO),
+                            Command::Undo(true),
+                            false,
+                        )),
                 )
                 .child(tool(
                     cx,
@@ -973,13 +1263,15 @@ impl Editor {
             .absolute()
             .top(px(44.))
             .left(px(12.))
-            .w(px(340.))
+            .w(px(if self.form==Some(Form::Extract) { 570. } else { 340. }))
             .into_any_element(),
         )
     }
 }
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.commit_blurred_literal(w, cx);
+        self.prepare_local_usage();
         self.restore_detached(cx);
         let size = w.viewport_size();
         self.bounds = [
@@ -1053,7 +1345,10 @@ impl Render for Editor {
                 e.show_form(Form::Project(ProjectKind::HttpApi), w, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|e, _: &FindGraph, w, cx|e.open_find(false,w,cx)))
+            .on_action(cx.listener(|e, _: &FindProject, w, cx|e.open_find(true,w,cx)))
             .on_action(cx.listener(|e, _: &FindFile, w, cx| {
+                e.find.close();
                 e.show_form(Form::Find, w, cx);
                 cx.notify();
             }))
@@ -1065,36 +1360,118 @@ impl Render for Editor {
                 e.execute(false, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|e, _: &CollapseSelection, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.dispatch(Command::Collapse, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|e, _: &ExpandSelection, w, cx| {
+                if e.canvas_shortcuts_enabled(w)
+                    && let Some(key) = e
+                        .selected_fold()
+                        .or_else(|| e.fold_path().last().map(|p| p.0))
+                {
+                    e.dispatch(Command::Expand(key), w, cx);
+                }
+            }))
+            .on_action(cx.listener(|e, _: &NextDiagnostic, w, cx| {
+                if !e.find.visible() && e.form.is_none() {
+                    e.dispatch(Command::NextProblem, w, cx);
+                }
+            }))
             .on_action(cx.listener(|e, _: &Check, _, cx| {
                 e.execute(true, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|e, _: &Undo, _, cx| {
-                e.history(false);
-                cx.notify();
+            .on_action(cx.listener(|e, _: &Undo, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.history(false);
+                    cx.notify();
+                }
             }))
-            .on_action(cx.listener(|e, _: &Redo, _, cx| {
-                e.history(true);
-                cx.notify();
+            .on_action(cx.listener(|e, _: &Redo, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.history(true);
+                    cx.notify();
+                }
             }))
-            .on_action(cx.listener(|e, _: &CopyNodes, _, cx| {
-                if !e.welcome_active() {
+            .on_action(cx.listener(|e, _: &CopyNodes, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
                     let result = e.copy_nodes(cx);
                     e.report(result);
                     cx.notify();
                 }
             }))
             .on_action(cx.listener(|e, _: &PasteNodes, window, cx| {
-                if !e.welcome_active() {
+                if e.canvas_shortcuts_enabled(window) {
                     let at = e.paste_position(window.mouse_position());
                     let result = e.paste_nodes(at, window, cx);
                     e.report(result);
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|e, _: &RemoveNode, _, cx| {
-                e.delete_canvas_selection();
-                cx.notify();
+            .on_action(cx.listener(|e, _: &AddBookmark, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.add_bookmark();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &ViewBookmarks, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.toggle_bookmarks();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &ViewBack, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.travel(false);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &ViewForward, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.travel(true);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &AddComment, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.create_frame(e.paste_position(w.mouse_position()));
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &NodeNote, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.edit_annotation(w, cx);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &DuplicateNodes, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    let result = e.duplicate_nodes();
+                    e.report(result);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &FrameSelection, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.remember_view();
+                    e.frame_selection();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &FrameGraph, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.remember_view();
+                    e.fit();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|e, _: &RemoveNode, w, cx| {
+                if e.canvas_shortcuts_enabled(w) {
+                    e.delete_canvas_selection();
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|e, _: &ConfirmForm, w, cx| e.dispatch(Command::Submit, w, cx)))
             .on_action(
@@ -1113,9 +1490,14 @@ impl Render for Editor {
                     .h(px(23.))
                     .px_2()
                     .bg(rgb(0x222a32))
-                    .child(label(self.status.clone()))
-                    .child(div().flex_1())
-                    .child(label(self.analyzer.status())),
+                    .child(label(self.status.clone()).flex_1().min_w_0().truncate())
+                    .child(
+                        self.check_summary().id("check-summary").cursor_pointer()
+                            .on_click(cx.listener(|e, _, _, cx| {
+                                e.show_tab(Tab::Problems);
+                                cx.notify();
+                            })),
+                    ),
             );
         if let Some(menu) = self.action_popup(w, cx) {
             root = root.child(menu);
@@ -1123,6 +1505,7 @@ impl Render for Editor {
         if let Some(overlay) = self.overlay(size.height, cx) {
             root = root.child(overlay);
         }
+        if let Some(find)=self.find_popup(w,cx){root=root.child(find);}
         root
     }
 }

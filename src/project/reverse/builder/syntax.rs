@@ -87,7 +87,7 @@ impl Builder<'_> {
         let lane = lanes[level];
         lanes[level] += 1.0;
         let position = [
-            88.0 + depth * 225.0 - level_offset * 225.0,
+            288.0 + (depth - level_offset - 1.0) * super::COLUMN,
             45.0 + (self.row + lane) * 152.0,
         ];
         let source = self.slice(span.clone())?;
@@ -175,6 +175,22 @@ impl Builder<'_> {
         } else {
             None
         };
+        // A macro may have its own grammar. Treat unrecognized expressions
+        // as an indivisible source slice, including comments and delimiters.
+        let mut syntax = RustSyntax {
+            input_types: Vec::new(),
+            title: title(expr),
+            inputs: Vec::new(),
+            fragments: Vec::new(),
+            variadic: None,
+            rust_type: None,
+        };
+        if matches!(expr, Expr::Verbatim(_))
+            || (matches!(expr, Expr::Macro(_)) && macro_args.is_none())
+        {
+            syntax.fragments.push(self.slice(span)?.to_owned());
+            return Ok(syntax);
+        }
         if let Some(args) = &macro_args {
             children.0.extend(args.iter());
         } else {
@@ -189,14 +205,6 @@ impl Builder<'_> {
             .0
             .sort_by_key(|operand| operand.span().byte_range().start);
 
-        let mut syntax = RustSyntax {
-            input_types: Vec::new(),
-            title: title(expr),
-            inputs: Vec::new(),
-            fragments: Vec::new(),
-            variadic: None,
-            rust_type: None,
-        };
         let mut offset = span.start;
         for operand in children.0 {
             let range = operand.span().byte_range();

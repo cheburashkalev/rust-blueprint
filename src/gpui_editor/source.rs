@@ -8,15 +8,18 @@ use gpui::{
 use std::{collections::BTreeSet, ops::Range};
 
 pub(super) struct SourceView {
-    text: String,
-    lines: Vec<usize>,
+    pub(super) text: String,
+    pub(super) lines: Vec<usize>,
+    pub(super) usage: std::cell::OnceCell<super::local_usage::Index>,
+    pub(super) highlight: Option<Range<usize>>,
+    scroll: Option<gpui::UniformListScrollHandle>,
     widest_line: Option<usize>,
-    spans: NodeSpans,
+    pub(super) spans: NodeSpans,
     tokens: Vec<(Range<usize>, u32)>,
 }
 
 impl SourceView {
-    fn new(text: String, spans: NodeSpans) -> Self {
+    pub(super) fn new(text: String, spans: NodeSpans) -> Self {
         use rustc_lexer::{LiteralKind, TokenKind};
         let lines = crate::project::SourceLocation::line_starts(&text);
         let mut offset = 0;
@@ -84,12 +87,29 @@ impl SourceView {
             .max_by_key(|(_, line)| line.chars().count())
             .map(|(index, _)| index);
         Self {
+            highlight: None,
+            scroll: None,
+            usage: Default::default(),
             widest_line,
             text,
             lines,
             tokens,
             spans,
         }
+    }
+
+    pub(super) fn diagnostic(
+        text: String,
+        spans: NodeSpans,
+        range: Range<usize>,
+        line: usize,
+    ) -> Self {
+        let mut view = Self::new(text, spans);
+        view.highlight = Some(range);
+        let scroll = gpui::UniformListScrollHandle::new();
+        scroll.scroll_to_item(line, gpui::ScrollStrategy::Center);
+        view.scroll = Some(scroll);
+        view
     }
 
     fn styled(&self, line: usize, selected: &BTreeSet<NodeId>) -> StyledText {
@@ -114,6 +134,12 @@ impl SourceView {
             cuts.push(r.start.max(start));
             cuts.push(r.end.min(end));
         }
+        if let Some(r) = &self.highlight
+            && r.start < end
+            && r.end > start
+        {
+            cuts.extend([r.start.max(start), r.end.min(end)]);
+        }
         cuts.sort_unstable();
         cuts.dedup();
         let marks = cuts
@@ -124,10 +150,14 @@ impl SourceView {
                     .iter()
                     .find(|(r, _)| r.contains(&at))
                     .map(|(_, c)| rgb(*c).into());
-                let background_color = selection
-                    .iter()
-                    .any(|(r, _)| r.contains(&at))
-                    .then(|| rgb(0x355767).into());
+                let background_color = if self.highlight.as_ref().is_some_and(|r| r.contains(&at)) {
+                    Some(rgb(0x96383b).into())
+                } else {
+                    selection
+                        .iter()
+                        .any(|(r, _)| r.contains(&at))
+                        .then(|| rgb(0x355767).into())
+                };
                 (color.is_some() || background_color.is_some()).then_some((
                     at - start..bounds[1] - start,
                     HighlightStyle {
@@ -143,7 +173,17 @@ impl SourceView {
 }
 
 impl Editor {
+    fn displayed_source(&self) -> Option<&SourceView> {
+        if self.problem.showing {
+            self.problem.view.as_ref()
+        } else {
+            self.source_view.as_ref()
+        }
+    }
     fn select_source(&mut self, at: usize, start: bool) {
+        if self.problem.showing {
+            return;
+        }
         let Some(view) = &self.source_view else {
             return;
         };
@@ -157,12 +197,7 @@ impl Editor {
         self.selected = selection.first().copied();
         self.canvas_state.selection = selection;
     }
-    pub(super) fn source_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view_id = self
-            .document
-            .as_ref()
-            .map(|d| d.path.display().to_string())
-            .unwrap_or_default();
+    pub(super) fn prepare_source_view(&mut self) {
         if self.source_view.is_none() {
             let (text, spans) = if let Some(doc) = &self.document {
                 (
@@ -178,7 +213,15 @@ impl Editor {
             };
             self.source_view = Some(SourceView::new(text, spans));
         }
-        let count = self.source_view.as_ref().map_or(0, |v| v.lines.len());
+    }
+    pub(super) fn source_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view_id = self
+            .document
+            .as_ref()
+            .map(|d| d.path.display().to_string())
+            .unwrap_or_default();
+        self.prepare_source_view();
+        let count = self.displayed_source().map_or(0, |v| v.lines.len());
         let id = gpui::SharedString::from(format!("source-{view_id}-{}", self.function));
         let list = uniform_list(
             "source-lines",
@@ -186,7 +229,7 @@ impl Editor {
             cx.processor(|editor, range: Range<usize>, _, cx| {
                 let mut selected = editor.canvas_state.selection.clone();
                 selected.extend(editor.selected);
-                let Some(view) = &editor.source_view else {
+                let Some(view) = editor.displayed_source() else {
                     return Vec::new();
                 };
                 range
@@ -249,9 +292,48 @@ impl Editor {
         )
         .size_full()
         .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-        .with_width_from_item(self.source_view.as_ref().and_then(|v| v.widest_line))
+        .with_width_from_item(self.displayed_source().and_then(|v| v.widest_line))
         .font_family("Consolas")
         .text_size(px(12.));
-        super::scroll::ScrollArea::list(id, list, None).size_full()
+        let scroll = self.displayed_source().and_then(|v| v.scroll.clone());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(self.problem.showing, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .h(px(25.))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .id("diagnostic-back")
+                                .cursor_pointer()
+                                .text_color(rgb(0x8ed4ff))
+                                .child("‹ Problems")
+                                .on_click(cx.listener(|e, _, _, cx| {
+                                    e.problem.showing = false;
+                                    e.show_tab(super::Tab::Problems);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .child(self.problem.caption.clone()),
+                        ),
+                )
+            })
+            .child(
+                super::scroll::ScrollArea::list(id, list, scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .w_full(),
+            )
     }
 }

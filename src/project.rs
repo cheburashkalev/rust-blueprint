@@ -17,6 +17,19 @@ mod diagnostics;
 mod export_cargo;
 mod function_asset;
 mod indexing;
+pub mod lifetime_bounds;
+pub mod lifetime_management;
+pub mod quick_fix;
+pub(crate) mod projections;
+pub mod type_resolution;
+
+#[cfg(test)]
+#[path = "project/lifetime_integration_tests.rs"]
+mod lifetime_integration_tests;
+
+#[cfg(test)]
+#[path = "project/field_resolution_e2e_tests.rs"]
+mod field_resolution_e2e_tests;
 pub use export_cargo::export_cargo_project;
 pub(crate) use function_asset::write_function_source;
 mod migration;
@@ -27,8 +40,8 @@ mod runner;
 pub mod rust_modules;
 pub use cargo_project::{CargoProject, Dependency as CargoDependency, Package as CargoPackage};
 pub use diagnostics::{Problem, Severity, SourceLocation};
-pub use indexing::{LibraryBuild, LibraryIndex, index_dependencies};
-pub use runner::{RunEvent, RunJob, check_cargo, run, run_cargo};
+pub use indexing::LibraryIndex;
+pub use runner::{CHECK_PASSED, RunEvent, RunJob, check_cargo, run, run_cargo};
 
 /// Notifies the UI thread that a worker has queued an event.
 /// Polling frontends may use the unit implementation.
@@ -38,13 +51,6 @@ pub trait WakeUi: Send + 'static {
 impl WakeUi for () {
     fn request_repaint(&self) {}
 }
-#[cfg(feature = "legacy-ui")]
-impl WakeUi for eframe::egui::Context {
-    fn request_repaint(&self) {
-        eframe::egui::Context::request_repaint(self);
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProjectKind {
     Binary,

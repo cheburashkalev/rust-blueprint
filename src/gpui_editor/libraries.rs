@@ -16,7 +16,7 @@ use crate::{
     rust_nodes::RustFunction,
 };
 
-#[path = "../app/libraries/registry.rs"]
+#[path = "libraries_registry.rs"]
 mod registry;
 #[path = "libraries_ui.rs"]
 mod ui;
@@ -76,8 +76,13 @@ impl Editor {
         let Some(manifest) = self.libs.manifest.clone() else {
             return;
         };
+        let modifying = edit.is_some();
         match cargo_dependencies::manage_dependencies(manifest, edit, ()) {
             Ok(job) => {
+                if modifying {
+                    self.invalidate_checks();
+                    self.refresh_node_issues();
+                }
                 self.libs.job = Some(job);
                 self.libs.message =
                     "Resolving dependencies and indexing callable functions…".into();

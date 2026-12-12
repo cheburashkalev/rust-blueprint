@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::dependencies::CargoSetup;
@@ -35,6 +35,7 @@ mod api_nodes;
 mod api_templates;
 mod api_validation;
 mod call_mode;
+pub use call_mode::CallEvaluation;
 mod entry;
 mod function_return;
 mod http;
@@ -82,6 +83,25 @@ pub struct Node {
     pub local_binding: Option<LocalBinding>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub loop_label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub struct_type: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub struct_fields: Vec<StructFieldPin>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split_pin: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_defaults: BTreeMap<usize, String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StructFieldPin {
+    /// Project by shared reference when a move would be illegal.
+    #[serde(default)]
+    pub borrow: bool,
+    pub name: String,
+    pub rust_type: String,
+    #[serde(default)]
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -114,10 +134,24 @@ pub struct MatchArm {
     pub block: bool,
 }
 
+mod flow_edit;
+pub use flow_edit::ArmEdit;
+mod adapters;
+pub use adapters::{Adapter, Conversion};
+mod inference;
 mod pins;
+mod splice;
 mod templates;
 mod types;
+pub use inference::InferredPins;
 pub use pins::OutputType;
+
+#[derive(Debug)]
+pub struct ConnectionPlan {
+    pub links: Vec<Link>,
+    pub replaces: bool,
+    pub unknown: bool,
+}
 pub use templates::NODE_TEMPLATES;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -127,9 +161,72 @@ pub struct Link {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct CommentFrame {
+    pub key: u64,
+    pub title: String,
+    pub note: String,
+    pub color: u32,
+    pub position: [f32; 2],
+    pub size: [f32; 2],
+    pub move_contents: bool,
+}
+
+impl CommentFrame {
+    pub fn contains(&self, position: [f32; 2], size: [f32; 2]) -> bool {
+        (0..2).all(|i| {
+            position[i] >= self.position[i]
+                && position[i] + size[i] <= self.position[i] + self.size[i]
+        })
+    }
+    pub fn valid(&self) -> bool {
+        self.size[0] >= 160.
+            && self.size[1] >= 96.
+            && self.color <= 0xffffff
+            && (0..2).all(|i| {
+                self.position[i].is_finite() && (self.position[i] + self.size[i]).is_finite()
+            })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct CameraBookmark {
+    pub title: String,
+    pub pan: [f32; 2],
+    pub zoom: f32,
+    pub node: Option<NodeId>,
+    pub frame: Option<u64>,
+    pub anchor: Option<[f32; 2]>,
+    pub parents: Vec<u64>,
+}
+
+/// Visual control points in graph coordinates. Compilation only follows links.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct WireRoute {
+    pub link: Link,
+    pub points: Vec<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Fold {
+    pub key: u64,
+    pub title: String,
+    pub members: BTreeSet<NodeId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Graph {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folds: Vec<Fold>,
     pub nodes: BTreeMap<NodeId, Node>,
     pub links: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<WireRoute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<CommentFrame>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<CameraBookmark>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<NodeId, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<RustModule>,
     #[serde(flatten)]
@@ -144,6 +241,46 @@ impl Node {
             function: Some(function),
             ..Self::new(Kind::RustCallExec)
         }
+    }
+
+    /// A node that reads a structure field from a receiver supplied through
+    /// its `Target` input pin. The receiver arrives from a real graph
+    /// connection (e.g. the `self` pin), so nothing is hard-coded; the field
+    /// access is emitted by the compiler from the connected value.
+    pub fn field_get(name: &str, rust_type: &str) -> Self {
+        let mut node = Self::new(Kind::RustSyntax);
+        node.syntax = Some(RustSyntax {
+            input_types: vec![rust_type.to_owned()],
+            title: format!("Get Field · {name}"),
+            inputs: vec!["Target".into()],
+            // The connected receiver value, then the field access. Auto-deref
+            // handles `&T`/`Box<T>` receivers at the call site.
+            fragments: vec![String::new(), format!(".{name}")],
+            variadic: None,
+            rust_type: Some(rust_type.to_owned()),
+        });
+        node.value = name.to_string();
+        node
+    }
+
+    /// A node that writes a value into a structure field. The receiver arrives
+    /// through the `Target` input pin and the new value through `Value`; both
+    /// are real graph connections. Requires a mutable receiver.
+    pub fn field_set(name: &str, rust_type: &str) -> Self {
+        let mut node = Self::new(Kind::VariableSet);
+        node.syntax = Some(RustSyntax {
+            input_types: vec![rust_type.to_owned(), rust_type.to_owned()],
+            title: format!("Set Field · {name}"),
+            inputs: vec!["Target".into(), "Value".into()],
+            // VariableSet's Exec pin is slot 0; syntax inputs follow at slots
+            // 1 (Target) and 2 (Value). The compiler interleaves fragments and
+            // connected values, producing `<recv>.<name> = <value>;`.
+            fragments: vec![String::new(), format!(".{name} = "), ";".into()],
+            variadic: None,
+            rust_type: Some(rust_type.to_owned()),
+        });
+        node.value = name.to_string();
+        node
     }
 
     pub fn new(kind: Kind) -> Self {
@@ -180,6 +317,8 @@ impl Node {
             | Kind::Loop(LoopKind::While | LoopKind::Infinite, _)
             | Kind::RustLet
             | Kind::VariableSet
+            | Kind::SetMembers
+            | Kind::BreakStruct
             | Kind::RustLetElse
             | Kind::Operator(_) => "",
             Kind::Loop(LoopKind::For, _) => "item",
@@ -189,6 +328,8 @@ impl Node {
             Kind::Start
             | Kind::Print
             | Kind::Println
+            | Kind::Sequence(_)
+            | Kind::Select
             | Kind::Branch
             | Kind::Add
             | Kind::Less
@@ -227,7 +368,25 @@ impl Node {
                 _ => None,
             },
             loop_label: String::new(),
+            struct_type: String::new(),
+            struct_fields: Vec::new(),
+            split_pin: false,
+            input_defaults: BTreeMap::new(),
         }
+    }
+
+    pub fn break_struct(struct_type: &str, fields: Vec<StructFieldPin>) -> Self {
+        let mut node = Self::new(Kind::BreakStruct);
+        node.struct_type = struct_type.to_owned();
+        node.struct_fields = fields;
+        node
+    }
+
+    pub fn set_members(struct_type: &str, fields: Vec<StructFieldPin>) -> Self {
+        let mut node = Self::new(Kind::SetMembers);
+        node.struct_type = struct_type.to_owned();
+        node.struct_fields = fields;
+        node
     }
 }
 
@@ -246,6 +405,11 @@ impl Graph {
                 },
             )]),
             links: Vec::new(),
+            routes: Vec::new(),
+            folds: Vec::new(),
+            frames: Vec::new(),
+            bookmarks: Vec::new(),
+            notes: BTreeMap::new(),
             modules: Vec::new(),
             cargo: CargoSetup::default(),
             http_port: None,
@@ -277,6 +441,10 @@ impl Graph {
                     return_type: String::new(),
                     local_binding: None,
                     loop_label: String::new(),
+                    struct_type: String::new(),
+                    struct_fields: Vec::new(),
+                    split_pin: false,
+                    input_defaults: BTreeMap::new(),
                 },
             );
         }
@@ -316,6 +484,52 @@ impl Graph {
 
     pub fn connect_with_hint(&mut self, link: Link, inferred: Option<&str>) -> Result<()> {
         self.links = self.links_with_connection(link, inferred)?;
+        self.prune_routes();
+        Ok(())
+    }
+
+    pub fn available_frame_keys(&self) -> impl Iterator<Item = u64> + use<> {
+        let keys: BTreeSet<_> = self
+            .frames
+            .iter()
+            .map(|f| f.key)
+            .chain(
+                self.bookmarks
+                    .iter()
+                    .flat_map(|b| b.frame.into_iter().chain(b.parents.iter().copied())),
+            )
+            .collect();
+        (1..=u64::MAX).filter(move |key| !keys.contains(key))
+    }
+
+    pub fn prune_routes(&mut self) {
+        for mark in &mut self.bookmarks {
+            if mark.node.is_some_and(|id| !self.nodes.contains_key(&id)) {
+                mark.node = None;
+            }
+        }
+        self.notes.retain(|id, _| self.nodes.contains_key(id));
+        self.routes
+            .retain(|r| !r.points.is_empty() && self.links.contains(&r.link));
+    }
+
+    pub fn route_points(&self, link: Link) -> &[[f32; 2]] {
+        self.routes
+            .iter()
+            .find(|r| r.link == link)
+            .map_or(&[], |r| &r.points)
+    }
+
+    pub fn set_route(&mut self, link: Link, points: Vec<[f32; 2]>) -> Result<()> {
+        ensure!(self.links.contains(&link), "Missing wire");
+        ensure!(
+            points.iter().flatten().all(|v| v.is_finite()),
+            "Invalid point"
+        );
+        self.routes.retain(|route| route.link != link);
+        if !points.is_empty() {
+            self.routes.push(WireRoute { link, points });
+        }
         Ok(())
     }
 
@@ -324,19 +538,72 @@ impl Graph {
     }
 
     fn links_with_connection(&self, link: Link, inferred: Option<&str>) -> Result<Vec<Link>> {
-        let signal = self.check_link_with_hint(link, inferred)?;
+        self.connection_plan(link, inferred, None)
+    }
+
+    /// Plan a connection without changing the graph. A transferred wire is
+    /// removed only from the candidate topology used to check for cycles.
+    pub fn connection_plan(
+        &self,
+        link: Link,
+        inferred: Option<&str>,
+        moving: Option<Link>,
+    ) -> Result<Vec<Link>> {
+        self.plan_wire(link, inferred, moving)
+            .map(|plan| plan.links)
+    }
+
+    pub fn plan_wire(
+        &self,
+        link: Link,
+        inferred: Option<&str>,
+        moving: Option<Link>,
+    ) -> Result<ConnectionPlan> {
+        if let Some(old) = moving {
+            ensure!(self.links.contains(&old), "Original wire no longer exists");
+            ensure!(
+                link.from == old.from || link.to == old.to,
+                "Both ends changed during wire transfer"
+            );
+            if old == link {
+                return Ok(ConnectionPlan {
+                    links: self.links.clone(),
+                    replaces: false,
+                    unknown: false,
+                });
+            }
+            ensure!(
+                !self.links.contains(&link),
+                "These pins are already connected"
+            );
+        }
+        let (signal, fit) = self.check_link_with_hint(link, inferred)?;
         let mut links = self.links.clone();
-        links.retain(|old| old.to != link.to && (signal != Signal::Flow || old.from != link.from));
+        links.retain(|old| {
+            Some(*old) != moving
+                && old.to != link.to
+                && (signal != Signal::Flow || old.from != link.from)
+        });
         ensure!(
             !reaches(link.to.node, link.from.node, &links),
             "This connection would create a cycle"
         );
+        let replaces = links.len() + usize::from(moving.is_some()) < self.links.len();
         links.push(link);
-        Ok(links)
+        let unresolved = signal != Signal::Flow
+            && self
+                .infer_links(&links, inferred.map(|ty| (link.from, ty)))?
+                .unresolved(link);
+        Ok(ConnectionPlan {
+            links,
+            replaces,
+            unknown: unresolved || fit == pins::PinFit::Unknown,
+        })
     }
 
     pub fn validate(&self) -> Result<()> {
-        self.validate_with(Self::check_link)
+        self.validate_with(Self::check_link)?;
+        self.inferred_pins().map(|_| ())
     }
 
     pub fn validate_saved(&self) -> Result<()> {
@@ -344,6 +611,74 @@ impl Graph {
     }
 
     fn validate_with(&self, check: fn(&Self, Link) -> Result<Signal>) -> Result<()> {
+        let mut fold_keys = BTreeSet::new();
+        for (index, fold) in self.folds.iter().enumerate() {
+            ensure!(
+                fold_keys.insert(fold.key)
+                    && !fold.members.is_empty()
+                    && fold.members.iter().all(|id| self
+                        .nodes
+                        .get(id)
+                        .is_some_and(|n| !n.kind.is_signature_node())),
+                "Invalid collapsed graph"
+            );
+            for other in &self.folds[..index] {
+                ensure!(
+                    other.members != fold.members
+                        && (other.members.is_disjoint(&fold.members)
+                            || other.members.is_subset(&fold.members)
+                            || fold.members.is_subset(&other.members)),
+                    "Overlapping collapsed graphs"
+                );
+            }
+        }
+        ensure!(
+            self.frames.iter().all(CommentFrame::valid),
+            "Invalid comment frame"
+        );
+        ensure!(
+            self.notes.keys().all(|id| self.nodes.contains_key(id)),
+            "Orphan node note"
+        );
+        ensure!(
+            self.nodes
+                .values()
+                .all(|n| !matches!(n.kind, Kind::Sequence(count) if !(1..=32).contains(&count))),
+            "Sequence requires 1 to 32 outputs"
+        );
+        for node in self.nodes.values().filter(|n| !n.input_defaults.is_empty()) {
+            for (&slot, value) in &node.input_defaults {
+                ensure!(
+                    node.pin(slot, false)
+                        .is_some_and(|(_, s)| s != Signal::Flow),
+                    "Missing literal input"
+                );
+                crate::rust_nodes::validate_expression(value).context("Invalid pin literal")?;
+            }
+        }
+        let mut keys = BTreeSet::new();
+        ensure!(
+            self.frames.iter().all(|f| keys.insert(f.key)),
+            "Duplicate frame key"
+        );
+        ensure!(
+            self.bookmarks.iter().all(|b| b.zoom.is_finite()
+                && (0.1..=2.5).contains(&b.zoom)
+                && b.pan
+                    .iter()
+                    .chain(b.anchor.iter().flatten())
+                    .all(|x| x.is_finite())),
+            "Invalid camera bookmark"
+        );
+        let mut routed = BTreeSet::new();
+        for route in &self.routes {
+            ensure!(
+                routed.insert((route.link.from, route.link.to))
+                    && self.links.contains(&route.link)
+                    && route.points.iter().flatten().all(|p| p.is_finite()),
+                "Invalid wire route"
+            );
+        }
         ensure!(
             self.nodes
                 .values()
@@ -381,6 +716,22 @@ impl Graph {
             }),
             "Invalid Rust syntax node"
         );
+        for node in self
+            .nodes
+            .values()
+            .filter(|node| matches!(node.kind, Kind::BreakStruct | Kind::SetMembers))
+        {
+            syn::parse_str::<syn::Type>(&node.struct_type)
+                .context("Invalid struct type on a struct node")?;
+            let mut names = BTreeSet::new();
+            for field in &node.struct_fields {
+                syn::parse_str::<syn::Member>(&field.name)
+                    .context("Invalid struct field name on a struct node")?;
+                ensure!(names.insert(&field.name), "Duplicate struct field pin");
+                syn::parse_str::<syn::Type>(&field.rust_type)
+                    .context("Invalid field type on a struct node")?;
+            }
+        }
         let mut inputs = BTreeSet::new();
         let mut flows = BTreeSet::new();
         for &link in &self.links {

@@ -1,0 +1,9 @@
+[package]
+name = "bp00-handlers"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.rust-blueprint]
+format = 1
+
+[workspace]

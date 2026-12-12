@@ -25,7 +25,7 @@ pub(in crate::gpui_editor) struct Actions {
     new_only: bool,
     pub(in crate::gpui_editor) restore:
         Option<(crate::gpui_editor::outline::SymbolSelection, String)>,
-    pending: Option<Receiver<Result<Vec<PathBuf>>>>,
+    pending: Option<Receiver<Result<super::RenamePlan>>>,
 }
 impl Actions {
     pub(in crate::gpui_editor) fn dismiss(&mut self) {
@@ -257,7 +257,7 @@ impl Editor {
                 } else {
                     let result = e.open_source(&open_path, None);
                     if result.is_ok() {
-                        window.focus(&e.focus);
+                        window.focus(&e.focus, cx);
                     }
                     e.report(result);
                 }
@@ -290,7 +290,7 @@ impl Editor {
             _ => String::new(),
         };
         let field = cx.new(|cx| TextInput::new(initial, cx).with_placeholder("Name"));
-        window.focus(&field.read(cx).focus_handle(cx));
+        window.focus(&field.read(cx).focus_handle(cx), cx);
         self.file_actions.name = Some(field);
         self.file_actions.action = Some(action);
         cx.notify();
@@ -312,6 +312,9 @@ impl Editor {
             return Ok(());
         }
         let document = self.document.as_ref().context("Open a Rust file first")?;
+        if matches!(action, Action::Rename | Action::Delete) {
+            document.check_snapshot()?;
+        }
         let path = self
             .file_actions
             .target
@@ -343,14 +346,26 @@ impl Editor {
                 self.start_symbol_rename(offset, &name, cx)?;
             }
             Action::Rename => {
-                let moved = super::rename(project, &path, &name)?;
-                let active = crate::project::rust_modules::relocated(&document.path, &path, &moved);
-                self.tabs.retain(|p| !p.starts_with(&path));
-                self.file_actions.target = None;
-                self.install_document(Document::open(&active)?, Some(self.function))?;
+                let Some(transaction) = super::rename(project, &path, &name, |preview| {
+                    MessageDialog::new()
+                        .set_title("Review file rename")
+                        .set_description(preview)
+                        .set_buttons(MessageButtons::YesNo)
+                        .show()
+                        == MessageDialogResult::Yes
+                })?
+                else {
+                    return Ok(());
+                };
+                let (from, to) = transaction
+                    .explorer
+                    .as_ref()
+                    .context("Missing rename")?
+                    .paths(true);
+                let active = crate::project::rust_modules::relocated(&document.identity, from, to);
+                self.finish_explorer_change(transaction, active, Some(self.function))?;
             }
             Action::Delete => {
-                if MessageDialog::new().set_title("Delete from project?").set_description(format!("Remove {} and its module declarations? A recoverable copy stays in .rust-blueprint/trash.",path.display())).set_buttons(MessageButtons::YesNo).show()!=MessageDialogResult::Yes { return Ok(()); }
                 let target = project
                     .packages
                     .iter()
@@ -359,10 +374,26 @@ impl Editor {
                     .context("Missing target")?
                     .src_path
                     .clone();
-                super::delete(project, &path)?;
-                self.tabs.retain(|p| !p.starts_with(&path));
-                self.file_actions.target = None;
-                self.install_document(Document::open(&target)?, None)?;
+                let Some(transaction) = super::delete(project, &path, |preview| {
+                    MessageDialog::new().set_title("Remove from project?")
+                        .set_description(format!("Keep a recoverable copy in .rust-blueprint/trash and update module declarations?\n\n{preview}"))
+                        .set_buttons(MessageButtons::YesNo).show() == MessageDialogResult::Yes
+                })?
+                else {
+                    return Ok(());
+                };
+                let removed = transaction
+                    .explorer
+                    .as_ref()
+                    .context("Missing move")?
+                    .paths(true)
+                    .0;
+                let (active, index) = if document.identity.starts_with(removed) {
+                    (target, None)
+                } else {
+                    (document.identity.clone(), Some(self.function))
+                };
+                self.finish_explorer_change(transaction, active, index)?;
             }
             Action::Connect => {
                 let identity = path.canonicalize()?;
@@ -405,6 +436,54 @@ impl Editor {
         Ok(())
     }
 
+    pub(in crate::gpui_editor) fn finish_explorer_change(
+        &mut self,
+        mut transaction: super::EditTransaction,
+        path: PathBuf,
+        index: Option<usize>,
+    ) -> Result<()> {
+        let change = transaction
+            .explorer
+            .as_mut()
+            .context("Missing file operation")?;
+        change.before = Some((
+            self.document
+                .as_ref()
+                .context("Missing open file")?
+                .path
+                .clone(),
+            self.function,
+        ));
+        if let Err(error) = self.show_explorer_change(change, true, &path, index) {
+            change
+                .apply(&transaction.files, false)
+                .context("Could not roll back file operation")?;
+            return Err(error);
+        }
+        change.after = Some((path, self.function));
+        self.edit_history.record(transaction);
+        Ok(())
+    }
+
+    pub(in crate::gpui_editor) fn show_explorer_change(
+        &mut self,
+        change: &super::ExplorerChange,
+        redo: bool,
+        path: &std::path::Path,
+        index: Option<usize>,
+    ) -> Result<()> {
+        let doc = Document::open(path)?;
+        let history = std::mem::take(&mut self.edit_history);
+        let result = self.install_document(doc, index);
+        self.edit_history = history;
+        result?;
+        let (old, _) = change.paths(redo);
+        self.tabs.retain(|p| !p.starts_with(old));
+        self.file_actions.target = None;
+        self.source_view = None;
+        Ok(())
+    }
+
     pub(in crate::gpui_editor) fn start_symbol_rename(
         &mut self,
         offset: usize,
@@ -416,21 +495,23 @@ impl Editor {
             "Wait for the current operation to finish"
         );
         let document = self.document.as_ref().context("Open a Rust file")?;
+        document.check_snapshot()?;
         let name = name.to_owned();
         let path = document.path.canonicalize()?;
         let source = document.source.clone();
-        let snapshot = self.analyzer.snapshot(&path, &source)?;
+        let revision = document.revision().value();
+        let snapshot = self.analyzer.snapshot(&path, &source, revision)?;
         let (sender, receiver) = mpsc::channel();
         std::thread::Builder::new()
             .name("native-symbol-rename".into())
             .spawn(move || {
-                let result = super::rename_symbol(&snapshot, (&path, &source, offset), &name);
+                let result = super::plan_rename(&snapshot, (&path, &source, offset), &name);
                 if let Err(error) = sender.send(result) {
                     eprintln!("Rename result receiver closed: {error}");
                 }
             })?;
         self.file_actions.pending = Some(receiver);
-        self.status = "Renaming symbol and references…".into();
+        self.status = "Finding symbol references…".into();
         self.watch_jobs(cx);
         Ok(())
     }
@@ -446,26 +527,57 @@ impl Editor {
         };
         self.file_actions.pending = None;
         let restore = self.file_actions.restore.take();
-        let result = result.and_then(|paths| {
-            self.status = "Symbol and references renamed".into();
-            if let Some(path) = self.document.as_ref().map(|doc| doc.path.clone())
-                && paths.contains(&path)
+        let result = result.and_then(|plan| {
+            let doc = self
+                .document
+                .as_ref()
+                .context("Document closed during rename")?;
+            ensure!(
+                doc.path.canonicalize()? == plan.origin && !self.graph_needs_save(),
+                "Document changed during rename. Nothing was written. Retry the rename."
+            );
+            doc.check_snapshot()?;
+            if plan
+                .files
+                .iter()
+                .filter(|edit| edit.path.extension().is_some_and(|e| e == "rs"))
+                .count()
+                > 1
+                && MessageDialog::new()
+                    .set_title("Review rename")
+                    .set_description(plan.preview())
+                    .set_buttons(MessageButtons::YesNo)
+                    .show()
+                    != MessageDialogResult::Yes
             {
-                if self.graph != self.baseline {
-                    self.status =
-                        "Symbol renamed on disk. The active graph has additional edits.".into();
-                    return Ok(());
-                }
-                let restore = restore
-                    .filter(|(selected, _)| self.symbol_selection().as_ref() == Some(selected));
-                self.install_document(Document::open(&path)?, Some(self.function))?;
-                if let Some((selection, name)) = restore {
-                    self.restore_renamed_selection(selection.target, &name, cx)?;
-                }
-                self.status = "Symbol and references renamed".into();
-            } else {
-                self.refresh_project_symbols();
+                self.status = "Rename cancelled. No files changed.".into();
+                return Ok(());
             }
+            let restore =
+                restore.filter(|(selected, _)| self.symbol_selection().as_ref() == Some(selected));
+            let before = self.graph.clone();
+            let index = self.function;
+            super::apply_files(&plan.files, true)?;
+            let previous_history = std::mem::take(&mut self.edit_history);
+            let reload = Document::open(&plan.origin)
+                .and_then(|doc| self.install_document(doc, Some(index)));
+            self.edit_history = previous_history;
+            if let Err(error) = reload {
+                super::apply_files(&plan.files, false).context("Rename rollback failed")?;
+                return Err(error);
+            }
+            self.edit_history
+                .record(crate::gpui_editor::history::EditTransaction {
+                    explorer: None,
+                    graph_before: Some(before),
+                    graph_after: Some(self.graph.clone()),
+                    files: plan.files,
+                    label: format!("Rename to {}", plan.name),
+                });
+            if let Some((selection, name)) = restore {
+                self.restore_renamed_selection(selection.target, &name, cx)?;
+            }
+            self.status = "Symbol and references renamed".into();
             Ok(())
         });
         self.report(result);

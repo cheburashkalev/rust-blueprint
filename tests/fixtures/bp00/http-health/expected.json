@@ -1,0 +1,5 @@
+[
+  {"method":"GET","path":"/health","status":200,"body":{"status":"ok"}},
+  {"method":"POST","path":"/echo","input":{"message":"hello","count":2,"enabled":true},"status":200,"body":{"message":"hello","count":2,"enabled":true}},
+  {"method":"POST","path":"/echo","input":{},"status":400}
+]

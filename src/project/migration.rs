@@ -38,11 +38,7 @@ pub fn migrate_http_project(source: &Path, parent: &Path, plugins: &Plugins) -> 
         )?;
     }
     header.push_str("\n#[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>>");
-    super::write_function_source(
-        &staging.path().join("src/main.rs"),
-        &header,
-        main,
-    )?;
+    super::write_function_source(&staging.path().join("src/main.rs"), &header, main)?;
     let manifest = staging.path().join("Cargo.toml");
     let mut document = std::fs::read_to_string(&manifest)?.parse::<toml_edit::DocumentMut>()?;
     document["package"]["metadata"]["rust-blueprint"]["template"] = toml_edit::value("http-api");

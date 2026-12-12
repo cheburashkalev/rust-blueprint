@@ -17,6 +17,7 @@ pub(super) struct Sidebar {
     pub selected_folder: Option<PathBuf>,
     pub closed_sections: BTreeSet<&'static str>,
     pub outline_menu: Option<super::outline::OutlineMenu>,
+    pub outline_context: Option<super::outline::ContextTarget>,
     pub hide_empty: bool,
     pub file_filter: Filter,
     pub symbol_filter: Filter,
@@ -166,11 +167,8 @@ mod tests {
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]
     fn sidebar_creates_a_function_and_switches_between_file_graphs() -> Result<()> {
-        use super::super::{CargoProject, ConfirmForm, Settings};
-        use gpui::{
-            AnyWindowHandle, App, Application, Focusable, KeyBinding, Keystroke, WindowOptions,
-        };
-        use std::{cell::Cell, rc::Rc};
+        use super::super::{CargoProject, Settings};
+        use gpui::{AnyWindowHandle, Focusable, Keystroke, WindowOptions};
         let temp = tempfile::tempdir()?;
         let dir = temp.path().join("src");
         std::fs::create_dir(&dir)?;
@@ -184,14 +182,11 @@ mod tests {
         std::fs::write(&main, "mod health; fn main() {}")?;
         std::fs::write(&other, "pub fn health() -> bool { true }")?;
         let project = CargoProject::open_blueprint(&manifest)?;
-        let result = Rc::new(Cell::new(None));
-        let done = result.clone();
-        Application::new().run(move |cx: &mut App| {
-            let check = (|| -> Result<()> {
-                cx.bind_keys([KeyBinding::new("enter", ConfirmForm, Some("ProjectForm"))]);
+        super::super::run_window_test(
+            move |cx| {
                 super::super::input::init(cx);
-                super::super::clipboard::bind_keys(cx);
-                let handle = cx.open_window(
+                super::super::shortcuts::bind(cx);
+                cx.open_window(
                     WindowOptions {
                         show: false,
                         focus: false,
@@ -205,7 +200,9 @@ mod tests {
                             e
                         })
                     },
-                )?;
+                )
+            },
+            move |cx, handle| {
                 let window = AnyWindowHandle::from(handle);
                 handle.update(cx, |e, w, cx| -> Result<()> {
                     e.open_source(&main, None)?;
@@ -213,7 +210,7 @@ mod tests {
                     Ok(())
                 })??;
                 window.update(cx, |_, w, cx| -> Result<()> {
-                    w.draw(cx).clear();
+                    w.draw(cx).clear(cx);
                     for key in ["p", "i", "n", "g", "enter"] {
                         w.dispatch_keystroke(Keystroke::parse(key)?, cx);
                     }
@@ -239,7 +236,7 @@ mod tests {
                 })?;
                 window.update(cx, |_, w, cx| -> Result<()> {
                     use super::super::{CopyNodes, PasteNodes, input};
-                    w.draw(cx).clear();
+                    w.draw(cx).clear(cx);
                     assert!(
                         !w.bindings_for_action_in(&CopyNodes, &editor_focus)
                             .is_empty()
@@ -256,43 +253,39 @@ mod tests {
                         !w.bindings_for_action_in(&input::Paste, &search_focus)
                             .is_empty()
                     );
-                    w.focus(&search_focus);
+                    w.focus(&search_focus, cx);
                     w.dispatch_keystroke(Keystroke::parse("ctrl-c")?, cx);
                     Ok(())
                 })??;
                 assert!(!handle.read(cx)?.status.starts_with("Select nodes other"));
                 window.update(cx, |_, w, cx| -> Result<()> {
-                    w.focus(&editor_focus);
+                    w.focus(&editor_focus, cx);
                     w.dispatch_keystroke(Keystroke::parse("ctrl-c")?, cx);
                     Ok(())
                 })??;
                 assert!(handle.read(cx)?.status.starts_with("Select nodes other"));
-                handle.update(cx, |e, w, cx| {
-                    use super::super::outline::OutlineMenu;
-                    let space = gpui::size(
-                        gpui::AvailableSpace::Definite(px(248.)),
-                        gpui::AvailableSpace::MaxContent,
-                    );
-                    let baseline = e
-                        .outline(cx)
-                        .into_any_element()
-                        .layout_as_root(space, w, cx);
-                    for menu in [OutlineMenu::Add, OutlineMenu::Types, OutlineMenu::View] {
+                // Measure the real outline after paint. GPUI forbids layout_as_root
+                // outside a layout or paint pass.
+                use super::super::outline::OutlineMenu;
+                let scroll = handle.read(cx)?.sidebar.outline_scroll.clone();
+                let baseline = scroll
+                    .bounds_for_item(0)
+                    .context("missing outline content")?;
+                for menu in [OutlineMenu::Add, OutlineMenu::Types, OutlineMenu::View] {
+                    handle.update(cx, |e, _, cx| {
                         e.sidebar.outline_menu = Some(menu);
-                        let opened = e
-                            .outline(cx)
-                            .into_any_element()
-                            .layout_as_root(space, w, cx);
-                        assert_eq!(baseline, opened, "Opening a menu displaced the symbol list");
-                    }
-                    e.sidebar.outline_menu = None;
-                })?;
+                        cx.notify();
+                    })?;
+                    window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
+                    assert_eq!(
+                        scroll.bounds_for_item(0),
+                        Some(baseline),
+                        "Opening a menu displaced the symbol list"
+                    );
+                }
                 Ok(())
-            })();
-            done.set(Some(check));
-            cx.quit();
-        });
-        result.take().context("GPUI test did not finish")?
+            },
+        )
     }
 }
 

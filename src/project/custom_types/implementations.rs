@@ -129,7 +129,11 @@ impl Bindings {
 
     fn rename(&self, ident: &mut Ident) {
         if let Some(local) = self.0.get(&ident.to_string()) {
-            *ident = syn::parse_str(local).expect("generic binding is an identifier");
+            // The mapped value is always a valid identifier; if it somehow is
+            // not, leave the original binding untouched rather than panicking.
+            if let Ok(parsed) = syn::parse_str::<Ident>(local) {
+                *ident = parsed;
+            }
         }
     }
 }

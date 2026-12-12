@@ -22,11 +22,13 @@ use variadics::Variadics;
 
 #[derive(Default)]
 pub struct Functions {
+    pub(crate) drop_types: std::collections::BTreeSet<String>,
     pub enum_values: std::collections::BTreeMap<Vec<String>, Vec<ValueChoices>>,
     pub items: Vec<Function>,
     pub members: Vec<Member>,
     pub types: Vec<super::custom_types::TypeDefinition>,
     pub method_targets: std::collections::BTreeMap<String, MethodTarget>,
+    visibility_scope:Vec<String>,
     current_owner: Option<String>,
     enclosing_generics: Vec<syn::GenericParam>,
     in_inherent: bool,
@@ -91,6 +93,8 @@ pub struct Function {
     signature: SignatureSource,
     pub entry_inputs: Vec<EntryInput>,
     module: Vec<String>,
+    callable_scope: Option<Vec<String>>,
+    impl_type: Option<String>,
     call: Option<RustFunction>,
     free: bool,
     variadics: Rc<Variadics>,
@@ -178,6 +182,7 @@ impl<'ast> Visit<'ast> for Functions {
         self.add(
             (&item.sig, &item.attrs, item.span().byte_range()),
             Some(&item.block),
+            Some(&item.vis),
             true,
         );
     }
@@ -186,6 +191,7 @@ impl<'ast> Visit<'ast> for Functions {
         self.add(
             (&item.sig, &item.attrs, item.span().byte_range()),
             Some(&item.block),
+            Some(&item.vis),
             false,
         );
     }
@@ -194,6 +200,7 @@ impl<'ast> Visit<'ast> for Functions {
         self.add(
             (&item.sig, &item.attrs, item.span().byte_range()),
             item.default.as_ref(),
+            None,
             false,
         );
     }
@@ -229,9 +236,12 @@ impl<'ast> Visit<'ast> for Functions {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let outer=std::mem::take(&mut self.visibility_scope);
+        self.visibility_scope=super::rust_modules::limit_scope(&self.scope,&outer,&item.vis).unwrap_or_else(||self.scope.clone());
         self.enter(item.ident.to_string(), |this| {
             syn::visit::visit_item_mod(this, item)
         });
+        self.visibility_scope=outer;
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
@@ -258,6 +268,24 @@ impl<'ast> Visit<'ast> for Functions {
             }
             _ => item.self_ty.to_token_stream().to_string(),
         };
+        if item.trait_.as_ref().is_some_and(|(_, path, _)| {
+            path.segments.last().is_some_and(|part| part.ident == "Drop")
+        }) {
+            let mut module = self.scope.clone();
+            let mut path = owner.as_str();
+            if let Some(rest) = path.strip_prefix("crate::") {
+                module.clear();
+                path = rest;
+            } else {
+                path = path.strip_prefix("self::").unwrap_or(path);
+                while let Some(rest) = path.strip_prefix("super::") {
+                    module.pop();
+                    path = rest;
+                }
+            }
+            module.push(path.to_owned());
+            self.drop_types.insert(module.join("::"));
+        }
         let previous = self.current_owner.replace(self.qualified(&owner));
         let previous_inherent = std::mem::replace(&mut self.in_inherent, item.trait_.is_none());
         let previous_generics = std::mem::replace(
@@ -332,16 +360,23 @@ impl Functions {
         &mut self,
         (sig, attrs, range): (&syn::Signature, &[syn::Attribute], Range<usize>),
         block: Option<&Block>,
+        visibility:Option<&syn::Visibility>,
         free: bool,
     ) {
         let module = self.scope[..self.scope.len().saturating_sub(usize::from(!free))].to_vec();
         let item_path = if free {
             format!("self::{}", sig.ident)
         } else {
+            let impl_path = self.scope.last().map_or("", |path| {
+                if self.in_inherent {
+                    path.split('<').next().unwrap_or(path).trim()
+                } else {
+                    path.as_str()
+                }
+            });
             format!(
-                "self::{}::{}",
-                self.scope.last().map_or("", String::as_str),
-                sig.ident
+                "self::{impl_path}::{}",
+                sig.ident,
             )
         };
         let call = syn::parse_str::<syn::ExprPath>(&item_path)
@@ -381,6 +416,8 @@ impl Functions {
             offset: self.offset,
             signature: SignatureSource::new(sig, attrs, range.start + self.offset, self.offset),
             entry_inputs: entry::parameters(&sig.inputs),
+            callable_scope:visibility.and_then(|vis|super::rust_modules::limit_scope(&module,&self.visibility_scope,vis)),
+            impl_type:self.in_inherent.then(||self.scope.last().cloned()).flatten(),
             module,
             call,
             free,
@@ -401,7 +438,18 @@ impl Function {
         self.call.as_ref().filter(|_| self.free || self.inherent)
     }
 
+    pub fn receiver_type(&self)->Option<&str>{self.impl_type.as_deref()}
+
+    pub fn visible_from(&self,caller:&Self)->bool{
+        self.callable_scope.as_ref().is_some_and(|scope|caller.module.starts_with(scope))
+    }
+
     pub fn call_from(&self, caller: &Self) -> Option<RustFunction> {
+        if !self.visible_from(caller){return None;}
+        self.relative_call(caller)
+    }
+
+    pub fn relative_call(&self,caller:&Self)->Option<RustFunction>{
         let mut call = self.call.clone()?;
         let name = call.path.strip_prefix("self::")?;
         call.path = relative_item_path(&caller.module, &self.module, name);
@@ -509,3 +557,5 @@ fn interior(brace: &Brace) -> Range<usize> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod flow_tests;

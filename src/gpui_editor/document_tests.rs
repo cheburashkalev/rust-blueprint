@@ -1,4 +1,92 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
+
+#[test]
+fn bp00_examples_reopen_every_saved_function_and_preserve_source() -> Result<()> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bp00");
+    for relative in [
+        "discount/src/main.rs",
+        "handlers/src/main.rs",
+        "http-health/src/main.rs",
+        "http-health/src/health.rs",
+        "http-health/src/echo.rs",
+    ] {
+        let fixture = fixtures.join(relative);
+        let dir = tempfile::tempdir()?;
+        let path = dir
+            .path()
+            .join(fixture.file_name().context("fixture name")?);
+        fs::copy(&fixture, &path)?;
+        fs::create_dir(dir.path().join(".rust-blueprint"))?;
+        fs::copy(sidecar_path(&fixture), sidecar_path(&path))?;
+        let original = fs::read(&path)?;
+        let mut doc = Document::open(&path)?;
+        assert!(!doc.functions.items.is_empty(), "{relative}");
+        assert_eq!(doc.sidecar.views.len(), doc.functions.items.len());
+        for i in 0..doc.functions.items.len() {
+            // A missing or stale sidecar would otherwise silently re-import Rust.
+            let function = &doc.functions.items[i];
+            let occurrence = doc.occurrence(i)?;
+            let saved = doc
+                .sidecar
+                .views
+                .iter()
+                .find(|view| view.name == function.name && view.occurrence == occurrence)
+                .context("Missing saved function")?;
+            assert_eq!(
+                saved.source,
+                &doc.source[function.item_range.clone()],
+                "{relative}"
+            );
+            let graph = doc.select_graph(i)?;
+            assert_eq!(graph, saved.graph);
+            assert!(!graph.links.is_empty(), "{relative} function {i}");
+            doc.save_graph(i, &graph)?;
+            assert_eq!(fs::read(&path)?, original, "{relative}");
+            let reopened = Document::open(&path)?;
+            assert_eq!(reopened.select_graph(i)?, graph, "{relative}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn moving_a_node_and_camera_does_not_replace_the_rust_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("main.rs");
+    let source = "fn main() { /* keep formatting */ println!(\"hi\"); }\n";
+    fs::write(&path, source)?;
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(old)?;
+    let modified = fs::metadata(&path)?.modified()?;
+    let mut doc = Document::open(&path)?;
+    let mut graph = doc.select_graph(0)?;
+    let (&id, node) = graph.nodes.iter_mut().next().context("missing entry")?;
+    node.position = [333., 127.];
+    graph.set_route(graph.links[0],vec![[155.,310.]])?;
+    graph.notes.insert(id, "Only visible on the canvas".into());
+    graph.bookmarks.push(crate::graph::CameraBookmark{title:"Entry".into(),pan:[15.,17.],zoom:0.75,node:Some(id),frame:None,anchor:Some([333.,127.]),parents:vec![1]});
+    graph.frames.push(crate::graph::CommentFrame {
+        key:1,
+        title: "Parsing".into(),
+        note: "Check UTF-8".into(),
+        color: 0x365c81,
+        position: [-5., -10.],
+        size: [720., 340.],
+        move_contents: true,
+    });
+    let camera = ([15., 17.], 0.75, Some(id));
+    doc.save_view(0, &graph, camera)?;
+    assert_eq!(fs::metadata(&path)?.modified()?, modified);
+    assert_eq!(fs::read_to_string(&path)?, source);
+    let reopened = Document::open(&path)?;
+    assert_eq!(reopened.select_camera(0), Some(camera));
+    assert_eq!(reopened.select_graph(0)?, graph);
+    Ok(())
+}
 
 #[test]
 fn saves_rust_and_reopens_graph_layout_without_rewriting_other_items() -> Result<()> {
@@ -44,6 +132,45 @@ fn external_changes_are_preserved_when_save_is_rejected() -> Result<()> {
         assert!(document.save_graph(0, &graph).is_err());
         assert_eq!(fs::read_to_string(changed)?, "external edit");
     }
+    Ok(())
+}
+
+#[test]
+fn revision_advances_on_every_write_path() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib.rs");
+    fs::write(&path, "fn first() {}\n")?;
+    let mut document = Document::open(&path)?;
+    let start = document.revision();
+    assert_eq!(start.value(), 0);
+
+    // save_source bumps the revision.
+    document.save_source("fn first() { second(); }\nfn second() {}\n")?;
+    assert!(document.revision() > start);
+    let after_source = document.revision();
+
+    // save_view (graph save) bumps it again.
+    let graph = document.select_graph(0)?;
+    document.save_graph(0, &graph)?;
+    assert!(document.revision() > after_source);
+
+    // A reopened document starts fresh at 0.
+    let reopened = Document::open(&path)?;
+    assert_eq!(reopened.revision().value(), 0);
+    Ok(())
+}
+
+#[test]
+fn stale_revision_is_detected_against_current() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib.rs");
+    fs::write(&path, "fn first() {}\n")?;
+    let mut document = Document::open(&path)?;
+    let snapshot_revision = document.revision();
+    document.save_source("fn first() { crate::second(); }\n")?;
+    // The snapshot taken before the edit is now stale.
+    assert!(snapshot_revision.is_stale_against(document.revision()));
+    assert!(!document.revision().is_stale_against(snapshot_revision));
     Ok(())
 }
 

@@ -6,6 +6,10 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, rc::Rc};
 
+#[cfg(all(test, windows))]
+#[path = "dock_tests.rs"]
+mod tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Zone {
     Left,
@@ -29,16 +33,18 @@ pub(super) enum Pane {
     Console,
     Source,
     Problems,
+    References,
     Libraries,
 }
 impl Pane {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Explorer,
         Self::Blueprint,
         Self::Details,
         Self::Console,
         Self::Source,
         Self::Problems,
+        Self::References,
         Self::Libraries,
     ];
     pub(super) const fn index(self) -> usize {
@@ -50,6 +56,7 @@ impl Pane {
             Self::Source => 4,
             Self::Problems => 5,
             Self::Libraries => 6,
+            Self::References => 7,
         }
     }
     pub(super) const fn label(self) -> &'static str {
@@ -61,21 +68,23 @@ impl Pane {
             Self::Source => "Source",
             Self::Problems => "Problems",
             Self::Libraries => "Libraries",
+            Self::References => "References",
         }
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Dock {
-    locations: [Zone; 7],
+    locations: Vec<Zone>,
 }
 impl Default for Dock {
     fn default() -> Self {
         Self {
-            locations: [
+            locations: vec![
                 Zone::Left,
                 Zone::Left,
                 Zone::Right,
+                Zone::Bottom,
                 Zone::Bottom,
                 Zone::Bottom,
                 Zone::Bottom,
@@ -92,9 +101,13 @@ impl Dock {
             .collect()
     }
     pub(super) fn zone(&self, pane: Pane) -> Zone {
-        self.locations[pane.index()]
+        self.locations
+            .get(pane.index())
+            .copied()
+            .unwrap_or(Zone::Bottom)
     }
     pub(super) fn move_pane(&mut self, pane: Pane, zone: Zone) {
+        self.locations.resize(Pane::ALL.len(), Zone::Bottom);
         self.locations[pane.index()] = zone;
     }
 }
@@ -180,10 +193,11 @@ impl Editor {
                 let previous = editor.settings.dock.zone(drag.0);
                 editor.settings.dock.move_pane(drag.0, zone);
                 editor.active_panes[zone.index()] = drag.0;
-                if let Some(first) = editor.settings.dock.panes(previous).first() {
-                    if previous != zone && editor.active_panes[previous.index()] == drag.0 {
-                        editor.active_panes[previous.index()] = *first;
-                    }
+                if let Some(first) = editor.settings.dock.panes(previous).first()
+                    && previous != zone
+                    && editor.active_panes[previous.index()] == drag.0
+                {
+                    editor.active_panes[previous.index()] = *first;
                 }
                 let result = editor.settings.save();
                 editor.report(result);
@@ -274,6 +288,7 @@ impl Editor {
 
 pub(super) struct FloatingPane {
     editor: gpui::WeakEntity<Editor>,
+    focus: gpui::FocusHandle,
     pane: Pane,
     _changes: gpui::Subscription,
 }
@@ -293,6 +308,33 @@ impl Render for FloatingPane {
             .ok();
         let body = div().min_h_0().flex_1().overflow_hidden();
         div()
+            .track_focus(&self.focus)
+            .key_context("FloatingPane")
+            .on_action(cx.listener(|view, _: &super::Save, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.save_current();
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::Run, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.execute(false, cx);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::NextDiagnostic, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    let result = editor.next_problem();
+                    editor.report(result);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::Check, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.execute(true, cx);
+                    cx.notify();
+                });
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -331,6 +373,7 @@ impl Editor {
     }
 
     pub(super) fn close_detached(&mut self, cx: &mut Context<Self>) {
+        self.opening_panes.clear();
         if self.restore_panes {
             return;
         }
@@ -353,12 +396,12 @@ impl Editor {
     }
 
     fn detach_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
-        if self.floating.contains_key(&pane) {
+        if self.floating.contains_key(&pane) || !self.opening_panes.insert(pane) {
             return;
         }
         let editor = cx.entity();
         cx.defer(move |cx| {
-            if editor.read(cx).floating.contains_key(&pane) {
+            if !editor.read(cx).opening_panes.contains(&pane) {
                 return;
             }
             let owner = editor.clone();
@@ -371,7 +414,7 @@ impl Editor {
                         .any(|d| d.bounds().contains(&p.bounds.center()))
             });
             let bounds = saved.map_or_else(
-                || gpui::WindowBounds::centered(gpui::size(px(650.), px(410.)), cx),
+                || gpui::WindowBounds::centered(None, gpui::size(px(650.), px(410.)), cx),
                 |p| {
                     if p.maximized {
                         gpui::WindowBounds::Maximized(p.bounds)
@@ -383,6 +426,8 @@ impl Editor {
             let handle = cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(bounds),
+                    show: !cfg!(test),
+                    focus: !cfg!(test),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(format!("Rust Blueprint · {}", pane.label()).into()),
                         ..Default::default()
@@ -393,27 +438,41 @@ impl Editor {
                     let weak = editor.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
                         let _ = weak.update(cx, |editor, cx| {
+                            editor.opening_panes.remove(&pane);
                             editor.floating.remove(&pane);
                             cx.notify();
                         });
                         true
                     });
+                    let focus = cx.focus_handle();
+                    window.focus(&focus, cx);
                     cx.new(|cx| FloatingPane {
                         pane,
+                        focus,
                         editor: editor.downgrade(),
                         _changes: cx.observe(&editor, |_, _, cx| cx.notify()),
                     })
                 },
             );
-            owner.update(cx, |editor, cx| {
-                match handle {
-                    Ok(handle) => {
-                        editor.floating.insert(pane, handle);
-                    }
-                    Err(err) => editor.report(Err(err)),
-                }
-                cx.notify();
-            });
+            cx.spawn(async move |cx| {
+                let handle = handle.await;
+                cx.update(|cx| {
+                    owner.update(cx, |editor, cx| {
+                        let wanted = editor.opening_panes.remove(&pane);
+                        match handle {
+                            Ok(handle) if wanted => {
+                                editor.floating.insert(pane, handle);
+                            }
+                            Ok(handle) => {
+                                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                            }
+                            Err(err) => editor.report(Err(err)),
+                        }
+                        cx.notify();
+                    })
+                });
+            })
+            .detach();
         });
     }
 }

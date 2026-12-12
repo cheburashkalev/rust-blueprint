@@ -142,7 +142,7 @@ impl Group {
 
 pub(super) fn action(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Stateful<Div> {
     super::details::button(id, title)
-        .min_h(px(21.))
+        .min_h(px(22.))
         .py_0()
         .flex()
         .items_center()
@@ -153,11 +153,11 @@ pub(super) fn action(id: impl Into<ElementId>, title: impl Into<SharedString>) -
         .bg(rgb(0x303033))
 }
 
-pub(super) fn checkbox(id: &'static str, checked: bool) -> Stateful<Div> {
+pub(super) fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
     action(id, if checked { "✓" } else { "" })
-        .min_h(px(16.))
-        .w(px(16.))
-        .h(px(16.))
+        .min_h(px(22.))
+        .h(px(22.))
+        .w(px(22.))
         .px_0()
         .bg(rgb(if checked { 0x345b73 } else { 0x141416 }))
 }

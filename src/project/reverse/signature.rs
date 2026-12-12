@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, ops::Range};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use syn::{Attribute, Expr, Lit, Meta, ReturnType, Signature, spanned::Spanned};
 
 use super::Function;
@@ -19,9 +19,82 @@ impl FunctionSettings {
         if ty.is_empty() {
             return Ok(None);
         }
-        syn::parse_str::<syn::Type>(ty).context("Invalid return type")?;
+        let output = syn::parse_str::<syn::Type>(ty).context("Invalid return type")?;
+        // shortcut: only elided-borrow elision is checked here; a named lifetime
+        // that is not a declared generic (e.g. 'q) is not caught, since declared
+        // generics live on Function, not FunctionSettings. Revisit if it shows up.
+        if has_elided_borrow(&output) {
+            ensure!(
+                self.elision_is_unambiguous(),
+                "The returned borrow needs a lifetime. It is inferred only with a `self` receiver or exactly one borrow across the inputs, so add a lifetime parameter, use 'static, or pick an owned type such as String."
+            );
+        }
         Ok(Some(ty))
     }
+
+    /// A borrow in the return type is inferable only when a `self` receiver is
+    /// present or exactly one lifetime appears across all inputs.
+    fn elision_is_unambiguous(&self) -> bool {
+        let mut receiver = false;
+        let mut borrows = 0;
+        for input in &self.inputs {
+            let Ok(arg) = syn::parse_str::<syn::FnArg>(input) else {
+                // Inputs are validated by `entry_inputs`; bail out rather than
+                // reject a return type we cannot analyze.
+                return true;
+            };
+            match arg {
+                syn::FnArg::Receiver(_) => receiver = true,
+                syn::FnArg::Typed(typed) => borrows += type_reference_count(&typed.ty),
+            }
+        }
+        receiver || borrows == 1
+    }
+}
+
+/// Counts `TypeReference` borrows outside function-pointer types. Elided
+/// lifetimes inside `fn(...)`/`dyn Fn(...)` become fresh parameters and never
+/// satisfy the single-input elision rule, so those subtrees are skipped.
+fn type_reference_count(ty: &syn::Type) -> usize {
+    struct Counter(usize);
+    impl<'ast> syn::visit::Visit<'ast> for Counter {
+        fn visit_type_reference(&mut self, node: &'ast syn::TypeReference) {
+            self.0 += 1;
+            syn::visit::visit_type_reference(self, node);
+        }
+        fn visit_type_bare_fn(&mut self, _: &'ast syn::TypeBareFn) {}
+        fn visit_path_arguments(&mut self, arguments: &'ast syn::PathArguments) {
+            if matches!(arguments, syn::PathArguments::Parenthesized(_)) {
+                return;
+            }
+            syn::visit::visit_path_arguments(self, arguments);
+        }
+    }
+    let mut counter = Counter(0);
+    syn::visit::visit_type(&mut counter, ty);
+    counter.0
+}
+
+/// True when the type contains a `&`/`&mut` borrow with an elided lifetime,
+/// outside function-pointer types (where elided lifetimes are always valid).
+fn has_elided_borrow(ty: &syn::Type) -> bool {
+    struct Finder(bool);
+    impl<'ast> syn::visit::Visit<'ast> for Finder {
+        fn visit_type_reference(&mut self, node: &'ast syn::TypeReference) {
+            self.0 |= node.lifetime.is_none();
+            syn::visit::visit_type_reference(self, node);
+        }
+        fn visit_type_bare_fn(&mut self, _: &'ast syn::TypeBareFn) {}
+        fn visit_path_arguments(&mut self, arguments: &'ast syn::PathArguments) {
+            if matches!(arguments, syn::PathArguments::Parenthesized(_)) {
+                return;
+            }
+            syn::visit::visit_path_arguments(self, arguments);
+        }
+    }
+    let mut finder = Finder(false);
+    syn::visit::visit_type(&mut finder, ty);
+    finder.0
 }
 
 pub(super) struct SignatureSource {
@@ -307,6 +380,48 @@ mod tests {
         assert_eq!(main.settings(&configured)?, runtime);
         let disabled = main.replace_settings(configured, (&runtime, &sync))?;
         assert_eq!(disabled, source);
+        Ok(())
+    }
+
+    #[test]
+    fn return_type_rejects_ambiguous_elided_borrows() -> Result<()> {
+        let settings = |inputs: &[&str], output: &str| super::FunctionSettings {
+            tokio_main: false,
+            inputs: inputs.iter().map(|input| (*input).to_owned()).collect(),
+            output: output.to_owned(),
+            documentation: String::new(),
+        };
+
+        // Owned or explicitly-lived returns never need elision.
+        settings(&["x: String"], "String").return_type()?;
+        settings(&["x: &'a str"], "&'a str").return_type()?;
+        // Elided lifetimes inside a function pointer are always valid.
+        settings(&[], "fn(&str)").return_type()?;
+
+        // A single input borrow, or a receiver, infers the returned borrow.
+        settings(&["x: &str"], "&str").return_type()?;
+        settings(&["v: Vec<&str>"], "&str").return_type()?;
+        settings(&["x: &'static str"], "&str").return_type()?;
+        settings(&["&self"], "&str").return_type()?;
+        settings(&["&self", "x: &str", "y: &str"], "&str").return_type()?;
+
+        // No borrow and no receiver leaves the returned lifetime unknown.
+        assert!(settings(&["x: String"], "&str").return_type().is_err());
+        // Multiple input borrows are ambiguous.
+        assert!(
+            settings(&["x: &str", "y: &str"], "&str")
+                .return_type()
+                .is_err()
+        );
+        assert!(
+            settings(&["v: Vec<&str>", "w: &str"], "&str")
+                .return_type()
+                .is_err()
+        );
+        // Nested borrows count separately.
+        assert!(settings(&["v: &Vec<&str>"], "&str").return_type().is_err());
+        // A function-pointer input does not supply the output lifetime.
+        assert!(settings(&["v: fn(&str)"], "&str").return_type().is_err());
         Ok(())
     }
 }

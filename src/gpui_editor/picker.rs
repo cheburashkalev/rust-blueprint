@@ -241,7 +241,7 @@ impl Editor {
                     cx.notify();
                 });
                 let previous = w.focused(cx);
-                w.focus(&query.read(cx).focus_handle(cx));
+                w.focus(&query.read(cx).focus_handle(cx), cx);
                 let scroll = ScrollHandle::new();
                 let menu = make_menu(e);
                 let expanded = menu
@@ -461,9 +461,9 @@ impl Editor {
                 if event.keystroke.key == "tab" {
                     e.close_picker(w, cx);
                     if event.keystroke.modifiers.shift {
-                        w.focus_prev()
+                        w.focus_prev(cx)
                     } else {
-                        w.focus_next()
+                        w.focus_next(cx)
                     }
                     w.prevent_default();
                     cx.stop_propagation();
@@ -494,9 +494,9 @@ impl Editor {
                         deferred(
                             anchored()
                                 .anchor(if p.open_above {
-                                    gpui::Corner::BottomLeft
+                        gpui::Anchor::BottomLeft
                                 } else {
-                                    gpui::Corner::TopLeft
+                        gpui::Anchor::TopLeft
                                 })
                                 .snap_to_window_with_margin(px(4.))
                                 .child(popup),
@@ -546,7 +546,7 @@ impl Editor {
         p.query.update(cx, |field, cx| field.set_value("", cx));
         p.active = 0;
         p.scroll.set_offset(Default::default());
-        w.focus(&p.query.read(cx).focus_handle(cx));
+        w.focus(&p.query.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
     fn toggle_group(&mut self, group: &'static str, index: usize, cx: &mut Context<Self>) {
@@ -572,7 +572,7 @@ impl Editor {
     }
     fn close_picker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.panel.picker.take().and_then(|p| p.previous) {
-            w.focus(&previous);
+            w.focus(&previous, cx);
         }
         cx.notify();
     }
@@ -716,37 +716,85 @@ impl Editor {
             return picker;
         }
         let base = base.to_owned();
+        let mut_base = base.clone();
         let mut choices = vec![("By value".to_owned(), String::new())];
         for lt in lifetimes {
-            for suffix in ["", " mut"] {
-                let value = format!("&{lt}{suffix}");
-                choices.push((value.clone(), value));
-            }
+            let value = format!("&{lt}");
+            choices.push((value.clone(), value));
         }
+        let mut_apply = apply.clone();
+        let by_value = prefix.is_empty();
+        let lifetime_name = prefix
+            .strip_prefix('&')
+            .unwrap_or_default()
+            .strip_suffix(" mut")
+            .unwrap_or_default()
+            .to_owned();
         let lifetime = self.select_option(
             gpui::SharedString::from(format!("borrow-{id:?}")),
-            if prefix.is_empty() {
-                "By value"
-            } else {
-                &prefix
-            },
+            if by_value { "By value" } else { &prefix },
             choices,
             cx,
             move |e, prefix, w, cx| {
                 let ty = if prefix.is_empty() {
-                    base.clone()
+                    if base == "str" {
+                        "String".to_owned()
+                    } else {
+                        base.clone()
+                    }
                 } else {
                     format!("{prefix} {base}")
                 };
                 apply(e, &ty, w, cx);
             },
         );
+        let mut_toggle = if by_value {
+            div().id("borrow-mut-disabled")
+                .min_h(px(22.))
+                .h(px(22.))
+                .w(px(22.))
+                .rounded_sm()
+                .bg(rgb(0x141416))
+                .border_1()
+                .border_color(rgb(0x2b2b2e))
+                .cursor_not_allowed()
+                .tooltip(move |_, cx| {
+                    cx.new(|_| {
+                        TypeHint(
+                            "Not applicable: the field owns its value, \
+                             so it can not be a mutable borrow. Pick a borrow first."
+                                .into(),
+                        )
+                    })
+                    .into()
+                })
+        } else {
+            let checked = prefix.ends_with(" mut");
+            super::inspector::checkbox("borrow-mut", checked)
+                .tooltip(move |_, cx| {
+                    cx.new(|_| {
+                        TypeHint(
+                            "Mut reference: adds mut to the borrow (&'a mut T). \
+                             Click to toggle."
+                                .into(),
+                        )
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(move |e, _, w, cx| {
+                    let suffix = if checked { "" } else { " mut" };
+                    let ty = format!("&{lifetime_name}{suffix} {mut_base}");
+                    mut_apply(e, &ty, w, cx);
+                }))
+        };
         div()
             .flex()
             .flex_wrap()
+            .items_center()
             .gap_1()
             .child(div().flex_1().min_w(px(48.)).child(picker))
             .child(div().flex_1().min_w(px(62.)).child(lifetime))
+            .child(mut_toggle)
     }
 }
 

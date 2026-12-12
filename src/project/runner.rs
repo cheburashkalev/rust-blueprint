@@ -17,7 +17,7 @@ use crate::dependencies::CargoSetup;
 
 pub enum RunEvent {
     Output(String),
-    Problem(Problem),
+    Problem(Box<Problem>),
     Finished(Result<String>),
 }
 
@@ -62,6 +62,8 @@ pub fn run_cargo(
 ) -> Result<RunJob> {
     cargo_job(command, root, false, isolated_targets, ctx)
 }
+
+pub const CHECK_PASSED: &str = "Workspace check finished";
 
 pub fn check_cargo(command: Command, root: PathBuf, ctx: impl super::WakeUi) -> Result<RunJob> {
     cargo_job(command, root, true, None, ctx)
@@ -118,7 +120,7 @@ fn cargo_job(
         )
         .context("Could not run Cargo project")?;
         Ok(match status {
-            Some(status) if checking && status.success() => "Workspace check finished".into(),
+            Some(status) if checking && status.success() => CHECK_PASSED.into(),
             Some(status) if checking => format!("Workspace check failed ({status})"),
             Some(status) => format!("Cargo exited with {status}"),
             None => "Stopped".into(),
@@ -199,7 +201,7 @@ impl Reporter {
                     message.into_problem(source.root, manifest_path.as_deref(), source.generated);
                 if let Some(problem) = problem {
                     build.has_error |= problem.severity == Severity::Error;
-                    self.send(RunEvent::Problem(problem));
+                    self.send(RunEvent::Problem(Box::new(problem)));
                 }
                 self.send(RunEvent::Output(rendered));
             }
@@ -299,6 +301,10 @@ impl BuildDiagnostics {
             })
             .unwrap_or_else(|| format!("Cargo build failed ({status}). See Console for details."));
         Some(Problem {
+            explanation: String::new(),
+            suggestions: vec![],
+            moved_at: Vec::new(),
+            related: Vec::new(),
             severity: Severity::Error,
             location: None,
             code: None,
@@ -388,7 +394,7 @@ fn monitored(
             if diagnostics.is_some()
                 && let Some(problem) = build.failure(status, &path.with_extension("stderr"))
             {
-                output.send(RunEvent::Problem(problem));
+                output.send(RunEvent::Problem(Box::new(problem)));
             }
             return Ok(Some(status));
         }
