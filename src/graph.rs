@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,39 @@ pub struct NodeId(pub u32);
 pub struct Pin {
     pub node: NodeId,
     pub slot: usize,
+}
+
+/// Provenance for a visual template expanded into this graph. The nodes stay
+/// ordinary editable graph nodes; this record only keeps the source revision
+/// and the place where the expansion lives.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VisualTemplateUse {
+    pub template_id: String,
+    #[serde(default)]
+    pub template_name: String,
+    pub version: u32,
+    pub root: NodeId,
+    pub nodes: BTreeSet<NodeId>,
+    #[serde(default)]
+    pub source_nodes: BTreeMap<NodeId, NodeId>,
+    #[serde(default)]
+    pub constraint_check: Option<NodeId>,
+    #[serde(default)]
+    pub constraint_code: Option<String>,
+    #[serde(default)]
+    pub deferred_latest: Option<u32>,
+    #[serde(default)]
+    pub type_arguments: BTreeMap<String, String>,
+    #[serde(default)]
+    pub input_ports: Vec<VisualTemplatePort>,
+    #[serde(default)]
+    pub output_ports: Vec<VisualTemplatePort>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct VisualTemplatePort {
+    pub name: String,
+    pub pin: Pin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +70,10 @@ mod api_validation;
 mod call_mode;
 pub use call_mode::CallEvaluation;
 mod entry;
+mod event;
 mod function_return;
+mod indexing;
+pub use indexing::IndexMode;
 mod http;
 pub(crate) use api_validation::valid_route_path;
 #[cfg(test)]
@@ -50,6 +86,7 @@ mod kinds;
 mod operators;
 mod variadic;
 pub use entry::EntryInput;
+pub use event::{EventReentryPolicy, UserEvent};
 pub use http::{HttpMethod, ResponseFormat};
 pub use json::{JsonField, JsonFieldEdit, JsonFieldType};
 pub use kinds::{Assignment, Kind, LoopKind, RustAction, Variant};
@@ -228,11 +265,15 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<NodeId, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visual_template_uses: Vec<VisualTemplateUse>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<RustModule>,
     #[serde(flatten)]
     pub cargo: CargoSetup,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_event: Option<UserEvent>,
 }
 
 impl Node {
@@ -410,9 +451,11 @@ impl Graph {
             frames: Vec::new(),
             bookmarks: Vec::new(),
             notes: BTreeMap::new(),
+            visual_template_uses: Vec::new(),
             modules: Vec::new(),
             cargo: CargoSetup::default(),
             http_port: None,
+            user_event: None,
         }
     }
 
@@ -610,6 +653,46 @@ impl Graph {
         self.validate_with(Self::check_saved_link)
     }
 
+    pub fn prune_visual_template_uses(&mut self) -> usize {
+        let previous = self.visual_template_uses.len();
+        self.visual_template_uses.retain(|usage| {
+            !usage.template_id.trim().is_empty()
+                && usage.version > 0
+                && usage.nodes.contains(&usage.root)
+                && !usage.nodes.is_empty()
+                && usage.nodes.iter().all(|id| self.nodes.contains_key(id))
+                && usage
+                    .source_nodes
+                    .values()
+                    .all(|id| usage.nodes.contains(id))
+                && (usage.source_nodes.is_empty()
+                    || (usage.source_nodes.len() == usage.nodes.len()
+                        && usage.source_nodes.values().collect::<BTreeSet<_>>().len()
+                            == usage.nodes.len()))
+                && usage
+                    .constraint_check
+                    .is_none_or(|id| self.nodes.contains_key(&id))
+                && usage
+                    .deferred_latest
+                    .is_none_or(|version| version > usage.version)
+                && usage.input_ports.iter().all(|port| {
+                    usage.nodes.contains(&port.pin.node)
+                        && self
+                            .nodes
+                            .get(&port.pin.node)
+                            .is_some_and(|node| node.pin(port.pin.slot, false).is_some())
+                })
+                && usage.output_ports.iter().all(|port| {
+                    usage.nodes.contains(&port.pin.node)
+                        && self
+                            .nodes
+                            .get(&port.pin.node)
+                            .is_some_and(|node| node.pin(port.pin.slot, true).is_some())
+                })
+        });
+        previous - self.visual_template_uses.len()
+    }
+
     fn validate_with(&self, check: fn(&Self, Link) -> Result<Signal>) -> Result<()> {
         let mut fold_keys = BTreeSet::new();
         for (index, fold) in self.folds.iter().enumerate() {
@@ -637,8 +720,52 @@ impl Graph {
             "Invalid comment frame"
         );
         ensure!(
+            self.user_event
+                .as_ref()
+                .is_none_or(|event| (1..=1024).contains(&event.dispatch_limit)),
+            "User event dispatch limit must be between 1 and 1024"
+        );
+        ensure!(
             self.notes.keys().all(|id| self.nodes.contains_key(id)),
             "Orphan node note"
+        );
+        ensure!(
+            self.visual_template_uses.iter().all(|usage| {
+                !usage.template_id.trim().is_empty()
+                    && usage.version > 0
+                    && !usage.nodes.is_empty()
+                    && usage.nodes.contains(&usage.root)
+                    && usage.nodes.iter().all(|id| self.nodes.contains_key(id))
+                    && usage
+                        .source_nodes
+                        .values()
+                        .all(|id| usage.nodes.contains(id))
+                    && (usage.source_nodes.is_empty()
+                        || (usage.source_nodes.len() == usage.nodes.len()
+                            && usage.source_nodes.values().collect::<BTreeSet<_>>().len()
+                                == usage.nodes.len()))
+                    && usage
+                        .constraint_check
+                        .is_none_or(|id| self.nodes.contains_key(&id))
+                    && usage
+                        .deferred_latest
+                        .is_none_or(|version| version > usage.version)
+                    && usage.input_ports.iter().all(|port| {
+                        usage.nodes.contains(&port.pin.node)
+                            && self
+                                .nodes
+                                .get(&port.pin.node)
+                                .is_some_and(|node| node.pin(port.pin.slot, false).is_some())
+                    })
+                    && usage.output_ports.iter().all(|port| {
+                        usage.nodes.contains(&port.pin.node)
+                            && self
+                                .nodes
+                                .get(&port.pin.node)
+                                .is_some_and(|node| node.pin(port.pin.slot, true).is_some())
+                    })
+            }),
+            "Invalid visual template use"
         );
         ensure!(
             self.nodes
@@ -734,6 +861,12 @@ impl Graph {
         }
         let mut inputs = BTreeSet::new();
         let mut flows = BTreeSet::new();
+        let mut outgoing = HashMap::<NodeId, Vec<NodeId>>::with_capacity(self.nodes.len());
+        let mut indegree = self
+            .nodes
+            .keys()
+            .map(|&id| (id, 0usize))
+            .collect::<HashMap<_, _>>();
         for &link in &self.links {
             let signal = check(self, link)?;
             ensure!(inputs.insert(link.to), "An input has multiple connections");
@@ -741,11 +874,35 @@ impl Graph {
                 signal != Signal::Flow || flows.insert(link.from),
                 "An execution output has multiple connections"
             );
-            ensure!(
-                !reaches(link.to.node, link.from.node, &self.links),
-                "The graph contains a cycle"
-            );
+            let Some(degree) = indegree.get_mut(&link.to.node) else {
+                anyhow::bail!("Missing graph link target");
+            };
+            *degree += 1;
+            outgoing
+                .entry(link.from.node)
+                .or_default()
+                .push(link.to.node);
         }
+        let mut ready = indegree
+            .iter()
+            .filter_map(|(&id, &degree)| (degree == 0).then_some(id))
+            .collect::<VecDeque<_>>();
+        let mut visited = 0;
+        while let Some(id) = ready.pop_front() {
+            visited += 1;
+            if let Some(targets) = outgoing.get(&id) {
+                for target in targets {
+                    let Some(degree) = indegree.get_mut(target) else {
+                        anyhow::bail!("Missing graph link target");
+                    };
+                    *degree -= 1;
+                    if *degree == 0 {
+                        ready.push_back(*target);
+                    }
+                }
+            }
+        }
+        ensure!(visited == indegree.len(), "The graph contains a cycle");
         Ok(())
     }
 }

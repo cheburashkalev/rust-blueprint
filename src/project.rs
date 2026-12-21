@@ -12,15 +12,24 @@ use crate::{dependencies::CargoSetup, graph::Graph};
 
 pub mod cargo_dependencies;
 mod cargo_project;
+pub mod channels;
 pub mod custom_types;
+mod dap;
+pub(crate) mod dap_adapter;
 mod diagnostics;
+pub mod event_dispatcher;
 mod export_cargo;
 mod function_asset;
 mod indexing;
 pub mod lifetime_bounds;
 pub mod lifetime_management;
-pub mod quick_fix;
 pub(crate) mod projections;
+pub mod quick_fix;
+pub mod request_events;
+pub mod tasks;
+pub mod test_generation;
+pub mod timers;
+pub mod tracing;
 pub mod type_resolution;
 
 #[cfg(test)]
@@ -30,6 +39,27 @@ mod lifetime_integration_tests;
 #[cfg(test)]
 #[path = "project/field_resolution_e2e_tests.rs"]
 mod field_resolution_e2e_tests;
+
+#[cfg(test)]
+#[path = "project/event_dispatcher_tests.rs"]
+mod event_dispatcher_tests;
+
+#[cfg(test)]
+#[path = "project/request_events_tests.rs"]
+mod request_events_tests;
+
+#[cfg(test)]
+#[path = "project/channels_tests.rs"]
+mod channels_tests;
+
+#[cfg(test)]
+#[path = "project/timers_tests.rs"]
+mod timers_tests;
+
+#[cfg(test)]
+#[path = "project/tasks_tests.rs"]
+mod tasks_tests;
+
 pub use export_cargo::export_cargo_project;
 pub(crate) use function_asset::write_function_source;
 mod migration;
@@ -38,10 +68,21 @@ pub(crate) mod http_template;
 pub mod reverse;
 mod runner;
 pub mod rust_modules;
-pub use cargo_project::{CargoProject, Dependency as CargoDependency, Package as CargoPackage};
+pub use cargo_project::{
+    CargoAction, CargoConfiguration, CargoProject, CargoTestScope, Dependency as CargoDependency,
+    Package as CargoPackage,
+};
 pub use diagnostics::{Problem, Severity, SourceLocation};
 pub use indexing::LibraryIndex;
-pub use runner::{CHECK_PASSED, RunEvent, RunJob, check_cargo, run, run_cargo};
+pub(crate) use runner::run_trace_rustc_wrapper;
+#[cfg(feature = "gpui-ui")]
+pub(crate) use runner::{recorded_pin_value, safe_hover_expression, trace_node_for_frame};
+#[allow(unused_imports)]
+pub use runner::{
+    CHECK_PASSED, DebugBreakpoint, DebugCommand, DebugFrame, DebugSnapshot, DebugThread,
+    DebugVariable, DebugWatch, DebugWatchValue, RunEvent, RunJob, check_cargo, debug_cargo, run,
+    run_cargo, run_cargo_traced, run_traced,
+};
 
 /// Notifies the UI thread that a worker has queued an event.
 /// Polling frontends may use the unit implementation.
@@ -115,7 +156,8 @@ pub(crate) fn test_source_manifest(root: &Path, target: &str) -> Result<()> {
 }
 
 pub(crate) fn write_project(code: &str, dir: &Path, setup: &CargoSetup) -> Result<()> {
-    write_package(dir, "blueprint-program", "main.rs", code, setup)
+    write_package(dir, "blueprint-program", "main.rs", code, setup)?;
+    install_runtime_modules(dir, "main.rs", false)
 }
 
 pub fn create_cargo_project(parent: &Path, name: &str, kind: ProjectKind) -> Result<PathBuf> {
@@ -143,6 +185,7 @@ pub fn create_cargo_project(parent: &Path, name: &str, kind: ProjectKind) -> Res
             kind == ProjectKind::Library,
         )?;
     }
+    install_runtime_modules(staging.path(), file, true)?;
     fs::create_dir(&root).with_context(|| format!("Could not create {}", root.display()))?;
     let result = fs::rename(staging.path().join("src"), root.join("src"));
     if let Err(error) = result {
@@ -171,6 +214,74 @@ fn write_package(dir: &Path, name: &str, file: &str, code: &str, setup: &CargoSe
     }
     fs::write(dir.join("Cargo.toml"), manifest)?;
     fs::write(dir.join("src").join(file), code)?;
+    Ok(())
+}
+
+fn install_runtime_modules(dir: &Path, root_file: &str, export_types: bool) -> Result<()> {
+    let source_dir = dir.join("src");
+    let root = source_dir.join(root_file);
+    let mut source =
+        fs::read_to_string(&root).with_context(|| format!("Could not read {}", root.display()))?;
+    let parsed =
+        syn::parse_file(&source).with_context(|| format!("Could not parse {}", root.display()))?;
+    let modules = [
+        "event_dispatcher",
+        "request_events",
+        "channels",
+        "timers",
+        "tasks",
+    ];
+    for module in modules {
+        let declared = parsed
+            .items
+            .iter()
+            .any(|item| matches!(item, syn::Item::Mod(declaration) if declaration.ident == module));
+        if declared {
+            continue;
+        }
+        if !source.ends_with('\n') {
+            source.push('\n');
+        }
+        source.push_str(&format!("\npub mod {module};\n"));
+    }
+    if export_types {
+        source.push_str(
+            "\npub use event_dispatcher::{EventDispatcher, EventListener, SubscriptionId};\n",
+        );
+        source.push_str(
+            "pub use request_events::{ApplicationState, RequestEventDispatcher, RequestEventListener, RequestState, RequestSubscriptionId};\n",
+        );
+        source.push_str(
+            "pub use channels::{ChannelCreateError, ChannelReceiveError, ChannelReceiver, ChannelSendError, ChannelSender};\n",
+        );
+        source.push_str(
+            "pub use timers::{Clock, TestClock, TimerCallback, TimerControl, TimerError, TimerId, TimerScheduler};\n",
+        );
+        source.push_str(
+            "pub use tasks::{CancellationToken, ShutdownReport, TaskHandle, TaskId, TaskManager, TaskOutcome, TaskSpawnError, TaskTimeout};\n",
+        );
+    }
+    fs::write(&root, source).with_context(|| format!("Could not update {}", root.display()))?;
+    fs::write(
+        source_dir.join("event_dispatcher.rs"),
+        include_str!("project/event_dispatcher.rs"),
+    )?;
+    fs::write(
+        source_dir.join("request_events.rs"),
+        include_str!("project/request_events.rs"),
+    )?;
+    fs::write(
+        source_dir.join("channels.rs"),
+        include_str!("project/channels.rs"),
+    )?;
+    fs::write(
+        source_dir.join("timers.rs"),
+        include_str!("project/timers.rs"),
+    )?;
+    fs::write(
+        source_dir.join("tasks.rs"),
+        include_str!("project/tasks.rs"),
+    )?;
     Ok(())
 }
 

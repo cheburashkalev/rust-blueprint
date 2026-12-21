@@ -1,5 +1,5 @@
 use super::Editor;
-use crate::graph::{Graph, Link, Node, NodeId, Pin};
+use crate::graph::{Graph, Link, Node, NodeId, Pin, VisualTemplateUse};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, ClipboardItem, Context, Window};
 use serde::{Deserialize, Serialize};
@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const PREFIX: &str = "Rust Blueprint nodes v1: ";
 
-#[derive(Serialize, Deserialize)]
-struct Fragment {
-    nodes: BTreeMap<NodeId, Node>,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Fragment {
+    pub(super) nodes: BTreeMap<NodeId, Node>,
     links: Vec<Link>,
     #[serde(default)]
     routes: Vec<crate::graph::WireRoute>,
@@ -19,10 +19,12 @@ struct Fragment {
     folds: Vec<crate::graph::Fold>,
     #[serde(default)]
     notes: BTreeMap<NodeId, String>,
+    #[serde(default)]
+    pub(super) visual_template_uses: Vec<VisualTemplateUse>,
 }
 
 impl Fragment {
-    fn capture(graph: &Graph, selection: BTreeSet<NodeId>) -> Result<Self> {
+    pub(super) fn capture(graph: &Graph, selection: BTreeSet<NodeId>) -> Result<Self> {
         Self::capture_group(graph, selection, vec![])
     }
     fn capture_group(
@@ -37,6 +39,7 @@ impl Fragment {
                 (!node.kind.is_signature_node()).then(|| (id, node.clone()))
             })
             .collect();
+        let selected_nodes: BTreeSet<_> = nodes.keys().copied().collect();
         ensure!(
             !nodes.is_empty() || !frames.is_empty(),
             "Select nodes other than the function entry or return"
@@ -67,6 +70,18 @@ impl Fragment {
             .filter(|fold| fold.members.iter().all(|id| nodes.contains_key(id)))
             .cloned()
             .collect();
+        let visual_template_uses = graph
+            .visual_template_uses
+            .iter()
+            .filter(|usage| {
+                selected_nodes.contains(&usage.root) && usage.nodes.is_subset(&selected_nodes)
+            })
+            .map(|usage| {
+                let mut usage = usage.clone();
+                usage.constraint_check = None;
+                usage
+            })
+            .collect();
         Ok(Self {
             folds,
             notes,
@@ -74,10 +89,19 @@ impl Fragment {
             nodes,
             links,
             routes,
+            visual_template_uses,
         })
     }
 
-    fn insert(self, graph: &mut Graph, at: [f32; 2]) -> Result<BTreeSet<NodeId>> {
+    pub(super) fn insert(self, graph: &mut Graph, at: [f32; 2]) -> Result<BTreeSet<NodeId>> {
+        self.insert_mapped(graph, at).map(|(selected, _)| selected)
+    }
+
+    pub(super) fn insert_mapped(
+        self,
+        graph: &mut Graph,
+        at: [f32; 2],
+    ) -> Result<(BTreeSet<NodeId>, BTreeMap<NodeId, NodeId>)> {
         ensure!(
             !self.nodes.is_empty() || !self.frames.is_empty(),
             "No nodes or frames to paste"
@@ -170,6 +194,39 @@ impl Fragment {
                 .collect::<Result<_>>()?;
             staged.folds.push(fold);
         }
+        for mut usage in self.visual_template_uses {
+            usage.root = *ids
+                .get(&usage.root)
+                .context("Visual template root outside selection")?;
+            usage.nodes = usage
+                .nodes
+                .iter()
+                .map(|id| {
+                    ids.get(id)
+                        .copied()
+                        .context("Template node outside selection")
+                })
+                .collect::<Result<_>>()?;
+            for instance_node in usage.source_nodes.values_mut() {
+                *instance_node = *ids
+                    .get(instance_node)
+                    .context("Template source map refers outside the selection")?;
+            }
+            for port in usage.input_ports.iter_mut().chain(&mut usage.output_ports) {
+                port.pin.node = *ids
+                    .get(&port.pin.node)
+                    .context("Template port outside selection")?;
+            }
+            usage.constraint_check = usage
+                .constraint_check
+                .map(|id| {
+                    ids.get(&id)
+                        .copied()
+                        .context("Template check outside selection")
+                })
+                .transpose()?;
+            staged.visual_template_uses.push(usage);
+        }
         staged.validate_saved()?;
         staged.nodes.remove(&NodeId(0));
         graph.nodes.append(&mut staged.nodes);
@@ -178,7 +235,11 @@ impl Fragment {
         graph.frames.append(&mut staged.frames);
         graph.folds.append(&mut staged.folds);
         graph.notes.append(&mut staged.notes);
-        Ok(ids.into_values().collect())
+        graph
+            .visual_template_uses
+            .append(&mut staged.visual_template_uses);
+        let selected = ids.values().copied().collect();
+        Ok((selected, ids))
     }
 }
 
@@ -189,7 +250,7 @@ pub(super) fn has_nodes(cx: &App) -> bool {
 }
 
 impl Editor {
-    fn capture_selection(&self) -> Result<Fragment> {
+    pub(super) fn capture_selection(&self) -> Result<Fragment> {
         if let Some(index) = self.selected_frame() {
             let (nodes, mut frames) = super::canvas::enclosed(&self.graph, index);
             frames.sort_by_key(|i| *i != index);

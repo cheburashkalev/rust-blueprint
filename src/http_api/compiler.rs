@@ -165,7 +165,17 @@ impl CompilerExtension for HttpCompiler {
                     code,
                     "{indent}println!(\"HTTP API listening at http://{{}}\", {listener}.local_addr()?);"
                 )?;
-                writeln!(code, "{indent}axum::serve({listener}, {router}).await?;")?;
+                let receiver = crate::compiler::emit_shutdown_signal(code, indent, id)?;
+                writeln!(
+                    code,
+                    "{indent}let __rust_blueprint_server_result_{} = tokio::time::timeout(std::time::Duration::from_secs(3), axum::serve({listener}, {router}).with_graceful_shutdown(async move {{\n{indent}    tokio::select! {{\n{indent}        _ = tokio::signal::ctrl_c() => {{}},\n{indent}        _ = {receiver} => {{}},\n{indent}    }}\n{indent}}})).await.unwrap_or_else(|_| {{ eprintln!(\"HTTP request drain exceeded 3 seconds\"); Ok(()) }});",
+                    id.0
+                )?;
+                writeln!(
+                    code,
+                    "{indent}let __rust_blueprint_shutdown_report_{} = crate::tasks::shutdown_service_tasks(std::time::Duration::from_secs(5));\n{indent}println!(\"Background tasks remaining after shutdown: {{}}\", __rust_blueprint_shutdown_report_{}.remaining);\n{indent}__rust_blueprint_server_result_{}?;",
+                    id.0, id.0, id.0
+                )?;
                 Ok(Effect::EntryAction)
             }
             _ => anyhow::bail!("Node #{} cannot receive execution", id.0),

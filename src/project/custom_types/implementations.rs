@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result};
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::{
     GenericParam, Generics, Ident, Item, ItemImpl, Type, spanned::Spanned, visit_mut::VisitMut,
 };
@@ -32,6 +32,20 @@ impl TypeDefinition {
             .context("Type no longer exists")?;
         for item in items.iter().rev() {
             let Item::Impl(block) = item else { continue };
+            // Bound-only edits must not rewrite independently maintained impl headers.
+            if same_bindings(self.generics(), updated)
+                && constraints(self.generics()) != constraints(updated)
+            {
+                merge_bounds(
+                    source,
+                    self.source_offset,
+                    block,
+                    owner,
+                    self.generics(),
+                    updated,
+                )?;
+                continue;
+            }
             let Some(header) = updated_header(block, owner, self.generics(), updated) else {
                 continue;
             };
@@ -153,4 +167,156 @@ impl VisitMut for Bindings {
             *lifetime = syn::Lifetime::new(local, lifetime.span());
         }
     }
+}
+
+fn same_bindings(a: &Generics, b: &Generics) -> bool {
+    a.params
+        .iter()
+        .map(parameter_name)
+        .eq(b.params.iter().map(parameter_name))
+}
+
+fn constraints(g: &Generics) -> BTreeSet<(String, String)> {
+    super::bounds::groups(g, 0)
+        .into_iter()
+        .flat_map(|row| {
+            row.entries
+                .into_iter()
+                .map(move |(bound, _)| (row.name.clone(), bound.text))
+        })
+        .collect()
+}
+
+fn merge_bounds(
+    source: &mut String,
+    offset: usize,
+    block: &ItemImpl,
+    owner: &Ident,
+    previous: &Generics,
+    updated: &Generics,
+) -> Result<()> {
+    let Type::Path(target) = block.self_ty.as_ref() else {
+        return Ok(());
+    };
+    if target.qself.is_some()
+        || target.path.leading_colon.is_some()
+        || target.path.segments.len() != 1
+        || target.path.segments[0].ident != *owner
+    {
+        return Ok(());
+    }
+    let syn::PathArguments::AngleBracketed(args) = &target.path.segments[0].arguments else {
+        return Ok(());
+    };
+    if args.args.len() != updated.params.len() {
+        return Ok(());
+    }
+    let mut bindings = Bindings::default();
+    for (param, arg) in updated.params.iter().zip(&args.args) {
+        let local = arg.to_token_stream().to_string();
+        if !block.generics.params.iter().any(|p| {
+            parameter_name(p) == local && std::mem::discriminant(p) == std::mem::discriminant(param)
+        }) {
+            return Ok(());
+        }
+        bindings.0.insert(parameter_name(param), local);
+    }
+    let mapped = bindings.apply(updated);
+    let mut existing = constraints(&block.generics);
+    // Replace a single edited trait application in place. Keeping both
+    // Iterator<Item = A> and Iterator<Item = B> would make the impl invalid.
+    let old = constraints(&bindings.apply(previous));
+    let new = constraints(&mapped);
+    let removed = old.difference(&new).collect::<Vec<_>>();
+    let added = new.difference(&old).collect::<Vec<_>>();
+    let mut replacement = None;
+    if let ([before], [after]) = (removed.as_slice(), added.as_slice())
+        && before.0 == after.0
+        && !existing.contains(*after)
+        && let (Ok(a), Ok(b)) = (
+            syn::parse_str::<syn::TraitBound>(&before.1),
+            syn::parse_str::<syn::TraitBound>(&after.1),
+        )
+        && a.path
+            .segments
+            .iter()
+            .map(|s| &s.ident)
+            .eq(b.path.segments.iter().map(|s| &s.ident))
+    {
+        for row in super::bounds::groups(&block.generics, offset) {
+            if row.name == before.0
+                && let Some((_, range)) = row.entries.into_iter().find(|(b, _)| b.text == before.1)
+            {
+                replacement = Some((range, after.1.clone()));
+                break;
+            }
+        }
+    }
+    if let Some((range, value)) = replacement {
+        source.replace_range(range, &value);
+        return Ok(());
+    }
+    let mut inserts = BTreeMap::<usize, String>::new();
+    let mut extra = Vec::new();
+    let mut where_bounds = BTreeMap::<String, Vec<String>>::new();
+    for row in super::bounds::groups(&mapped, 0) {
+        for (bound, _) in row.entries {
+            if !existing.insert((row.name.clone(), bound.text.clone())) {
+                continue;
+            }
+            if row.predicate {
+                where_bounds
+                    .entry(row.name.clone())
+                    .or_default()
+                    .push(bound.text);
+                continue;
+            }
+            let Some(local) = block
+                .generics
+                .params
+                .iter()
+                .find(|p| parameter_name(p) == row.name)
+            else {
+                continue;
+            };
+            let (pos, has_bounds) = match local {
+                GenericParam::Type(t) => (
+                    t.bounds.last().map_or(t.ident.span(), Spanned::span),
+                    !t.bounds.is_empty(),
+                ),
+                GenericParam::Lifetime(t) => (
+                    t.bounds.last().map_or(t.lifetime.span(), Spanned::span),
+                    !t.bounds.is_empty(),
+                ),
+                _ => continue,
+            };
+            let insert = inserts.entry(offset + pos.byte_range().end).or_default();
+            insert.push_str(if has_bounds || !insert.is_empty() {
+                " + "
+            } else {
+                ": "
+            });
+            insert.push_str(&bound.text);
+        }
+    }
+    for (name, bounds) in where_bounds {
+        let predicate =
+            syn::parse_str::<syn::WherePredicate>(&format!("{name}: {}", bounds.join(" + ")))?;
+        extra.push(predicate.to_token_stream().to_string());
+    }
+    if !extra.is_empty() {
+        let prefix = match &block.generics.where_clause {
+            None => " where ",
+            Some(w) if !w.predicates.is_empty() && !w.predicates.trailing_punct() => ", ",
+            _ => " ",
+        };
+        inserts.insert(
+            offset + block.brace_token.span.open().byte_range().start,
+            format!("{prefix}{} ", extra.join(", ")),
+        );
+    }
+    for (pos, text) in inserts.into_iter().rev() {
+        source.insert_str(pos, &text);
+    }
+    Ok(())
 }

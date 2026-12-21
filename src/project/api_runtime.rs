@@ -33,6 +33,15 @@ fn generated_api_serves_requests_and_stops() -> Result<()> {
     for entry in std::fs::read_dir(root.join("src"))? {
         let path = entry?.path();
         if path.extension().is_some_and(|extension| extension == "rs") {
+            let sidecar = root.join("src/.rust-blueprint").join(format!(
+                "{}.json",
+                path.file_name()
+                    .context("Missing filename")?
+                    .to_string_lossy()
+            ));
+            if !sidecar.is_file() {
+                continue;
+            }
             let code = std::fs::read_to_string(&path)?;
             let functions = reverse::Functions::parse(&code)?;
             handlers += functions
@@ -40,14 +49,7 @@ fn generated_api_serves_requests_and_stops() -> Result<()> {
                 .iter()
                 .filter(|function| function.name.starts_with("endpoint_"))
                 .count();
-            let views: serde_json::Value = serde_json::from_slice(&std::fs::read(
-                root.join("src/.rust-blueprint").join(format!(
-                    "{}.json",
-                    path.file_name()
-                        .context("Missing filename")?
-                        .to_string_lossy()
-                )),
-            )?)?;
+            let views: serde_json::Value = serde_json::from_slice(&std::fs::read(sidecar)?)?;
             let saved: Graph = serde_json::from_value(views["views"][0]["graph"].clone())?;
             assert!(
                 saved
@@ -63,6 +65,15 @@ fn generated_api_serves_requests_and_stops() -> Result<()> {
         }
     }
     assert_eq!(handlers, 2);
+    let main = root.join("src/main.rs");
+    let main_source = std::fs::read_to_string(&main)?;
+    let startup = "let listener =";
+    anyhow::ensure!(
+        main_source.contains(startup),
+        "Missing generated listener startup"
+    );
+    let task_startup = "let _task_id = crate::tasks::spawn_service_task(|token| async move { let _token = token; std::future::pending::<Result<(), String>>().await }).expect(\"start service task\");\n    let listener =";
+    std::fs::write(&main, main_source.replacen(startup, task_startup, 1))?;
     let mut command = cargo_command(root);
     command.arg("run").arg("--quiet");
     let job = run_cargo(command, root.to_owned(), None, ())?;
@@ -76,9 +87,11 @@ fn generated_api_serves_requests_and_stops() -> Result<()> {
             .with_context(|| format!("HTTP server did not start\n{console}"))?
         {
             RunEvent::Output(text) => console.push_str(&text),
-            RunEvent::Problem(_) => {
-                anyhow::bail!("Unexpected Cargo check diagnostic while running the server")
-            }
+            RunEvent::Problem(problem) => anyhow::bail!(
+                "Unexpected Cargo check diagnostic while running the server: {}",
+                problem.message
+            ),
+            RunEvent::BreakpointResolution { .. } | RunEvent::DebugSnapshot(_) => {}
             RunEvent::Finished(outcome) => {
                 anyhow::bail!("Server exited: {}\n{console}", outcome?)
             }
@@ -140,9 +153,22 @@ fn generated_api_serves_requests_and_stops() -> Result<()> {
     );
 
     job.stop()?;
-    match job.events.recv_timeout(Duration::from_secs(5))? {
-        RunEvent::Finished(outcome) => assert_eq!(outcome?, "Stopped"),
-        RunEvent::Output(_) | RunEvent::Problem(_) => anyhow::bail!("Expected stop event"),
+    loop {
+        match job.events.recv_timeout(Duration::from_secs(15))? {
+            RunEvent::Output(text) => console.push_str(&text),
+            RunEvent::Finished(outcome) => {
+                assert_eq!(outcome?, "Stopped");
+                assert!(
+                    console.contains("Background tasks remaining after shutdown: 0"),
+                    "HTTP stop did not drain migrated service tasks:\n{console}"
+                );
+                break;
+            }
+            RunEvent::Problem(problem) => {
+                anyhow::bail!("Unexpected problem while stopping: {}", problem.message)
+            }
+            RunEvent::BreakpointResolution { .. } | RunEvent::DebugSnapshot(_) => {}
+        }
     }
     assert!(client.get(format!("{url}/health")).send().is_err());
     println!(

@@ -2,6 +2,7 @@ use super::{Editor, canvas::Symbol, document::Document};
 use crate::{
     graph::{Graph, HttpAction, HttpMethod, Kind, NODE_TEMPLATES, Node, ResponseFormat},
     project::reverse::MemberKind,
+    rust_nodes::{Documentation, Parameter, RustFunction},
 };
 use anyhow::{Context as _, Result};
 use std::collections::BTreeSet;
@@ -14,6 +15,167 @@ const HTTP_ACTIONS: [HttpAction; 6] = [
     HttpAction::MakeJson,
     HttpAction::Respond(ResponseFormat::Json),
 ];
+
+fn request_runtime_methods() -> Vec<RustFunction> {
+    let definitions: [(&str, &str, Option<(&str, &str)>, &str); 6] = [
+        ("ApplicationState", "get", None, "&T"),
+        ("ApplicationState", "shared", None, "std::sync::Arc<T>"),
+        ("RequestState", "get", None, "&'request Request"),
+        (
+            "RequestEventDispatcher",
+            "bind",
+            Some(("callback", "RequestEventListener<'request, T>")),
+            "RequestSubscriptionId",
+        ),
+        (
+            "RequestEventDispatcher",
+            "unbind",
+            Some(("id", "RequestSubscriptionId")),
+            "bool",
+        ),
+        (
+            "RequestEventDispatcher",
+            "call",
+            Some(("payload", "T")),
+            "usize",
+        ),
+    ];
+    definitions
+        .into_iter()
+        .map(|(owner, name, parameter, returns)| {
+            let mut parameters = vec![Parameter {
+                name: "self".into(),
+                rust_type: "&self".into(),
+                value: String::new(),
+            }];
+            let arguments = parameter.map_or_else(String::new, |(name, rust_type)| {
+                parameters.push(Parameter {
+                    name: name.into(),
+                    rust_type: rust_type.into(),
+                    value: String::new(),
+                });
+                format!(", {name}: {rust_type}")
+            });
+            RustFunction {
+                path: format!("crate::request_events::{owner}::{name}"),
+                parameters,
+                returns: returns.into(),
+                method: true,
+                docs: Documentation {
+                    signature: format!("fn {name}(&self{arguments}) -> {returns}"),
+                    ..Documentation::default()
+                },
+            }
+        })
+        .collect()
+}
+
+fn blueprint_call_location(module: &str, name: &str, group: &str) -> (String, String) {
+    if module == "request_events" {
+        let (category, title) = match name {
+            "new_application_state" => {
+                ("Project::State::Application", "New Application State")
+            }
+            "new_request_state" => ("Project::State::Request", "Wrap Request Data"),
+            "new_request_dispatcher" => {
+                ("Project::Events::Request", "New Request Event Scope")
+            }
+            _ => ("Project::Functions", name),
+        };
+        (category.to_owned(), title.to_owned())
+    } else if module == "request_events::ApplicationState" {
+        let title = match name {
+            "get" => "Get Application State",
+            "shared" => "Clone Application State",
+            _ => name,
+        };
+        (
+            "Project::State::Application".to_owned(),
+            title.to_owned(),
+        )
+    } else if module == "request_events::RequestState" {
+        let title = match name {
+            "get" => "Read Request Data",
+            _ => name,
+        };
+        ("Project::State::Request".to_owned(), title.to_owned())
+    } else if module == "request_events::RequestEventDispatcher" {
+        let title = match name {
+            "bind" => "Bind Request Listener",
+            "unbind" => "Unbind Request Listener",
+            "call" => "Call Request Event",
+            _ => name,
+        };
+        ("Project::Events::Request".to_owned(), title.to_owned())
+    } else if module == "event_dispatcher" {
+        (
+            "Project::Events".to_owned(),
+            match name {
+                "new_dispatcher" => "New Event Dispatcher".to_owned(),
+                "bind" => "Bind".to_owned(),
+                "unbind" => "Unbind".to_owned(),
+                "call" => "Call".to_owned(),
+                _ => name.to_owned(),
+            },
+        )
+    } else if module == "channels" {
+        (
+            "Project::Channels".to_owned(),
+            match name {
+                "bounded_channel" => "Create Bounded Channel".to_owned(),
+                "try_send" => "Try Send".to_owned(),
+                "try_receive" => "Try Receive".to_owned(),
+                "close_channel" => "Close Channel".to_owned(),
+                "disconnect_receiver" => "Disconnect Receiver".to_owned(),
+                "capacity" => "Capacity".to_owned(),
+                _ => name.to_owned(),
+            },
+        )
+    } else if module == "timers" {
+        let category = if matches!(
+            name,
+            "test_scheduler" | "new_test_clock" | "advance_test_clock"
+        ) {
+            "Project::Timers::Testing"
+        } else {
+            "Project::Timers"
+        };
+        (
+            category.to_owned(),
+            match name {
+                "system_scheduler" => "Create Timer Scheduler".to_owned(),
+                "test_scheduler" => "Create Test Scheduler".to_owned(),
+                "new_test_clock" => "Create Test Clock".to_owned(),
+                "advance_test_clock" => "Advance Test Clock".to_owned(),
+                "delay" => "Delay".to_owned(),
+                "set_timer" => "Set Timer".to_owned(),
+                "set_repeating_timer" => "Set Repeating Timer".to_owned(),
+                "cancel_timer" => "Cancel Timer".to_owned(),
+                _ => name.to_owned(),
+            },
+        )
+    } else if module == "tasks" {
+        (
+            "Project::Tasks".to_owned(),
+            match name {
+                "new_task_manager" => "Create Task Manager".to_owned(),
+                "spawn_async_task" => "Spawn Async Task".to_owned(),
+                "cancel_task" => "Cancel Task".to_owned(),
+                "timeout_task" => "Await with Timeout".to_owned(),
+                "shutdown_tasks" => "Stop Tasks".to_owned(),
+                "spawn_service_task" => "Spawn Service Task".to_owned(),
+                "cancel_service_task" => "Cancel Service Task".to_owned(),
+                "shutdown_service_tasks" => "Stop Service Tasks".to_owned(),
+                _ => name.to_owned(),
+            },
+        )
+    } else if matches!(module, "" | "self") {
+        (group.to_owned(), name.to_owned())
+    } else {
+        (format!("{group}::{module}"), name.to_owned())
+    }
+}
+
 #[cfg(test)]
 #[path = "catalog_matrix.rs"]
 mod matrix;
@@ -23,6 +185,7 @@ pub(super) struct NodeAction {
     pub title: String,
     pub tag: &'static str,
     pub node: Node,
+    pub visual_macro: Option<super::visual_macros::Definition>,
 }
 
 impl NodeAction {
@@ -32,6 +195,17 @@ impl NodeAction {
             title: title.into(),
             tag,
             node,
+            visual_macro: None,
+        }
+    }
+
+    pub(super) fn visual_macro(definition: super::visual_macros::Definition) -> Self {
+        Self {
+            category: "Project::Visual Macros".into(),
+            title: definition.name.clone(),
+            tag: "macro",
+            node: Node::new(Kind::Print),
+            visual_macro: Some(definition),
         }
     }
 }
@@ -56,7 +230,7 @@ fn blueprint_symbols(
         for set in [false, true].into_iter().filter(|set| !*set || *mutable) {
             let verb = if set { "Set" } else { "Get" };
             actions.push(NodeAction::new(
-                "My Blueprint::Local variables",
+                "Project::Local variables",
                 &format!("{verb} {name}"),
                 if set { "set" } else { "get" },
                 symbol.template(set)?,
@@ -72,9 +246,9 @@ fn blueprint_symbols(
             continue;
         };
         let (group, tag) = match member.kind {
-            MemberKind::Constant => ("My Blueprint::Constants", "const"),
-            MemberKind::Static => ("My Blueprint::Statics", "static"),
-            MemberKind::Macro => ("My Blueprint::Macros", "macro"),
+            MemberKind::Constant => ("Project::Constants", "const"),
+            MemberKind::Static => ("Project::Statics", "static"),
+            MemberKind::Macro => ("Project::Macros", "macro"),
         };
         actions.push(NodeAction::new(
             group,
@@ -98,7 +272,7 @@ fn blueprint_symbols(
             let title = syntax.title.clone();
             let node = Symbol::Constructor(syntax).template(false)?;
             actions.push(NodeAction::new(
-                &format!("My Blueprint::{category}"),
+                &format!("Project::{category}"),
                 &title,
                 tag,
                 node,
@@ -111,6 +285,7 @@ fn blueprint_symbols(
 impl Editor {
     pub(super) fn node_catalog(&self) -> Result<Vec<NodeAction>> {
         let mut nodes = blueprint_symbols(&self.graph, self.document.as_ref(), self.function)?;
+        nodes.extend(super::visual_macros::actions(self)?);
         for action in HTTP_ACTIONS {
             let kind = Kind::HttpAction(action);
             nodes.push(NodeAction::new(
@@ -179,7 +354,9 @@ impl Editor {
             }
         }
         let mut seen = BTreeSet::new();
-        let project = self.calls.iter().map(|f| ("My Blueprint::Functions", f));
+        let bounded = self.bound_calls();
+        let project = self.calls.iter().map(|f| ("Project::Functions", f))
+            .chain(bounded.iter().map(|f|("Project::Trait bounds",f)));
         let imported = self
             .graph
             .modules
@@ -205,18 +382,35 @@ impl Editor {
                 continue;
             }
             let (module, name) = f.path.rsplit_once("::").unwrap_or(("", &f.path));
-            let category = if matches!(module, "" | "self") {
-                group.to_owned()
-            } else {
-                format!("{group}::{module}")
-            };
+            let module = module.strip_prefix("crate::").unwrap_or(module);
+            let (category, title) = blueprint_call_location(module, name, group);
             let node = Node::call(f.clone());
             nodes.push(NodeAction::new(
                 &category,
-                name,
+                &title,
                 if f.method { "method" } else { "fn" },
                 node,
             ));
+        }
+        if self.calls.iter().any(|function| {
+            function
+                .path
+                .ends_with("request_events::new_request_dispatcher")
+        }) {
+            for function in request_runtime_methods() {
+                let (module, name) = function
+                    .path
+                    .rsplit_once("::")
+                    .unwrap_or(("", &function.path));
+                let (category, title) =
+                    blueprint_call_location(module, name, "Project::Functions");
+                nodes.push(NodeAction::new(
+                    &category,
+                    &title,
+                    "method",
+                    Node::call(function),
+                ));
+            }
         }
         Ok(nodes)
     }
@@ -227,6 +421,137 @@ mod tests {
     use super::*;
     use crate::graph::{Link, NodeId, OutputType, Pin};
     use std::{fs, process::Command};
+
+    #[test]
+    fn typed_channel_functions_appear_in_my_blueprint_channels() {
+        for (function, title) in [
+            ("bounded_channel", "Create Bounded Channel"),
+            ("try_send", "Try Send"),
+            ("try_receive", "Try Receive"),
+            ("close_channel", "Close Channel"),
+            ("disconnect_receiver", "Disconnect Receiver"),
+            ("capacity", "Capacity"),
+        ] {
+            assert_eq!(
+                blueprint_call_location("channels", function, "Project::Functions"),
+                ("Project::Channels".to_owned(), title.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn timer_functions_appear_in_timer_and_testing_groups() {
+        for (function, category, title) in [
+            (
+                "system_scheduler",
+                "Project::Timers",
+                "Create Timer Scheduler",
+            ),
+            ("delay", "Project::Timers", "Delay"),
+            ("set_timer", "Project::Timers", "Set Timer"),
+            (
+                "set_repeating_timer",
+                "Project::Timers",
+                "Set Repeating Timer",
+            ),
+            ("cancel_timer", "Project::Timers", "Cancel Timer"),
+            (
+                "new_test_clock",
+                "Project::Timers::Testing",
+                "Create Test Clock",
+            ),
+            (
+                "test_scheduler",
+                "Project::Timers::Testing",
+                "Create Test Scheduler",
+            ),
+            (
+                "advance_test_clock",
+                "Project::Timers::Testing",
+                "Advance Test Clock",
+            ),
+        ] {
+            assert_eq!(
+                blueprint_call_location("timers", function, "Project::Functions"),
+                (category.to_owned(), title.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn background_task_functions_appear_in_my_blueprint_tasks() {
+        for (function, title) in [
+            ("new_task_manager", "Create Task Manager"),
+            ("spawn_async_task", "Spawn Async Task"),
+            ("cancel_task", "Cancel Task"),
+            ("timeout_task", "Await with Timeout"),
+            ("shutdown_tasks", "Stop Tasks"),
+            ("spawn_service_task", "Spawn Service Task"),
+            ("cancel_service_task", "Cancel Service Task"),
+            ("shutdown_service_tasks", "Stop Service Tasks"),
+        ] {
+            assert_eq!(
+                blueprint_call_location("tasks", function, "Project::Functions"),
+                ("Project::Tasks".to_owned(), title.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn request_state_and_event_operations_have_explicit_catalog_scopes() {
+        for (module, function, category, title) in [
+            (
+                "request_events",
+                "new_application_state",
+                "Project::State::Application",
+                "New Application State",
+            ),
+            (
+                "request_events",
+                "new_request_state",
+                "Project::State::Request",
+                "Wrap Request Data",
+            ),
+            (
+                "request_events",
+                "new_request_dispatcher",
+                "Project::Events::Request",
+                "New Request Event Scope",
+            ),
+        ] {
+            assert_eq!(
+                blueprint_call_location(module, function, "Project::Functions"),
+                (category.to_owned(), title.to_owned())
+            );
+        }
+        for function in request_runtime_methods() {
+            assert!(function.method, "{}", function.path);
+            let (module, name) = function.path.rsplit_once("::").unwrap();
+            let module = module.strip_prefix("crate::").unwrap_or(module);
+            let expected_category = if module.ends_with("::ApplicationState") {
+                "Project::State::Application"
+            } else if module.ends_with("::RequestState") {
+                "Project::State::Request"
+            } else {
+                "Project::Events::Request"
+            };
+            let expected_title = match (expected_category, name) {
+                ("Project::State::Application", "get") => "Get Application State",
+                ("Project::State::Application", "shared") => "Clone Application State",
+                ("Project::State::Request", "get") => "Read Request Data",
+                (_, "bind") => "Bind Request Listener",
+                (_, "unbind") => "Unbind Request Listener",
+                (_, "call") => "Call Request Event",
+                _ => name,
+            };
+            let (category, title) =
+                blueprint_call_location(module, name, "Project::Functions");
+            assert_eq!(
+                (category.as_str(), title.as_str()),
+                (expected_category, expected_title)
+            );
+        }
+    }
 
     #[test]
     fn project_actions_construct_typed_values_and_survive_reopen() -> Result<()> {
@@ -263,6 +588,7 @@ fn other() {}
                 .all(|a| a.title != "Get ready")
         );
         let make = find("Make Reply")?;
+        assert_eq!(make.struct_type, "Reply");
         let count = find("COUNT")?;
         assert_eq!(
             OutputType::from_node(count, 0)

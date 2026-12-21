@@ -387,3 +387,107 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
         },
     )
 }
+
+#[test]
+#[ignore = "uses the native Windows GPUI renderer and edge-scroll timer"]
+fn edge_autoscroll_repeats_at_the_canvas_edge_and_stops_inside() -> Result<()> {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let result = Rc::new(Cell::new(None));
+    let finished = result.clone();
+    gpui_platform::application().run(move |cx| {
+        input::init(cx);
+        shortcuts::bind(cx);
+        let handle = cx.open_window(
+            WindowOptions {
+                show: false,
+                focus: false,
+                ..Default::default()
+            },
+            |w, cx| {
+                cx.new(|cx| {
+                    let mut editor = Editor::new(w, cx);
+                    editor.welcome = false;
+                    editor.settings = Default::default();
+                    editor
+                })
+            },
+        );
+        cx.spawn(async move |cx| {
+            let check: Result<()> = async {
+                let handle = handle.await?;
+                cx.update(|cx| -> Result<()> {
+                    handle.update(cx, |editor, _, cx| -> Result<()> {
+                        let mut graph = Graph::empty();
+                        let id = graph.add(Kind::Integer, [100., 100.])?;
+                        editor.set_graph(graph);
+                        editor.bounds = [800., 600.];
+                        editor.canvas_state.origin.set(point(px(0.), px(0.)));
+                        editor.canvas_state.extent.set([800., 600.]);
+                        editor.canvas_state.pointer = point(px(799.), px(300.));
+                        editor.selected = Some(id);
+                        editor.canvas_state.selection.insert(id);
+                        editor.begin_drag(Some(id), point(px(100.), px(100.)));
+                        editor.update_drag(point(px(110.), px(100.)), true);
+                        editor.track_edge(cx);
+                        Ok(())
+                    })??;
+                    Ok(())
+                })?;
+
+                let initial_pan = cx.update(|cx| -> Result<f32> {
+                    Ok(handle.read(cx)?.pan[0])
+                })?;
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let edge_pan = cx.update(|cx| -> Result<f32> {
+                    Ok(handle.read(cx)?.pan[0])
+                })?;
+                anyhow::ensure!(
+                    edge_pan < initial_pan - 20.,
+                    "edge scrolling did not repeat: pan moved from {initial_pan} to {edge_pan}"
+                );
+
+                cx.update(|cx| -> Result<()> {
+                    handle.update(cx, |editor, _, cx| {
+                        editor.canvas_state.pointer = point(px(400.), px(300.));
+                        editor.track_edge(cx);
+                        assert!(
+                            editor
+                                .canvas_state
+                                .drag
+                                .as_ref()
+                                .is_some_and(|drag| drag.scrolling.is_none())
+                        );
+                    })?;
+                    Ok(())
+                })?;
+                let stopped_pan = cx.update(|cx| -> Result<f32> {
+                    Ok(handle.read(cx)?.pan[0])
+                })?;
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let final_pan = cx.update(|cx| -> Result<f32> {
+                    Ok(handle.read(cx)?.pan[0])
+                })?;
+                anyhow::ensure!(
+                    final_pan == stopped_pan,
+                    "edge scrolling continued after the pointer left the edge: {stopped_pan} to {final_pan}"
+                );
+                cx.update(|cx| {
+                    handle.update(cx, |editor, _, _| editor.cancel_canvas_gesture())
+                })?;
+                Ok(())
+            }
+            .await;
+            finished.set(Some(check));
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+    result
+        .take()
+        .context("GPUI closed before edge-scroll verification")?
+}

@@ -1,4 +1,4 @@
-use super::{Effect, Statement, missing_input};
+use super::{Effect, Statement, emit_shutdown_signal, missing_input};
 use crate::graph::{HttpAction, Node, NodeId, Pin, ResponseFormat};
 use anyhow::{Context, Result, ensure};
 use std::fmt::Write;
@@ -50,11 +50,23 @@ pub(super) fn statement(context: Statement<'_, '_>, action: HttpAction) -> Resul
                 code,
                 "{indent}println!(\"Listening on http://{{}}\", listener.local_addr()?);"
             )?;
+            let receiver = emit_shutdown_signal(code, indent, id)?;
+            let server_result = format!("__rust_blueprint_server_result_{}", id.0);
+            let shutdown_report = format!("__rust_blueprint_shutdown_report_{}", id.0);
             writeln!(
                 code,
-                "{indent}axum::serve(listener, {}.clone()).await?;\n{indent}Ok(())",
+                "{indent}let {server_result} = tokio::time::timeout(std::time::Duration::from_secs(3), axum::serve(listener, {}.clone()).with_graceful_shutdown(async move {{\n{indent}    tokio::select! {{\n{indent}        _ = tokio::signal::ctrl_c() => {{}},\n{indent}        _ = {receiver} => {{}},\n{indent}    }}\n{indent}}})).await.unwrap_or_else(|_| {{ eprintln!(\"HTTP request drain exceeded 3 seconds\"); Ok(()) }});",
                 required()?
             )?;
+            writeln!(
+                code,
+                "{indent}let {shutdown_report} = crate::tasks::shutdown_service_tasks(std::time::Duration::from_secs(5));"
+            )?;
+            writeln!(
+                code,
+                "{indent}println!(\"Background tasks remaining after shutdown: {{}}\", {shutdown_report}.remaining);"
+            )?;
+            writeln!(code, "{indent}{server_result}?;\n{indent}Ok(())")?;
             return Ok(Effect::Terminal);
         }
         HttpAction::ReadJson => {

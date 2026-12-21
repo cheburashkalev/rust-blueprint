@@ -11,7 +11,9 @@ impl Editor {
         frames
             .sort_by(|(_, a), (_, b)| (b.size[0] * b.size[1]).total_cmp(&(a.size[0] * a.size[1])));
         for (index, f) in frames {
-            if !self.frame_visible_in_scope(index) { continue; }
+            if !self.frame_visible_in_scope(index) {
+                continue;
+            }
             let x = f.position[0] * zoom + self.pan[0];
             let y = f.position[1] * zoom + self.pan[1];
             let w = f.size[0] * zoom;

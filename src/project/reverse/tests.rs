@@ -80,7 +80,11 @@ fn imported_formatting_arguments_keep_their_order_and_trivia_after_edits() -> Re
         r#"println!["{} {} {named}", /* first */ 11, /* second */ 22, named = 33, /* tail */];"#
     ));
 
-    let named = *graph.links.iter().find(|l| l.to.node == call && l.to.slot == 4).context("Missing named argument")?;
+    let named = *graph
+        .links
+        .iter()
+        .find(|l| l.to.node == call && l.to.slot == 4)
+        .context("Missing named argument")?;
     graph.set_route(named, vec![[15., 22.]])?;
     graph.edit_arguments(call, ArgumentEdit::Remove(1))?;
     assert_eq!(graph.routes[0].link.to.slot, 3);
@@ -110,6 +114,191 @@ fn imported_formatting_arguments_keep_their_order_and_trivia_after_edits() -> Re
     }
     let output = super::super::run_program(&updated, &graph.cargo)?;
     assert!(output.lines().any(|line| line == "22 44 33"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn trait_methods_track_defaults_and_generate_matching_impl_signatures() -> Result<()> {
+    use quote::ToTokens;
+
+    let source = r#"
+trait Transform {
+    fn required(&self, value: u32) -> String;
+    fn label<T: std::fmt::Display>(&self, value: T) -> String
+    where
+        Self: Sized,
+    {
+        value.to_string()
+    }
+}
+
+struct Counter;
+impl Transform for Counter {
+    fn required(&self, value: u32) -> String { value.to_string() }
+}
+"#;
+    let functions = Functions::parse(source)?;
+    assert_eq!(functions.traits.len(), 1);
+    assert_eq!(functions.traits[0].name, "Transform");
+    assert_eq!(functions.trait_implementations.len(), 1);
+    let implementation = &functions.trait_implementations[0];
+    assert_eq!(implementation.owner, "Counter");
+    assert_eq!(implementation.trait_path, "Transform");
+    assert_eq!(implementation.methods, ["required".to_owned()].into());
+
+    let required = functions
+        .items
+        .iter()
+        .find(|function| function.name == "Transform::required")
+        .context("required trait method")?;
+    let defaulted = functions
+        .items
+        .iter()
+        .find(|function| function.name == "Transform::label")
+        .context("default trait method")?;
+    assert!(required.is_trait_declaration());
+    assert!(required.body_range().is_none());
+    assert!(defaulted.is_trait_declaration());
+    assert!(defaulted.body_range().is_some());
+
+    let trait_item = syn::parse_str::<syn::TraitItemFn>(
+        source
+            .get(defaulted.item_range.clone())
+            .context("trait method source")?,
+    )?;
+    let signature = trait_item.sig.to_token_stream().to_string();
+    let attributes = trait_item
+        .attrs
+        .iter()
+        .map(ToTokens::to_token_stream)
+        .map(|tokens| tokens.to_string())
+        .collect::<Vec<_>>();
+    let (updated, inserted) =
+        implementation.insert_method(source, &signature, &attributes, "label", "\n")?;
+    let updated_functions = Functions::parse(&updated)?;
+    let generated = updated_functions
+        .items
+        .iter()
+        .find(|function| {
+            function.owner.as_deref() == Some("Counter")
+                && function.implementation_trait.as_deref() == Some("Transform")
+                && function.name.ends_with("::label")
+                && inserted.contains(&function.item_range.start)
+        })
+        .context("generated trait method")?;
+    let generated_item = syn::parse_str::<syn::ImplItemFn>(
+        updated
+            .get(generated.item_range.clone())
+            .context("generated method source")?,
+    )?;
+    assert_eq!(generated_item.sig.to_token_stream().to_string(), signature);
+    assert_eq!(
+        generated
+            .settings(&updated)?
+            .inputs
+            .iter()
+            .map(|input| input.replace(' ', ""))
+            .collect::<Vec<_>>(),
+        ["&self", "value:T"]
+    );
+    assert!(generated.item_range.end <= inserted.end);
+
+    let dir = tempfile::tempdir()?;
+    let source_path = dir.path().join("trait_impl.rs");
+    std::fs::write(&source_path, &updated)?;
+    let compilation = std::process::Command::new("rustc")
+        .args(["--edition=2024", "--crate-type=lib"])
+        .arg(&source_path)
+        .output()?;
+    assert!(
+        compilation.status.success(),
+        "Generated trait method did not compile:\n{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+
+    let duplicate = updated_functions
+        .trait_implementations
+        .first()
+        .context("generated impl")?;
+    assert!(
+        duplicate
+            .insert_method(&updated, &signature, &[], "label", "\n")
+            .is_err()
+    );
+
+    let inline_source =
+        "trait Marker { fn mark(&self); }\nstruct Empty;\nimpl Marker for Empty {}\n";
+    let inline_functions = Functions::parse(inline_source)?;
+    let marker = inline_functions
+        .items
+        .iter()
+        .find(|function| function.is_trait_declaration())
+        .context("Marker method")?;
+    let marker_item = syn::parse_str::<syn::TraitItemFn>(
+        inline_source
+            .get(marker.item_range.clone())
+            .context("Marker signature")?,
+    )?;
+    let (inline_updated, inline_range) = inline_functions.trait_implementations[0].insert_method(
+        inline_source,
+        &marker_item.sig.to_token_stream().to_string(),
+        &[],
+        "mark",
+        "\n",
+    )?;
+    let inline_reparsed = Functions::parse(&inline_updated)?;
+    assert!(inline_reparsed.items.iter().any(|function| {
+        function.owner.as_deref() == Some("Empty")
+            && function.implementation_trait.as_deref() == Some("Marker")
+            && function.item_range.start >= inline_range.start
+            && function.item_range.start < inline_range.end
+    }));
+    let source_path = dir.path().join("inline_impl.rs");
+    std::fs::write(&source_path, inline_updated)?;
+    let compilation = std::process::Command::new("rustc")
+        .args(["--edition=2024", "--crate-type=lib"])
+        .arg(&source_path)
+        .output()?;
+    assert!(
+        compilation.status.success(),
+        "Generated inline trait method did not compile:\n{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn trait_implementation_ranges_keep_each_contract_with_its_own_methods() -> Result<()> {
+    let source = r#"
+trait Read { fn read(&self) -> u8; }
+trait Reset { fn reset(&mut self); }
+struct Device;
+impl Read for Device { fn read(&self) -> u8 { 1 } }
+impl Reset for Device { fn reset(&mut self) {} }
+"#;
+    let functions = Functions::parse(source)?;
+    assert_eq!(functions.trait_implementations.len(), 2);
+
+    for implementation in &functions.trait_implementations {
+        let methods: std::collections::BTreeSet<_> = functions
+            .items
+            .iter()
+            .filter(|function| {
+                implementation.range.contains(&function.item_range.start)
+                    && function.owner.as_deref() == Some("Device")
+                    && function.implementation_trait.as_deref()
+                        == Some(implementation.trait_path.as_str())
+            })
+            .map(|function| function.name.rsplit("::").next().unwrap_or(&function.name))
+            .collect();
+        let trait_name = implementation.trait_path.as_str();
+        let expected = match trait_name {
+            "Read" => "read",
+            "Reset" => "reset",
+            other => anyhow::bail!("Unexpected trait implementation `{other}`"),
+        };
+        assert_eq!(methods, [expected].into());
+    }
     Ok(())
 }
 
@@ -226,7 +415,10 @@ fn switching_a_nested_call_to_exec_and_back_keeps_its_arguments_and_result() -> 
         .context("Missing argument")?
         .from;
 
-    let data = Link { from: argument, to: pin(result, 0) };
+    let data = Link {
+        from: argument,
+        to: pin(result, 0),
+    };
     graph.set_route(data, vec![[50., 24.]])?;
     graph.switch_call_mode(result)?;
     assert_eq!(graph.routes[0].link.to, pin(result, 1));
@@ -650,5 +842,109 @@ fn function_return_tracks_the_signature_and_runs_the_connected_value() -> Result
             .values()
             .any(|n| n.pin(1, false) == Some(("i16", Signal::Rust)))
     );
+    Ok(())
+}
+
+#[test]
+fn vec_mode_round_trip() -> Result<()> {
+    let source = "fn main() { let xs = vec![7usize, 2 * 3,]; assert_eq!(xs.len(), 6); }";
+    let functions = Functions::parse(source)?;
+    let f = &functions.items[0];
+    let mut g = f.graph(source)?;
+    let find = |g: &Graph| {
+        g.nodes
+            .iter()
+            .find_map(|(&id, n)| (n.name() == "Macro · vec!").then_some(id))
+            .context("missing vec!")
+    };
+    let id = find(&g)?;
+    let links = g.links.clone();
+    g.set_vec_repeat(id, true)?;
+    assert_eq!(g.links, links);
+    assert!(g.edit_arguments(id, ArgumentEdit::Add).is_err());
+    let out = f.replace_body(source, &g)?;
+    assert!(out.contains("7usize;"), "{out}");
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("main.rs");
+    fs::write(&path, &out)?;
+    let exe = dir.path().join("check.exe");
+    let result = std::process::Command::new("rustc")
+        .arg(path)
+        .arg("-o")
+        .arg(&exe)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{} {out}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(std::process::Command::new(exe).status()?.success());
+    let parsed = Functions::parse(&out)?;
+    let f = &parsed.items[0];
+    let mut g = f.graph(&out)?;
+    let id = find(&g)?;
+    assert_eq!(
+        g.nodes[&id].syntax.as_ref().unwrap().vec_repeat(),
+        Some(true)
+    );
+    g.set_vec_repeat(id, false)?;
+    assert!(f.replace_body(&out, &g)?.contains("7usize,"));
+    g.edit_arguments(id, ArgumentEdit::Add)?;
+    let before = g.clone();
+    assert!(g.set_vec_repeat(id, true).is_err());
+    assert_eq!(before, g);
+    Ok(())
+}
+
+#[test]
+fn index_mode_codegen_reopen() -> Result<()> {
+    use crate::graph::IndexMode;
+    let source = "fn get(xs: &mut [u32], i: usize) -> u32 { xs[i] }";
+    let functions = Functions::parse(source)?;
+    let f = &functions.items[0];
+    let mut graph = f.graph(source)?;
+    let find = |g: &Graph| {
+        g.nodes
+            .iter()
+            .find_map(|(&id, n)| n.syntax.as_ref()?.index_mode().map(|m| (id, m)))
+            .context("missing Index")
+    };
+    let (id, _) = find(&graph)?;
+    let mut code = String::new();
+    for (mode, ty, name) in [
+        (IndexMode::Value, "u32", "val"),
+        (IndexMode::Shared, "&u32", "shared"),
+        (IndexMode::Mutable, "&mut u32", "write"),
+    ] {
+        graph.set_function_output(Some(ty))?;
+        graph.set_index_mode(id, mode)?;
+        let rendered = f
+            .replace_body(source, &graph)?
+            .replace("-> u32", &format!("-> {ty}"))
+            .replace("fn get", &format!("fn {name}"));
+        let parsed = Functions::parse(&rendered)?;
+        assert_eq!(
+            find(&parsed.items[0].graph(&rendered)?)?.1,
+            mode,
+            "{rendered}"
+        );
+        code.push_str(&rendered);
+    }
+    code.push_str("fn main(){let mut xs=[3u32]; *write(&mut xs,0)=8; assert_eq!(val(&mut xs,0),8); assert_eq!(*shared(&mut xs,0),8);}");
+    let dir = tempfile::tempdir()?;
+    let src = dir.path().join("main.rs");
+    let exe = dir.path().join("test.exe");
+    fs::write(&src, &code)?;
+    let out = std::process::Command::new("rustc")
+        .arg(src)
+        .arg("-o")
+        .arg(&exe)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{code} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::process::Command::new(exe).status()?.success());
     Ok(())
 }

@@ -497,7 +497,8 @@ pub fn is_copy(ty: &str) -> bool {
             | "f64"
             | "bool"
             | "char"
-    ) || (trimmed.starts_with('&') && matches!(syn::parse_str::<syn::Type>(trimmed), Ok(syn::Type::Reference(r)) if r.mutability.is_none()))
+    ) || (trimmed.starts_with('&')
+        && matches!(syn::parse_str::<syn::Type>(trimmed), Ok(syn::Type::Reference(r)) if r.mutability.is_none()))
 }
 
 /// Generate the Rust expression that reads `field` from the receiver value
@@ -546,3 +547,33 @@ pub fn set_field_expr(recv: &str, field: &str, value: &str, access: Access) -> O
 #[cfg(test)]
 #[path = "type_resolution_tests.rs"]
 mod tests;
+
+/// Only bounds in the enclosing impl/trait and selected signature are visible.
+pub(crate) fn bound_traits(functions: &Functions, offset: usize) -> Vec<(String, syn::TraitBound)> {
+    let mut result = Vec::new();
+    let scopes = functions
+        .bound_sites
+        .iter()
+        .filter(|site| site.range.contains(&offset))
+        .collect::<Vec<_>>();
+    let params = scopes
+        .iter()
+        .flat_map(|site| site.generics.type_params().map(|t| t.ident.to_string()))
+        .collect::<std::collections::BTreeSet<_>>();
+    for site in scopes {
+        for row in &site.groups {
+            if !params.contains(&row.name) {
+                continue;
+            }
+            for (b, _) in &row.entries {
+                if let Ok(syn::TypeParamBound::Trait(t)) =
+                    syn::parse_str::<syn::TypeParamBound>(&b.text)
+                    && matches!(t.modifier, syn::TraitBoundModifier::None)
+                {
+                    result.push((row.name.clone(), t));
+                }
+            }
+        }
+    }
+    result
+}

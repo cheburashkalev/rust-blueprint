@@ -403,15 +403,42 @@ mod tests;
 // Resolve both sides through the same saved key space, including unsaved graphs.
 // The caller must distinguish a new parameter (None) from an existing slot.
 impl Document {
-    pub(in crate::gpui_editor) fn signature_order(&self,index:usize, before:&Graph, after:&Graph)->Result<Vec<Option<usize>>> {
-        let occurrence=self.occurrence(index)?;
-        let function=&self.functions.items[index];
-        let prior=self.sidecar.views.iter().find(|v| v.name==function.name && v.occurrence==occurrence && self.source.get(function.item_range.clone())==Some(v.source.as_str())).map(|v|v.ports.clone()).unwrap_or_default();
-        let old=prior.capture(before,false)?;
-        let new=old.capture(after,true)?;
-        let slots:BTreeMap<_,_>=old.parameters.iter().filter(|p|p.parameter.role==Role::EntryParameter).map(|p|(p.key,p.slot-1)).collect();
-        let mut inputs:Vec<_>=new.parameters.iter().filter(|p|p.parameter.role==Role::EntryParameter).collect();
-        inputs.sort_by_key(|p|p.slot);
-        Ok(inputs.into_iter().map(|p|slots.get(&p.key).copied()).collect())
+    pub(in crate::gpui_editor) fn signature_order(
+        &self,
+        index: usize,
+        before: &Graph,
+        after: &Graph,
+    ) -> Result<Vec<Option<usize>>> {
+        let occurrence = self.occurrence(index)?;
+        let function = &self.functions.items[index];
+        let prior = self
+            .sidecar
+            .views
+            .iter()
+            .find(|v| {
+                v.name == function.name
+                    && v.occurrence == occurrence
+                    && self.source.get(function.item_range.clone()) == Some(v.source.as_str())
+            })
+            .map(|v| v.ports.clone())
+            .unwrap_or_default();
+        let old = prior.capture(before, false)?;
+        let new = old.capture(after, true)?;
+        let slots: BTreeMap<_, _> = old
+            .parameters
+            .iter()
+            .filter(|p| p.parameter.role == Role::EntryParameter)
+            .map(|p| (p.key, p.slot - 1))
+            .collect();
+        let mut inputs: Vec<_> = new
+            .parameters
+            .iter()
+            .filter(|p| p.parameter.role == Role::EntryParameter)
+            .collect();
+        inputs.sort_by_key(|p| p.slot);
+        Ok(inputs
+            .into_iter()
+            .map(|p| slots.get(&p.key).copied())
+            .collect())
     }
 }

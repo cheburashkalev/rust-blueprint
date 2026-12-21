@@ -1,0 +1,6 @@
+[package]
+name = "bp18-usability"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]

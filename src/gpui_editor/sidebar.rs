@@ -17,10 +17,13 @@ pub(super) struct Sidebar {
     pub selected_folder: Option<PathBuf>,
     pub closed_sections: BTreeSet<&'static str>,
     pub outline_menu: Option<super::outline::OutlineMenu>,
+    pub confirm_delete_type: bool,
     pub outline_context: Option<super::outline::ContextTarget>,
     pub hide_empty: bool,
     pub file_filter: Filter,
     pub symbol_filter: Filter,
+    pub event_graph: bool,
+    pub event_entries: Vec<super::event_graph::Entry>,
 }
 
 #[derive(Default)]

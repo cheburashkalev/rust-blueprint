@@ -20,7 +20,11 @@ pub fn setup_for(graph: &Graph) -> Result<CargoSetup> {
         });
     for (name, version, features) in [
         ("axum", "0.8", &["http1", "tokio"][..]),
-        ("tokio", "1", &["macros", "net", "rt-multi-thread"][..]),
+        (
+            "tokio",
+            "1",
+            &["macros", "net", "rt-multi-thread", "signal", "sync", "time"][..],
+        ),
         ("serde_json", "1", &["std"][..]),
     ] {
         if !(if name == "serde_json" {

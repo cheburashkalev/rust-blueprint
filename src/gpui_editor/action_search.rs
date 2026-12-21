@@ -21,7 +21,9 @@ fn aliases(title: &str) -> &'static str {
         "Vec · Get" => "safe index option безопасный индекс получить",
         "HashMap · Get" => "lookup option ключ словарь найти получить",
         "HashSet · Contains" => "membership множество содержит проверить",
-        "Iterate by Reference" => "iter borrow foreach цикл обход ссылка заимствование",
+        "Iterate by Reference" => {
+            "iter .iter() slice::iter borrow foreach цикл обход ссылка заимствование"
+        }
         "Iterate by Value" => "into_iter move foreach цикл обход значение потребление",
         "Length" => "len размер длина",
         "Is Empty" => "is_empty пустой пусто",
@@ -94,7 +96,9 @@ impl Choice {
             || format!("{}::{}", self.category, self.title),
             |f| f.path.clone(),
         );
-        let signature = if let Some(f) = f {
+        let signature = if let Some(definition) = &self.visual_macro {
+            super::super::visual_macros::signature(definition)
+        } else if let Some(f) = f {
             let params = f
                 .parameters
                 .iter()
@@ -120,7 +124,7 @@ impl Choice {
         self.info.favorite = settings.favorite_actions.contains(&key);
         self.info.recent = settings.recent_actions.iter().position(|id| *id == key);
         self.info.key = key;
-        self.info.proximity = if self.category.starts_with("My Blueprint::") {
+        self.info.proximity = if self.category.starts_with("Project::") {
             0
         } else if self.category.starts_with("Imported modules") {
             1
@@ -144,7 +148,7 @@ impl Choice {
             self.search, self.info.hint, keywords, self.node.struct_type
         )
         .to_lowercase()
-        .replace("my blueprint::", "");
+        .replace("project::", "");
         if self.info.unresolved {
             self.info.hint = format!("Type unresolved · {}", self.info.hint);
         }
@@ -165,7 +169,11 @@ impl Choice {
     pub(super) fn score(&self, query: &str) -> (bool, u8, bool, u8, bool, usize) {
         let title = self.title.to_lowercase();
         let bare = title.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let text = if title == query || bare == query {
+        let text = if title == query
+            || bare == query
+            || (self.title == "Iterate by Reference"
+                && matches!(query, ".iter()" | "iter()" | ".iter"))
+        {
             0
         } else if title.starts_with(query) || bare.starts_with(query) {
             1
@@ -194,12 +202,12 @@ impl Choice {
 }
 
 impl Settings {
-    pub(super) fn note_action(&mut self, key: String) {
+    pub(in crate::gpui_editor) fn note_action(&mut self, key: String) {
         self.recent_actions.retain(|k| *k != key);
         self.recent_actions.insert(0, key);
         self.recent_actions.truncate(12);
     }
-    pub(super) fn save_action_preferences(&self) -> anyhow::Result<()> {
+    pub(in crate::gpui_editor) fn save_action_preferences(&self) -> anyhow::Result<()> {
         #[cfg(test)]
         {
             if let Some(path) = self.action_test_path.as_deref() {

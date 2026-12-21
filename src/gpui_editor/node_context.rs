@@ -10,6 +10,10 @@ enum Action {
     Frame,
     Collapse,
     Extract,
+    VisualMacro,
+    UpdateTemplate,
+    KeepTemplate,
+    LocalTemplate,
     Comment,
     Note,
     Align(Alignment),
@@ -18,6 +22,9 @@ enum Action {
     Argument(ArgumentEdit),
     Definition,
     Hover,
+    GraphBreakpoint,
+    SetBreakpointEnabled(u64, bool),
+    EditBreakpoint(u64),
     Remove,
 }
 
@@ -68,8 +75,43 @@ impl Editor {
             ("Go to definition".to_owned(), Action::Definition),
             ("Type information".to_owned(), Action::Hover),
         ];
-        if count>=2 {actions.push(("Collapse nodes".into(),Action::Collapse));}
-        if count>0 && self.document.is_some() {actions.push(("Extract Function…".into(),Action::Extract));}
+        if self.document.is_some() {
+            if let Some(bp) = self.graph_breakpoint(id) {
+                actions.push((
+                    if bp.enabled {
+                        "Disable Breakpoint"
+                    } else {
+                        "Enable Breakpoint"
+                    }
+                    .into(),
+                    Action::SetBreakpointEnabled(bp.id, !bp.enabled),
+                ));
+                actions.push(("Edit Breakpoint…".into(), Action::EditBreakpoint(bp.id)));
+            }
+            actions.push((
+                if self.graph_breakpoint(id).is_some() {
+                    "Remove Breakpoint".into()
+                } else {
+                    "Add Breakpoint".into()
+                },
+                Action::GraphBreakpoint,
+            ));
+        }
+        if count >= 2 {
+            actions.push(("Collapse nodes".into(), Action::Collapse));
+        }
+        if count > 0 && self.document.is_some() {
+            actions.push(("Extract Function…".into(), Action::Extract));
+            actions.push(("Create Visual Macro…".into(), Action::VisualMacro));
+        }
+        if let Some((name, current, latest)) = super::super::visual_macros::outdated_use(self, id) {
+            actions.push((
+                format!("Update ‘{name}’ v{current} → v{latest}"),
+                Action::UpdateTemplate,
+            ));
+            actions.push((format!("Keep v{current}"), Action::KeepTemplate));
+            actions.push(("Make local copy".into(), Action::LocalTemplate));
+        }
         actions.push(("Wrap in comment".into(), Action::Comment));
         actions.push(("Edit canvas note".into(), Action::Note));
         if let Some(label) = node.call_switch_label() {
@@ -136,6 +178,11 @@ impl Editor {
             let enabled = match action {
                 Action::Copy | Action::Duplicate => count > 0,
                 Action::Paste => can_paste,
+                Action::GraphBreakpoint
+                | Action::SetBreakpointEnabled(..)
+                | Action::EditBreakpoint(_) => {
+                    self.job.as_ref().is_none_or(|job| job.is_debug_session())
+                }
                 _ => true,
             };
             let shortcut = match action {
@@ -149,6 +196,7 @@ impl Editor {
                 Action::Remove => shortcuts::REMOVE,
                 Action::Definition => shortcuts::DEFINITION,
                 Action::Hover => shortcuts::INFO,
+                Action::GraphBreakpoint => shortcuts::TOGGLE_BREAKPOINT,
                 _ => "",
             };
             let row = div()
@@ -198,7 +246,21 @@ impl Editor {
                                 Ok(())
                             }
                             Action::Collapse => this.collapse_selection(),
-                            Action::Extract => {this.show_form(crate::gpui_editor::Form::Extract,window,cx);Ok(())}
+                            Action::Extract => {
+                                this.show_form(crate::gpui_editor::Form::Extract, window, cx);
+                                Ok(())
+                            }
+                            Action::VisualMacro => {
+                                if !this.canvas_state.selection.contains(&id) {
+                                    this.canvas_state.selection.clear();
+                                }
+                                this.canvas_state.selection.insert(id);
+                                this.show_form(crate::gpui_editor::Form::VisualMacro, window, cx);
+                                Ok(())
+                            }
+                            Action::UpdateTemplate => this.update_visual_template_use(id),
+                            Action::KeepTemplate => this.keep_visual_template_use(id),
+                            Action::LocalTemplate => this.make_visual_template_local(id),
                             Action::Frame => {
                                 this.remember_view();
                                 this.frame_selection();
@@ -215,6 +277,15 @@ impl Editor {
                                 return;
                             }
                             Action::Hover => this.analyzer_query(Query::Hover, cx),
+                            Action::GraphBreakpoint => this.toggle_graph_breakpoint(id),
+                            Action::SetBreakpointEnabled(key, enabled) => {
+                                this.set_breakpoint_enabled(key, enabled);
+                                Ok(())
+                            }
+                            Action::EditBreakpoint(key) => {
+                                this.edit_breakpoint(key, cx);
+                                Ok(())
+                            }
                             Action::Remove => {
                                 this.delete_canvas_selection();
                                 Ok(())

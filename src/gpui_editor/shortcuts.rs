@@ -17,6 +17,14 @@ macro_rules! shortcuts {
                 KeyBinding::new("ctrl-shift-f", FindProject, Some("Blueprint")),
                 KeyBinding::new("ctrl-а", FindGraph, Some("Blueprint")),
                 KeyBinding::new("ctrl-shift-а", FindProject, Some("Blueprint")),
+                KeyBinding::new("f5", DebugRun, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("f8", DebugPause, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("ctrl-shift-f9", ClearProjectBreakpoints, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("f9", ToggleBreakpoint, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("f10", DebugStepOver, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("f11", DebugStepInto, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("shift-f5", DebugStop, Some("FloatingPane && !TextInput")),
+                KeyBinding::new("shift-f11", DebugStepOut, Some("FloatingPane && !TextInput")),
                 $($(KeyBinding::new($key, $action, $context),)+)+
             ]);
         }
@@ -43,8 +51,16 @@ shortcuts! {
     REDO => Redo, CANVAS, "Ctrl+Y", ["ctrl-y", "ctrl-н"];
     DEFINITION => Definition, None, "F12", ["f12"];
     INFO => HoverInfo, None, "Ctrl+I", ["ctrl-i"];
-    RUN => Run, None, "F5", ["f5"];
-    NEXT_DIAGNOSTIC => NextDiagnostic, None, "F8", ["f8"];
+    RUN => Run, None, "Ctrl+F5", ["ctrl-f5"];
+    DEBUG_RUN => DebugRun, Some("Blueprint && !TextInput"), "F5", ["f5"];
+    NEXT_DIAGNOSTIC => NextDiagnostic, None, "Ctrl+F8", ["ctrl-f8"];
     CHECK => Check, None, "Ctrl+Shift+B", ["ctrl-shift-b"];
+    DEBUG_INTO => DebugStepInto, Some("Blueprint && !TextInput"), "F11", ["f11"];
+    DEBUG_OVER => DebugStepOver, Some("Blueprint && !TextInput"), "F10", ["f10"];
+    DEBUG_OUT => DebugStepOut, Some("Blueprint && !TextInput"), "Shift+F11", ["shift-f11"];
+    DEBUG_PAUSE => DebugPause, Some("Blueprint && !TextInput"), "F8", ["f8"];
+    DEBUG_STOP => DebugStop, Some("Blueprint && !TextInput"), "Shift+F5", ["shift-f5"];
+    CLEAR_BREAKPOINTS => ClearProjectBreakpoints, CANVAS, "Ctrl+Shift+F9", ["ctrl-shift-f9"];
+    TOGGLE_BREAKPOINT => ToggleBreakpoint, Some("Blueprint && !TextInput"), "F9", ["f9"];
     CANCEL => ClosePopup, None, "Esc", ["escape"];
 }

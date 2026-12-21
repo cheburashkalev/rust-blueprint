@@ -231,6 +231,7 @@ impl Graph {
         links: &[Link],
         hint: Option<(Pin, &str)>,
     ) -> Result<InferredPins> {
+        let indexed = self.index_labels(links, hint)?;
         let mut terms = BTreeMap::new();
         for (&id, node) in &self.nodes {
             if node.kind == super::Kind::Select {
@@ -313,9 +314,10 @@ impl Graph {
                 let Some(o) = OutputType::from_node(source, link.from.slot) else {
                     continue;
                 };
-                let ty = hint
-                    .filter(|(pin, _)| *pin == link.from)
-                    .map(|(_, s)| s)
+                let ty = indexed
+                    .get(&link.from)
+                    .map(String::as_str)
+                    .or_else(|| hint.filter(|(pin, _)| *pin == link.from).map(|(_, s)| s))
                     .or_else(|| o.declared_type());
                 if let Some(t) = ty
                     .or_else(|| {
@@ -346,6 +348,9 @@ impl Graph {
             }
         }
         result.unresolved.extend(unknowns);
+        result
+            .labels
+            .extend(indexed.into_iter().map(|(pin, ty)| ((pin, true), ty)));
         Ok(result)
     }
 }

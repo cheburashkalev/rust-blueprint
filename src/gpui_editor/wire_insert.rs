@@ -44,14 +44,15 @@ fn distance_sq(p: [f32; 2], a: [f32; 2], b: [f32; 2], radius: f32) -> f32 {
 
 impl Editor {
     pub(super) fn wire_hit(&self, skip: Option<NodeId>, p: [f32; 2]) -> Option<(Link, usize)> {
-        let view=folds::View::new(&self.graph,self.canvas_state.scope);
+        let view = folds::View::new(&self.graph, self.canvas_state.scope);
         let radius = 10. / self.zoom;
         let (wire, segment, _) = self
             .graph
             .links
             .iter()
             .filter_map(|&wire| {
-                if !view.direct(wire) || Some(wire.from.node) == skip || Some(wire.to.node) == skip {
+                if !view.direct(wire) || Some(wire.from.node) == skip || Some(wire.to.node) == skip
+                {
                     return None;
                 }
                 let mut a =

@@ -22,6 +22,34 @@ fn templates_pass_preflight_and_signature_updates_keep_http_terminals() -> Resul
 }
 
 #[test]
+fn http_starter_graphs_show_contextual_editing_hints() -> Result<()> {
+    let main = Graph::http_main()?;
+    let create = main
+        .nodes
+        .iter()
+        .find(|(_, node)| node.kind == Kind::HttpAction(HttpAction::CreateServer))
+        .map(|(&id, _)| id)
+        .context("Missing server node")?;
+    let route = main
+        .nodes
+        .iter()
+        .find(|(_, node)| matches!(node.kind, Kind::HttpAction(HttpAction::AddRoute(_))))
+        .map(|(&id, _)| id)
+        .context("Missing starter route")?;
+    assert!(main.notes[&create].contains("адрес и порт"));
+    assert!(main.notes[&route].contains("метод, путь и обработчик"));
+
+    let health = Graph::http_health()?;
+    assert!(
+        health
+            .notes
+            .values()
+            .any(|note| note.contains("JSON-полей"))
+    );
+    Ok(())
+}
+
+#[test]
 fn duplicate_routes_mark_both_registrations() -> Result<()> {
     let mut graph = Graph::http_main()?;
     let first = graph
@@ -50,7 +78,10 @@ fn duplicate_routes_mark_both_registrations() -> Result<()> {
     for slot in [0, 1] {
         graph.connect(Link {
             from: Pin { node: first, slot },
-            to: Pin { node: duplicate, slot },
+            to: Pin {
+                node: duplicate,
+                slot,
+            },
         })?;
     }
     let issues = graph.http_issues(&["health::health".into()]);

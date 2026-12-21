@@ -227,10 +227,20 @@ impl Editor {
             crate::project::projections::PinEdit::Split(_) => "Split Struct Pin",
             crate::project::projections::PinEdit::Recombine(_) => "Recombine Struct Pin",
         });
-        let extra =
-            (adapters.iter().flatten().count() + usize::from(aggregate.is_some())) as f32 * 32.;
-        let width = self.bounds[0].clamp(1., 380.);
         let output = menu.output;
+        let watch = promote
+            && self.document.is_some()
+            && self.job.as_ref().is_none_or(|job| job.is_debug_session());
+        let watch_label = if self.graph_watch_for_pin(pin, output).is_some() {
+            "Remove Pin Watch"
+        } else {
+            "Watch Pin"
+        };
+        let extra = (adapters.iter().flatten().count()
+            + usize::from(aggregate.is_some())
+            + usize::from(watch)) as f32
+            * 32.;
+        let width = self.bounds[0].clamp(1., 380.);
         let height = (links.len() as f32 * 32. + extra + if promote { 80. } else { 40. })
             .min(self.bounds[1]);
         let mut list = div()
@@ -274,6 +284,24 @@ impl Editor {
                         .on_click(cx.listener(move |e, _, w, cx| {
                             if let Err(error) = e.preview_promotion(pin, output, w, cx) {
                                 e.clear_wire();
+                                e.canvas_state.error = Some(error.to_string());
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(watch, |d| {
+                d.child(
+                    div()
+                        .id("watch-graph-pin")
+                        .cursor_pointer()
+                        .p_1()
+                        .hover(|d| d.bg(rgb(style::HIGHLIGHT)))
+                        .text_color(rgb(0x8ddbaf))
+                        .child(watch_label)
+                        .on_click(cx.listener(move |e, _, _, cx| {
+                            e.clear_wire();
+                            if let Err(error) = e.toggle_graph_watch(pin, output) {
                                 e.canvas_state.error = Some(error.to_string());
                             }
                             cx.notify();

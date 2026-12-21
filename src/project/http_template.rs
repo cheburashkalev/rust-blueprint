@@ -15,7 +15,7 @@ pub(super) fn write(root: &Path) -> Result<()> {
     tokio.insert("version", "1".into());
     tokio.insert(
         "features",
-        ["macros", "net", "rt-multi-thread"]
+        ["macros", "net", "rt-multi-thread", "signal", "sync", "time"]
             .into_iter()
             .collect::<toml_edit::Array>()
             .into(),

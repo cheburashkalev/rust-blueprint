@@ -206,6 +206,11 @@ impl Editor {
                     .node_at(range.start)
                     .filter(|id| self.graph.nodes.contains_key(id));
                 if let Some(id) = self.selected {
+                    if let Some(location) =
+                        super::visual_macros::diagnostic_location(&self.graph, id)
+                    {
+                        focus.caption.push_str(&format!(" · {location}"));
+                    }
                     focus.pin = mapped_pin(&self.graph, &spans, &range, id);
                     if let Some((output, pin)) = focus.pin {
                         self.selected = Some(pin.node);

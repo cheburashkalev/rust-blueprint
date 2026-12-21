@@ -1,12 +1,14 @@
 mod action_menu;
 mod analyzer;
-mod checks;
+mod breakpoints;
 mod canvas;
+mod checks;
 mod clipboard;
 mod cursor;
 mod details;
 mod dock;
 mod document;
+mod event_graph;
 mod extensions;
 mod extract;
 mod files;
@@ -16,12 +18,12 @@ mod input;
 mod inspector;
 mod layout;
 mod libraries;
-mod locals;
 mod local_usage;
+mod locals;
 mod node_catalog;
 mod operations;
-mod ownership;
 mod outline;
+mod ownership;
 mod picker;
 mod problems;
 mod references;
@@ -32,12 +34,17 @@ mod sidebar;
 mod signature;
 mod source;
 mod symbols;
+mod test_results;
+mod trace_view;
+mod visual_macros;
 mod welcome;
 
 use crate::{
     graph::{Graph, Kind, Node, NodeId},
     plugins::Plugins,
-    project::{self, CargoProject, Problem, RunJob},
+    project::{
+        self, CargoAction, CargoConfiguration, CargoProject, CargoTestScope, Problem, RunJob,
+    },
     rust_nodes::RustFunction,
 };
 use anyhow::{Context as _, Result};
@@ -48,7 +55,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -60,6 +67,14 @@ actions!(
         NewProject,
         Save,
         Run,
+        DebugRun,
+        DebugStepInto,
+        DebugStepOver,
+        DebugStepOut,
+        DebugPause,
+        DebugStop,
+        ToggleBreakpoint,
+        ClearProjectBreakpoints,
         Check,
         NextDiagnostic,
         CollapseSelection,
@@ -89,9 +104,27 @@ actions!(
     ]
 );
 
+#[derive(Clone)]
+struct RecordedPinPreview {
+    thread: i64,
+    frame: i64,
+    expression: String,
+    value: project::DebugVariable,
+}
+
+#[derive(Clone)]
+struct DebugStopHistoryEntry {
+    pin_previews: VecDeque<RecordedPinPreview>,
+    snapshot: project::DebugSnapshot,
+    inspected_frames: std::collections::BTreeMap<(i64, i64), project::DebugSnapshot>,
+    trace_sequence: Option<u64>,
+    timestamp_millis: u128,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Console,
+    Trace,
     Source,
     Problems,
     References,
@@ -100,8 +133,12 @@ enum Tab {
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
     Project(project::ProjectKind),
+    CargoConfiguration,
+    GenerateTest,
     Handler(bool),
     Extract,
+    VisualMacro,
+    InstantiateVisualMacro,
     Find,
     Clone,
 }
@@ -135,10 +172,11 @@ struct Editor {
     preflight: Vec<(PathBuf, usize, NodeId, String)>,
     node_issues: BTreeMap<NodeId, String>,
     ownership: Vec<ownership::Conflict>,
-    moved_fields: std::collections::BTreeSet<(NodeId,String)>,
+    moved_fields: std::collections::BTreeSet<(NodeId, String)>,
     problem: problems::Focus,
     source_view: Option<source::SourceView>,
     source_anchor: Option<usize>,
+    source_cursor_line: Option<usize>,
     watching: bool,
     last_functions: BTreeMap<PathBuf, String>,
     navigation: Vec<(PathBuf, usize, NodeId)>,
@@ -152,6 +190,44 @@ struct Editor {
     extract: extract::State,
     checks: checks::Checks,
     job: Option<RunJob>,
+    trace_map: Option<project::tracing::TraceMap>,
+    trace_events: std::collections::VecDeque<project::tracing::TraceEvent>,
+    trace_debug_objects: BTreeMap<u64, String>,
+    trace_debug_object_keys: BTreeMap<u64, String>,
+    trace_selection_sequence: Option<u64>,
+    trace_expanded_watches: std::collections::BTreeSet<(u64, String, Vec<usize>)>,
+    last_node_execution: BTreeMap<(String, NodeId), u128>,
+    debugger_stopped_nodes: std::collections::BTreeSet<(String, NodeId)>,
+    debug_snapshot: Option<project::DebugSnapshot>,
+    debug_pane: trace_view::DebugPane,
+    recorded_frame_selection: Option<(u64, i64, i64)>,
+    debug_stop_history: VecDeque<DebugStopHistoryEntry>,
+    debug_history_expanded: bool,
+    data_flow_breakpoints_open: bool,
+    data_flow_trace_open: bool,
+    data_flow_trace_scroll: gpui::ScrollHandle,
+    data_flow_scroll: gpui::ScrollHandle,
+    data_flow_breakpoint_scroll: gpui::ScrollHandle,
+    selected_debug_stop_sequence: Option<u64>,
+    debug_hover_watch: Option<breakpoints::GraphWatch>,
+    trace_paused_events: std::collections::VecDeque<project::tracing::TraceEvent>,
+    trace_view_paused: bool,
+    history_scroll: trace_view::HistoryScroll,
+    breakpoint_scroll: gpui::ScrollHandle,
+    saved_watch_scroll: gpui::ScrollHandle,
+    call_stack_scroll: gpui::ScrollHandle,
+    execution_trace_scroll: gpui::ScrollHandle,
+    trace_panel_width: std::rc::Rc<std::cell::Cell<f32>>,
+    trace_instance_filter: Option<u64>,
+    trace_task_filter: Option<u64>,
+    trace_debug_object_filter: Option<u64>,
+    trace_await_resumes_only: bool,
+    trace_all_events: bool,
+    trace_map_stale: bool,
+    trace_history_full_noted: bool,
+    breakpoint_edit: Option<breakpoints::EditDraft>,
+    breakpoint_menu: Option<trace_view::BreakpointMenu>,
+    watch_expression_input: Entity<input::TextInput>,
     plugins: Plugins,
     tab: Tab,
     floating: BTreeMap<dock::Pane, gpui::WindowHandle<dock::FloatingPane>>,
@@ -161,6 +237,20 @@ struct Editor {
     analyzer: analyzer::Analyzer,
     form: Option<Form>,
     field: Entity<input::TextInput>,
+    macro_type_parameters: Entity<input::TextInput>,
+    cargo_config_features: Entity<input::TextInput>,
+    cargo_config_cargo_arguments: Entity<input::TextInput>,
+    cargo_config_program_arguments: Entity<input::TextInput>,
+    cargo_config_working_directory: Entity<input::TextInput>,
+    cargo_config_test_filter: Entity<input::TextInput>,
+    test_arguments: Vec<TestArgumentInput>,
+    test_expected: Option<Entity<input::TextInput>>,
+    test_target: Option<(PathBuf, usize, String)>,
+    test_failures: Vec<test_results::FailedTest>,
+    cargo_config_action: CargoAction,
+    cargo_config_test_scope: CargoTestScope,
+    active_cargo_configuration: Option<CargoConfiguration>,
+    pending_visual_macro: Option<(visual_macros::Definition, [f32; 2], String)>,
     recent_open: bool,
     welcome: bool,
     clone_loader: Option<std::sync::mpsc::Receiver<Result<PathBuf>>>,
@@ -174,6 +264,12 @@ struct Editor {
     >,
     standard: Option<crate::rust_nodes::standard::StandardLibrary>,
     bounds: [f32; 2],
+}
+
+struct TestArgumentInput {
+    name: String,
+    rust_type: String,
+    field: Entity<input::TextInput>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -195,6 +291,15 @@ struct Settings {
     #[serde(skip)]
     action_test_path: Option<PathBuf>,
     advanced_rust_nodes: bool,
+    breakpoints: breakpoints::Store,
+    #[serde(default)]
+    graph_watches: Vec<breakpoints::GraphWatch>,
+    #[serde(default)]
+    expression_watches: Vec<breakpoints::ExpressionWatch>,
+    #[serde(default = "default_watch_id")]
+    next_watch_id: u64,
+    dap_adapter: Option<PathBuf>,
+    cargo_configurations: Vec<CargoConfiguration>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -215,8 +320,18 @@ impl Default for Settings {
             #[cfg(test)]
             action_test_path: None,
             advanced_rust_nodes: false,
+            breakpoints: Default::default(),
+            graph_watches: Vec::new(),
+            expression_watches: Vec::new(),
+            next_watch_id: 1,
+            dap_adapter: None,
+            cargo_configurations: Vec::new(),
         }
     }
+}
+
+fn default_watch_id() -> u64 {
+    1
 }
 impl Settings {
     fn path() -> Option<PathBuf> {
@@ -255,7 +370,7 @@ impl Settings {
         let path = Self::path().context("Settings directory unavailable")?;
         self.save_to(&path)
     }
-    fn save_to(&self,path:&std::path::Path)->Result<()> {
+    fn save_to(&self, path: &std::path::Path) -> Result<()> {
         use std::io::Write;
         let parent = path.parent().context("Missing settings directory")?;
         std::fs::create_dir_all(parent)?;
@@ -263,6 +378,99 @@ impl Settings {
         serde_json::to_writer(f.as_file_mut(), self)?;
         f.flush()?;
         f.persist(path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cargo_configuration_settings_tests {
+    use super::*;
+
+    #[test]
+    fn graph_pin_watches_round_trip_in_user_settings() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("gpui.json");
+        let watch = breakpoints::GraphWatch {
+            id: 7,
+            path: directory.path().join("src/lib.rs"),
+            target: breakpoints::GraphTarget {
+                function_name: "calculate".into(),
+                occurrence: 1,
+                node: NodeId(42),
+            },
+            slot: 2,
+            output: true,
+            trace_node: None,
+            trace_only: false,
+            type_name: None,
+            name: "Add · Output".into(),
+            expression: "v42".into(),
+        };
+        let mut settings = Settings::default();
+        settings.graph_watches.push(watch.clone());
+        let expression_watch = breakpoints::ExpressionWatch {
+            id: 8,
+            expression: "account.balance > 0".into(),
+        };
+        settings.expression_watches.push(expression_watch.clone());
+        settings.next_watch_id = 9;
+        settings.save_to(&path)?;
+
+        let restored: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
+        assert_eq!(restored.graph_watches, vec![watch]);
+        assert_eq!(restored.expression_watches, vec![expression_watch]);
+        assert_eq!(restored.next_watch_id, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_configurations_round_trip_in_user_settings_without_environment_values() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("gpui.json");
+        let configuration = CargoConfiguration {
+            name: "app smoke test".into(),
+            manifest: directory.path().join("Cargo.toml"),
+            package_id: "path+file:///workspace/app#app@0.1.0".into(),
+            target_name: "app".into(),
+            target_kind: vec!["bin".into()],
+            action: CargoAction::Test,
+            test_scope: CargoTestScope::Workspace,
+            test_filter: "smoke".into(),
+            features: vec!["serde".into()],
+            cargo_arguments: vec!["--no-fail-fast".into()],
+            program_arguments: vec!["smoke".into()],
+            working_directory: directory.path().to_owned(),
+        };
+        let mut settings = Settings::default();
+        settings.cargo_configurations.push(configuration.clone());
+        settings.save_to(&path)?;
+
+        let encoded = std::fs::read(&path)?;
+        let json: serde_json::Value = serde_json::from_slice(&encoded)?;
+        let stored = json["cargo_configurations"][0]
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("serialized configuration is missing"))?;
+        assert!(!stored.contains_key("environment"));
+        assert!(!stored.contains_key("env"));
+
+        let restored: Settings = serde_json::from_slice(&encoded)?;
+        assert_eq!(restored.cargo_configurations, vec![configuration]);
+
+        let mut legacy = json;
+        legacy["cargo_configurations"][0]
+            .as_object_mut()
+            .context("configuration object")?
+            .remove("test_scope");
+        legacy["cargo_configurations"][0]
+            .as_object_mut()
+            .context("configuration object")?
+            .remove("test_filter");
+        let restored: Settings = serde_json::from_value(legacy)?;
+        assert_eq!(
+            restored.cargo_configurations[0].test_scope,
+            CargoTestScope::Target
+        );
+        assert_eq!(restored.cargo_configurations[0].test_filter, "");
         Ok(())
     }
 }
@@ -368,6 +576,28 @@ pub(super) fn launch() {
     })
 }
 
+// Layout edits leave the compiled node identities and source ranges intact.
+fn trace_layout_only(before: &crate::graph::Graph, after: &crate::graph::Graph) -> bool {
+    before.links == after.links
+        && before.modules == after.modules
+        && before.cargo == after.cargo
+        && before.http_port == after.http_port
+        && before.user_event == after.user_event
+        && before.visual_template_uses == after.visual_template_uses
+        && before.nodes.len() == after.nodes.len()
+        && before.nodes.iter().all(|(id, node)| {
+            after.nodes.get(id).is_some_and(|other| {
+                if node.position == other.position {
+                    node == other
+                } else {
+                    let mut moved = node.clone();
+                    moved.position = other.position;
+                    &moved == other
+                }
+            })
+        })
+}
+
 impl Editor {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let graph = Graph::demo();
@@ -402,6 +632,7 @@ impl Editor {
             problem: Default::default(),
             source_view: None,
             source_anchor: None,
+            source_cursor_line: None,
             watching: false,
             last_functions: Default::default(),
             navigation: vec![],
@@ -415,6 +646,47 @@ impl Editor {
             extract: Default::default(),
             checks: Default::default(),
             job: None,
+            trace_map: None,
+            trace_events: std::collections::VecDeque::new(),
+            trace_debug_objects: BTreeMap::new(),
+            trace_debug_object_keys: BTreeMap::new(),
+            trace_selection_sequence: None,
+            trace_expanded_watches: std::collections::BTreeSet::new(),
+            last_node_execution: BTreeMap::new(),
+            debugger_stopped_nodes: std::collections::BTreeSet::new(),
+            debug_snapshot: None,
+            debug_pane: Default::default(),
+            recorded_frame_selection: None,
+            debug_stop_history: VecDeque::new(),
+            debug_history_expanded: false,
+            data_flow_breakpoints_open: false,
+            data_flow_trace_open: false,
+            data_flow_trace_scroll: Default::default(),
+            data_flow_scroll: Default::default(),
+            data_flow_breakpoint_scroll: Default::default(),
+            selected_debug_stop_sequence: None,
+            debug_hover_watch: None,
+            trace_paused_events: std::collections::VecDeque::new(),
+            trace_view_paused: false,
+            history_scroll: Default::default(),
+            breakpoint_scroll: Default::default(),
+            saved_watch_scroll: Default::default(),
+            call_stack_scroll: Default::default(),
+            execution_trace_scroll: Default::default(),
+            trace_panel_width: Default::default(),
+            trace_instance_filter: None,
+            trace_task_filter: None,
+            trace_debug_object_filter: None,
+            trace_await_resumes_only: false,
+            trace_all_events: false,
+            trace_map_stale: false,
+            trace_history_full_noted: false,
+            breakpoint_edit: None,
+            breakpoint_menu: None,
+            watch_expression_input: cx.new(|cx| {
+                input::TextInput::new("", cx)
+                    .with_placeholder("Rust expression, e.g. account.balance")
+            }),
             plugins: Plugins::load(),
             tab: Tab::Console,
             floating: BTreeMap::new(),
@@ -428,6 +700,26 @@ impl Editor {
             analyzer: Default::default(),
             form: None,
             field: cx.new(|cx| input::TextInput::new("", cx)),
+            macro_type_parameters: cx
+                .new(|cx| input::TextInput::new("", cx).with_placeholder("T: Clone + Send")),
+            cargo_config_features: cx
+                .new(|cx| input::TextInput::new("", cx).with_placeholder("default, serde")),
+            cargo_config_cargo_arguments: cx
+                .new(|cx| input::TextInput::new("[]", cx).with_placeholder("[\"--all-targets\"]")),
+            cargo_config_program_arguments: cx
+                .new(|cx| input::TextInput::new("[]", cx).with_placeholder("[\"--help\"]")),
+            cargo_config_working_directory: cx
+                .new(|cx| input::TextInput::new("", cx).with_placeholder("Package directory")),
+            cargo_config_test_filter: cx
+                .new(|cx| input::TextInput::new("", cx).with_placeholder("test name or substring")),
+            test_arguments: Vec::new(),
+            test_expected: None,
+            test_target: None,
+            test_failures: Vec::new(),
+            cargo_config_action: CargoAction::Run,
+            cargo_config_test_scope: CargoTestScope::Target,
+            active_cargo_configuration: None,
+            pending_visual_macro: None,
             recent_open: false,
             welcome: true,
             clone_loader: None,
@@ -440,9 +732,8 @@ impl Editor {
             standard: None,
             bounds: [800., 500.],
         };
-        if editor.settings.advanced_rust_nodes {
-            editor.reload_standard_catalog(cx);
-        }
+        // Generic bounds need the trait index even with advanced nodes hidden.
+        editor.reload_standard_catalog(cx);
         editor.watch_jobs(cx);
         editor
     }
@@ -464,15 +755,22 @@ impl Editor {
         self.source_view = None;
         self.maintain_folds();
         self.graph.prune_routes();
+        self.graph.prune_visual_template_uses();
         let graph_changed = self.previous != self.graph;
-        if graph_changed && let Some(reason) = self.document.as_ref().and_then(Document::read_only_reason) {
+        if graph_changed
+            && let Some(reason) = self.document.as_ref().and_then(Document::read_only_reason)
+        {
             self.graph = self.previous.clone();
             self.selected = self.selected.filter(|id| self.graph.nodes.contains_key(id));
-            self.canvas_state.selection.retain(|id| self.graph.nodes.contains_key(id));
+            self.canvas_state
+                .selection
+                .retain(|id| self.graph.nodes.contains_key(id));
             self.status = format!("Read only. {reason}");
             return;
         }
         if graph_changed || !files.is_empty() {
+            let source_changed = !files.is_empty() || !trace_layout_only(&self.previous, &self.graph);
+            self.trace_map_stale |= self.trace_map.is_some() && source_changed;
             let graph_before =
                 graph_changed.then(|| std::mem::replace(&mut self.previous, self.graph.clone()));
             let transaction = history::EditTransaction {
@@ -483,10 +781,15 @@ impl Editor {
                 label: label.into(),
             };
             self.edit_history.record(transaction);
-            self.invalidate_checks();
+            if source_changed {
+                self.invalidate_checks();
+            }
         }
         self.checks.local_error = self.graph.validate().err().map(|e| e.to_string());
         self.refresh_node_issues();
+        if graph_changed && self.sidebar.event_graph {
+            self.refresh_event_graph();
+        }
     }
     /// Applies the most recent (or next) transaction: rewrites the files it
     /// touched and restores the graph it captured. Returns `Err` when a file
@@ -510,6 +813,10 @@ impl Editor {
         } else {
             transaction.undo_graph()
         };
+        let source_changed = transaction.explorer.is_some()
+            || !transaction.files.is_empty()
+            || graph.as_ref().is_some_and(|next| !trace_layout_only(&self.graph, next));
+        self.trace_map_stale |= self.trace_map.is_some() && source_changed;
         if let Some(graph) = graph {
             self.previous = graph.clone();
             self.clear_comments();
@@ -537,9 +844,14 @@ impl Editor {
         } else if !transaction.files.is_empty() {
             self.reload_documents_after_history();
         }
-        self.invalidate_checks();
+        if source_changed {
+            self.invalidate_checks();
+        }
         self.checks.local_error = self.graph.validate().err().map(|e| e.to_string());
         self.refresh_node_issues();
+        if self.sidebar.event_graph {
+            self.refresh_event_graph();
+        }
         let label = transaction.label;
         let remaining = if redo {
             self.edit_history.can_undo()
@@ -584,7 +896,9 @@ impl Editor {
     fn set_graph(&mut self, graph: Graph) {
         self.problem = Default::default();
         self.extract = Default::default();
-        if self.form == Some(Form::Extract) {self.form=None;}
+        if self.form == Some(Form::Extract) {
+            self.form = None;
+        }
         self.previous = graph.clone();
         self.baseline = graph.clone();
         self.graph = graph;
@@ -596,14 +910,22 @@ impl Editor {
         self.changed();
     }
     fn fit(&mut self) {
-        (self.pan, self.zoom) = self.folded_fit().unwrap_or_else(||layout::fit(&self.graph, self.bounds));
+        (self.pan, self.zoom) = self
+            .folded_fit()
+            .unwrap_or_else(|| layout::fit(&self.graph, self.bounds));
     }
     fn frame_selection(&mut self) {
-        if let Some(id)=self.selected && self.selected_fold().is_none(){self.reveal_fold_member(id);}
-        if let Some(i)=self.selected_frame(){
-            let f=&self.graph.frames[i];
-            if let Some(camera)=layout::fit_boxes(std::iter::once((f.position,f.size)),self.bounds){
-                (self.pan,self.zoom)=camera;
+        if let Some(id) = self.selected
+            && self.selected_fold().is_none()
+        {
+            self.reveal_fold_member(id);
+        }
+        if let Some(i) = self.selected_frame() {
+            let f = &self.graph.frames[i];
+            if let Some(camera) =
+                layout::fit_boxes(std::iter::once((f.position, f.size)), self.bounds)
+            {
+                (self.pan, self.zoom) = camera;
             }
             return;
         }
@@ -619,6 +941,80 @@ impl Editor {
     fn show_form(&mut self, form: Form, window: &mut Window, cx: &mut Context<Self>) {
         self.extract = Default::default();
         self.field.update(cx, |f, cx| f.set_value("", cx));
+        self.macro_type_parameters
+            .update(cx, |f, cx| f.set_value("", cx));
+        self.test_arguments.clear();
+        self.test_expected = None;
+        self.test_target = None;
+        if form == Form::GenerateTest {
+            let result = (|| -> Result<()> {
+                let source = self.live_source()?;
+                let index = self.function;
+                let template = project::test_generation::template(&source, index)?;
+                let path = self
+                    .document
+                    .as_ref()
+                    .context("Open a Rust source file first")?
+                    .path
+                    .clone();
+                self.field.update(cx, |field, cx| {
+                    field.set_value(template.suggested_test_name.clone(), cx)
+                });
+                self.test_arguments = template
+                    .arguments
+                    .into_iter()
+                    .map(|argument| {
+                        let placeholder = format!(
+                            "todo!(\"replace: {} · {}\")",
+                            argument.name, argument.rust_type
+                        );
+                        TestArgumentInput {
+                            name: argument.name,
+                            rust_type: argument.rust_type,
+                            field: cx.new(|cx| input::TextInput::new(placeholder, cx)),
+                        }
+                    })
+                    .collect();
+                if let Some(return_type) = template.expected_type {
+                    let placeholder = format!("todo!(\"expected result: {return_type}\")");
+                    self.test_expected = Some(cx.new(|cx| input::TextInput::new(placeholder, cx)));
+                }
+                self.test_target = Some((path, index, template.function_name));
+                Ok(())
+            })();
+            if let Err(error) = result {
+                self.report(Err(error));
+                return;
+            }
+        }
+        if form == Form::CargoConfiguration {
+            self.cargo_config_features
+                .update(cx, |f, cx| f.set_value("", cx));
+            self.cargo_config_cargo_arguments
+                .update(cx, |f, cx| f.set_value("[]", cx));
+            self.cargo_config_program_arguments
+                .update(cx, |f, cx| f.set_value("[]", cx));
+            self.cargo_config_action = CargoAction::Run;
+            self.cargo_config_test_scope = CargoTestScope::Target;
+            self.cargo_config_test_filter
+                .update(cx, |f, cx| f.set_value("", cx));
+            let working_directory = self
+                .project
+                .as_ref()
+                .and_then(|project| {
+                    self.target.map(|(package, _)| {
+                        project.packages[package]
+                            .manifest_path
+                            .parent()
+                            .unwrap_or(&project.workspace_root)
+                            .display()
+                            .to_string()
+                    })
+                })
+                .unwrap_or_default();
+            self.cargo_config_working_directory
+                .update(cx, |f, cx| f.set_value(working_directory, cx));
+        }
         self.form = Some(form);
         self.panel.menu = None;
         self.recent_open = false;
@@ -668,17 +1064,23 @@ impl Editor {
         let owner = self.current_owner_definition();
         let raw = if output {
             crate::graph::OutputType::from_node(node, slot).map(|o| o.label.to_owned())
-        } else if node.pin(slot, false).is_some_and(|(name, _)| name == "Target")
+        } else if node
+            .pin(slot, false)
+            .is_some_and(|(name, _)| name == "Target")
             && !node.struct_type.is_empty()
         {
             Some(node.struct_type.clone())
         } else {
             let parameter = slot.checked_sub(node.kind.inputs().len());
-            parameter.and_then(|index| {
-                node.function.as_ref().and_then(|f| f.parameters.get(index))
-                    .map(|arg| arg.rust_type.clone())
-                    .or_else(|| node.syntax.as_ref()?.input_types.get(index).cloned())
-            }).filter(|ty| !ty.is_empty())
+            parameter
+                .and_then(|index| {
+                    node.function
+                        .as_ref()
+                        .and_then(|f| f.parameters.get(index))
+                        .map(|arg| arg.rust_type.clone())
+                        .or_else(|| node.syntax.as_ref()?.input_types.get(index).cloned())
+                })
+                .filter(|ty| !ty.is_empty())
                 .or_else(|| node.pin(slot, false).map(|(label, _)| label.to_owned()))
         }?;
         // Prefer the resolved rust_type when the node carries one (entry
@@ -716,7 +1118,7 @@ impl Editor {
                 if !editor
                     .update(cx, |e, cx| {
                         let dirty = e.poll_jobs(cx);
-                        if dirty {
+                        if dirty || e.trace_animating() {
                             cx.notify();
                         }
                         e.watching = e.job.is_some()

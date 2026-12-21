@@ -22,6 +22,7 @@ pub(super) struct Properties {
 }
 
 pub(super) struct Group {
+    category: Option<&'static str>,
     title: String,
     rows: Vec<(String, AnyElement)>,
 }
@@ -67,6 +68,7 @@ impl Properties {
             .position(|g| g.title == title)
             .unwrap_or_else(|| {
                 self.groups.push(Group {
+                    category: None,
                     title: title.to_owned(),
                     rows: vec![],
                 });
@@ -77,6 +79,11 @@ impl Properties {
 }
 
 impl Group {
+    pub fn in_category(&mut self, category: &'static str) -> &mut Self {
+        self.category = Some(category);
+        self
+    }
+
     pub fn row(&mut self, name: impl Into<String>, control: impl IntoElement) {
         let name = name.into();
         self.columns(name.clone(), name, control);
@@ -163,6 +170,12 @@ pub(super) fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div>
 }
 
 impl Editor {
+    pub(super) fn reveal_inspector_member(&mut self, category: &str, title: &str) {
+        self.inspector_state
+            .closed
+            .remove(&format!("category:{category}"));
+        self.inspector_state.closed.remove(title);
+    }
     pub(super) fn inspector(&mut self, sheet: Properties, cx: &mut Context<Self>) -> Div {
         let input = self.inspector_state.filter.field("Search properties", cx);
         let query = input.read(cx).value().trim().to_lowercase();
@@ -171,7 +184,9 @@ impl Editor {
             .groups
             .iter()
             .filter(|g| !g.rows.is_empty())
-            .map(|g| g.title.clone())
+            .flat_map(|g| {
+                std::iter::once(g.title.clone()).chain(g.category.map(|c| format!("category:{c}")))
+            })
             .collect();
         let mut tools = div()
             .h(px(31.))
@@ -214,8 +229,16 @@ impl Editor {
         }
         let mut list = div().size_full();
         let mut found = false;
+        let mut current_category = None;
+        let mut counts = std::collections::BTreeMap::new();
+        for category in sheet.groups.iter().filter_map(|g| g.category) {
+            *counts.entry(category).or_insert(0usize) += 1;
+        }
         for group in sheet.groups {
-            let full = group.title.to_lowercase().contains(&query);
+            let full = group.title.to_lowercase().contains(&query)
+                || group
+                    .category
+                    .is_some_and(|c| c.to_lowercase().contains(&query));
             let rows: Vec<_> = group
                 .rows
                 .into_iter()
@@ -226,10 +249,52 @@ impl Editor {
                 continue;
             }
             found = true;
+            if let Some(category) = group.category {
+                let key = format!("category:{category}");
+                let expanded = searching || !self.inspector_state.closed.contains(&key);
+                if current_category != Some(category) {
+                    current_category = Some(category);
+                    let mut heading = div()
+                        .id(SharedString::from(key.clone()))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .mt_1()
+                        .px_1()
+                        .min_h(px(26.))
+                        .bg(rgb(0x252d36))
+                        .text_color(rgb(0xbad9f3))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(div().w(px(10.)).child(if expanded { "▾" } else { "▸" }))
+                        .child(category)
+                        .child(format!("({})", counts[category]));
+                    if !searching {
+                        heading = heading
+                            .focusable()
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x354b60)))
+                            .focus(|s| s.bg(rgb(0x354b60)))
+                            .on_click(cx.listener(move |e, _, _, cx| {
+                                if !e.inspector_state.closed.remove(&key) {
+                                    e.inspector_state.closed.insert(key.clone());
+                                }
+                                cx.notify();
+                            }));
+                    }
+                    list = list.child(heading);
+                }
+                if !expanded {
+                    continue;
+                }
+            } else {
+                current_category = None;
+            }
             let title = group.title;
             let open = searching || !self.inspector_state.closed.contains(&title);
             let mut header = div()
                 .id(SharedString::from(format!("details-group-{title}")))
+                .when(group.category.is_some(), |d| d.ml_2())
                 .flex()
                 .gap_1()
                 .items_center()

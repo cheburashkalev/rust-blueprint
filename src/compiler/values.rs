@@ -17,6 +17,7 @@ type OperandRanges = Vec<(std::ops::Range<usize>, Pin)>;
 pub struct Values<'a> {
     pub graph: &'a Graph,
     pub inputs: &'a BTreeMap<Pin, Pin>,
+    pub(super) statement: Option<NodeId>,
     emitted: BTreeSet<NodeId>,
     pub request: Option<NodeId>,
     extension: Option<&'a dyn CompilerExtension>,
@@ -36,6 +37,7 @@ impl<'a> Values<'a> {
         Self {
             graph,
             inputs,
+            statement: None,
             emitted: BTreeSet::new(),
             request,
             extension,
@@ -67,6 +69,7 @@ impl<'a> Values<'a> {
             }
             let node = self.graph.nodes.get(&id).context("Missing value node")?;
             if node.entry_input(pin.slot).is_some()
+                || matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _))
                 || node.kind == Kind::Unit
                 || matches!(
                     node.call_evaluation(),
@@ -166,6 +169,38 @@ impl<'a> Values<'a> {
             .nodes
             .get(&pin.node)
             .context("Missing value node")?;
+        if matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _)) {
+            use syn::parse::Parser;
+            let syn::Pat::Ident(binding) = syn::Pat::parse_single.parse_str(node.value.trim())?
+            else {
+                anyhow::bail!("For Item requires a single binding name, e.g. value");
+            };
+            if let Some(mut current) = self.statement {
+                loop {
+                    let parent = self
+                        .inputs
+                        .get(&Pin {
+                            node: current,
+                            slot: 0,
+                        })
+                        .context("For Item is only available inside its Body")?;
+                    if parent.node == pin.node && parent.slot == 0 {
+                        break;
+                    }
+                    if parent.slot == 0
+                        && let Some(outer) = self.graph.nodes.get(&parent.node)
+                        && matches!(outer.kind, Kind::Loop(crate::graph::LoopKind::For, _))
+                        && let Ok(syn::Pat::Ident(inner)) =
+                            syn::Pat::parse_single.parse_str(outer.value.trim())
+                        && inner.ident == binding.ident
+                    {
+                        anyhow::bail!("Nested For hides this Item. Choose distinct binding names");
+                    }
+                    current = parent.node;
+                }
+            }
+            return Ok(binding.ident.to_string());
+        }
         if let Kind::JsonOp(op) = node.kind
             && op.outputs().len() > 1
         {
@@ -309,13 +344,14 @@ impl<'a> Values<'a> {
         self.children.borrow_mut().insert(id, ranges);
     }
 
-    fn inline_value(&self, pin: Pin) -> Result<String> {
+    pub(super) fn inline_value(&self, pin: Pin) -> Result<String> {
         let node = self
             .graph
             .nodes
             .get(&pin.node)
             .context("Missing value node")?;
         if node.entry_input(pin.slot).is_some()
+            || matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _))
             || node.call_evaluation() == Some(CallEvaluation::OnExec)
             || matches!(node.kind, Kind::HttpAction(action) if action != HttpAction::MakeJson)
         {
@@ -591,7 +627,7 @@ fn is_projection_place(node: &Node) -> bool {
         || (node.kind == Kind::RustExpr && syn::parse_str::<syn::ExprPath>(&node.value).is_ok())
 }
 
-fn is_variable_read(node: &Node) -> bool {
+pub fn is_variable_read(node: &Node) -> bool {
     node.kind == Kind::RustSyntax
         && node.syntax.as_ref().is_some_and(|syntax| {
             syntax.title.starts_with("Get · ")

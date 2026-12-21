@@ -233,3 +233,69 @@ fn remove_comma(fragment: &mut String, offset: usize) {
         fragment.remove(offset);
     }
 }
+
+impl RustSyntax {
+    pub fn vec_repeat(&self) -> Option<bool> {
+        if self.title != "Macro · vec!" {
+            return None;
+        }
+        if self.variadic.is_some() {
+            return Some(false);
+        }
+        (self.inputs == ["Value", "Count"] && self.fragments.len() == 3).then_some(true)
+    }
+}
+
+impl Graph {
+    pub fn set_vec_repeat(&mut self, id: NodeId, repeat: bool) -> Result<()> {
+        let syntax = self
+            .nodes
+            .get(&id)
+            .and_then(|n| n.syntax.as_ref())
+            .context("Missing vec! node")?;
+        if syntax.vec_repeat().context("Unsupported vec! syntax")? == repeat {
+            return Ok(());
+        }
+        let count = syntax.inputs.len();
+        ensure!(
+            count <= 2,
+            "Remove extra elements before switching to Repeat. The first two inputs become Value and Count."
+        );
+        for _ in count..2 {
+            self.edit_arguments(id, ArgumentEdit::Add)?;
+        }
+        let syntax = self.nodes.get_mut(&id).unwrap().syntax.as_mut().unwrap();
+        if repeat {
+            let args = syntax.variadic.as_ref().unwrap();
+            ensure!(args.valid(syntax), "Invalid vec! list");
+            let comma = args.separators[1].context("Missing list separator")?;
+            syntax.fragments[1].replace_range(comma..comma + 1, ";");
+            if let Some(end) = args.separators[2] {
+                syntax.fragments[2].remove(end);
+            }
+            syntax.variadic = None;
+            syntax.inputs = vec!["Value".into(), "Count".into()];
+            syntax.input_types = vec![String::new(), "usize".into()];
+        } else {
+            let opening = syntax.fragments[0]
+                .find(['[', '(', '{'])
+                .context("Missing vec! delimiter")?
+                + 1;
+            let semi = syn::parse_str::<syn::Token![;]>(&syntax.fragments[1])?
+                .span
+                .byte_range()
+                .start;
+            syntax.fragments[1].replace_range(semi..semi + 1, ",");
+            syntax.input_types.clear();
+            syntax.set_variadic(VariadicArgs {
+                opening,
+                separators: vec![None, Some(semi), None],
+                minimum: 0,
+                prefix: vec![],
+                first_named: None,
+                editable_target: None,
+            });
+        }
+        Ok(())
+    }
+}

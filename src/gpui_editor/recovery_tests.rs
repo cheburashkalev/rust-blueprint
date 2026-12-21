@@ -29,6 +29,63 @@ fn make_pair(path: &Path) -> Result<PendingSave> {
     })
 }
 
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let source = entry.path();
+        let destination = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&source, &destination)?;
+        } else {
+            fs::copy(source, destination)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn recovery_bp183_project_sidecars_open_after_relocation_to_unicode_path() -> Result<()> {
+    let source_parent = tempfile::tempdir()?;
+    let source_directory = source_parent.path().join("первый каталог");
+    fs::create_dir(&source_directory)?;
+    let manifest = crate::project::create_cargo_project(
+        &source_directory,
+        "portable_library",
+        crate::project::ProjectKind::Library,
+    )?;
+    let source_root = manifest.parent().context("Source project root")?;
+
+    let destination_parent = tempfile::tempdir()?;
+    let destination = destination_parent.path().join("перенесённая копия");
+    copy_tree(source_root, &destination)?;
+    let moved_manifest = destination.join("Cargo.toml");
+    let project = crate::project::CargoProject::open(&moved_manifest)?;
+    assert_eq!(project.packages.len(), 1);
+
+    let source = destination.join("src/lib.rs");
+    let document = Document::open(&source)?;
+    let graph = document.select_graph(0)?;
+    assert!(
+        graph
+            .notes
+            .values()
+            .any(|note| note.contains("имя функции"))
+    );
+
+    let output = std::process::Command::new("cargo")
+        .args(["check", "--offline", "--manifest-path"])
+        .arg(moved_manifest)
+        .current_dir(destination)
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Cargo check failed after project relocation:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 #[test]
 fn interrupted_save_reopens_a_consistent_pair_at_each_boundary() -> Result<()> {
     for phase in 0..=2 {

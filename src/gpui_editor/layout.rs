@@ -89,6 +89,25 @@ pub(super) fn fit_boxes(
 mod tests {
     use super::*;
 
+    fn overlapping_cards(graph: &Graph) -> usize {
+        let nodes: Vec<_> = graph.nodes.values().collect();
+        let mut overlaps = 0;
+        for (index, a) in nodes.iter().enumerate() {
+            let a_size = node_size(a);
+            for b in nodes.iter().skip(index + 1) {
+                let b_size = node_size(b);
+                if a.position[0] < b.position[0] + b_size[0]
+                    && b.position[0] < a.position[0] + a_size[0]
+                    && a.position[1] < b.position[1] + b_size[1]
+                    && b.position[1] < a.position[1] + a_size[1]
+                {
+                    overlaps += 1;
+                }
+            }
+        }
+        overlaps
+    }
+
     #[test]
     fn framing_only_selected_nodes_ignores_distant_cards() -> anyhow::Result<()> {
         use anyhow::Context as _;
@@ -150,5 +169,62 @@ mod tests {
                 graph.nodes[&link.from.node].position[0] < graph.nodes[&link.to.node].position[0]
             );
         }
+    }
+
+    #[test]
+    fn arrange_bp00_reference_project_graphs_without_card_overlaps() -> anyhow::Result<()> {
+        use crate::project::reverse::Functions;
+        use std::{fs, path::Path};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let files = [
+            "tests/fixtures/bp00/discount/src/main.rs",
+            "tests/fixtures/bp00/handlers/src/main.rs",
+            "tests/fixtures/bp00/http-health/src/main.rs",
+            "tests/fixtures/bp00/http-health/src/health.rs",
+            "tests/fixtures/bp00/http-health/src/echo.rs",
+        ];
+        let mut checked = 0;
+        for relative in files {
+            let path = root.join(relative);
+            let source = fs::read_to_string(&path)?;
+            let functions = Functions::parse(&source)?;
+            for function in functions
+                .items
+                .iter()
+                .filter(|function| function.has_body())
+            {
+                let mut graph = function.graph(&source)?;
+                if graph.nodes.len() < 2 {
+                    continue;
+                }
+                let before = overlapping_cards(&graph);
+                arrange(&mut graph);
+                let after = overlapping_cards(&graph);
+                assert_eq!(
+                    after,
+                    0,
+                    "Arrange left overlapping cards in {}::{} from {relative}",
+                    function.module_path().join("::"),
+                    function.name
+                );
+                for link in &graph.links {
+                    assert!(
+                        graph.nodes[&link.from.node].position[0]
+                            < graph.nodes[&link.to.node].position[0],
+                        "Arrange reversed a dependency in {} from {relative}",
+                        function.name
+                    );
+                }
+                println!(
+                    "BP00 Arrange file={relative} function={} nodes={} card-overlaps={before}->{after}",
+                    function.name,
+                    graph.nodes.len()
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5, "expected several reference-project functions");
+        Ok(())
     }
 }

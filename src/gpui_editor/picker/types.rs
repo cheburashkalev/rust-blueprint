@@ -228,7 +228,7 @@ pub(super) fn catalog(
 ) -> Menu {
     let mut items = Vec::new();
     let mut seen = BTreeSet::new();
-    let bindings: Vec<Argument> = editor
+    let mut bindings: Vec<Argument> = editor
         .document
         .as_ref()
         .map(|document| match context {
@@ -254,6 +254,9 @@ pub(super) fn catalog(
             TypeScope::Module => Vec::new(),
         })
         .unwrap_or_default();
+    if matches!(context, TypeScope::Function) {
+        bindings.insert(0, Argument::Lifetime("'_".into()));
+    }
     let mut add = |value: &str, group, hint: &str, parameters: Vec<Argument>| {
         if seen.insert(value.to_owned()) {
             items.push(TypeItem {
@@ -267,6 +270,85 @@ pub(super) fn catalog(
     };
     if let Some(label) = empty {
         add("", None, label, vec![]);
+    }
+    if matches!(context, TypeScope::Function)
+        && editor
+            .document
+            .as_ref()
+            .and_then(|d| d.functions.items.get(editor.function))
+            .is_some_and(|f| f.owner.is_some())
+    {
+        add(
+            "Self",
+            Some("Type parameters"),
+            "Current implementing type",
+            vec![],
+        );
+    }
+    if let TypeScope::Owner(key) = context
+        && let Some(def) = editor
+            .document
+            .as_ref()
+            .and_then(|d| d.functions.traits.iter().find(|t| t.name == *key))
+    {
+        for name in def
+            .associated_items
+            .iter()
+            .filter_map(|s| s.strip_prefix("type "))
+        {
+            add(
+                &format!("Self::{name}"),
+                Some("Associated types"),
+                "Current trait",
+                vec![],
+            );
+            add(
+                &format!("Option<Self::{name}>"),
+                Some("Associated types"),
+                "Optional associated type",
+                vec![],
+            );
+        }
+    }
+    if let Some(doc) = &editor.document {
+        let owner = match context {
+            TypeScope::Owner(key) => Some(key.as_str()),
+            TypeScope::Function => doc
+                .functions
+                .items
+                .get(editor.function)
+                .and_then(|f| f.owner.as_deref()),
+            TypeScope::Module => None,
+        };
+        if let Some(owner) = owner
+            && doc.functions.types.iter().any(|t| t.name == owner)
+        {
+            for tr in &doc.functions.traits {
+                let name = tr.name.rsplit("::").next().unwrap_or(&tr.name);
+                if tr.name.rsplit_once("::").map_or("", |(prefix, _)| prefix) != scope.join("::") {
+                    continue;
+                }
+                for assoc in tr
+                    .associated_items
+                    .iter()
+                    .filter_map(|s| s.strip_prefix("type "))
+                {
+                    let projection = format!("<Self as {name}>::{assoc}");
+                    add(
+                        &projection,
+                        Some("Associated types"),
+                        "Type defined by a trait implementation",
+                        vec![],
+                    );
+                    add(
+                        &format!("Option<{projection}>"),
+                        Some("Associated types"),
+                        "Optional associated type",
+                        vec![],
+                    );
+                }
+            }
+        }
     }
     builtins(|value, group, hint| add(value, group, hint, vec![]));
     add(
@@ -286,8 +368,22 @@ pub(super) fn catalog(
     {
         add("serde_json::Value", Some("JSON"), "A JSON value", vec![]);
     }
+    add(
+        "std::slice::Iter",
+        Some("Generic types"),
+        "Iterator over borrowed slice elements",
+        vec![Argument::Lifetime("'a".into()), Argument::Type("T".into())],
+    );
     for p in &bindings {
         if let Argument::Type(name) = p {
+            if matches!(context, TypeScope::Function) {
+                add(
+                    &format!("std::slice::Iter<'_, {name}>"),
+                    Some("Generic types"),
+                    "Borrowed iterator from .iter()",
+                    vec![],
+                );
+            }
             add(
                 name,
                 Some("Type parameters"),

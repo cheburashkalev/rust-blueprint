@@ -35,9 +35,10 @@ pub(super) enum Pane {
     Problems,
     References,
     Libraries,
+    Trace,
 }
 impl Pane {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Explorer,
         Self::Blueprint,
         Self::Details,
@@ -46,6 +47,7 @@ impl Pane {
         Self::Problems,
         Self::References,
         Self::Libraries,
+        Self::Trace,
     ];
     pub(super) const fn index(self) -> usize {
         match self {
@@ -57,18 +59,20 @@ impl Pane {
             Self::Problems => 5,
             Self::Libraries => 6,
             Self::References => 7,
+            Self::Trace => 8,
         }
     }
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Explorer => "Explorer",
-            Self::Blueprint => "My Blueprint",
+            Self::Blueprint => "Project",
             Self::Details => "Details",
             Self::Console => "Console",
             Self::Source => "Source",
             Self::Problems => "Problems",
             Self::Libraries => "Libraries",
             Self::References => "References",
+            Self::Trace => "Debugger",
         }
     }
 }
@@ -89,6 +93,8 @@ impl Default for Dock {
                 Zone::Bottom,
                 Zone::Bottom,
                 Zone::Bottom,
+                Zone::Bottom,
+                Zone::Left,
             ],
         }
     }
@@ -302,10 +308,18 @@ pub(super) struct Placement {
 impl Render for FloatingPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane;
-        let content = self
+        let (content, status) = self
             .editor
-            .update(cx, |editor, cx| editor.pane(pane, cx))
-            .ok();
+            .update(cx, |editor, cx| {
+                let status = (pane == Pane::Trace
+                    && editor
+                        .job
+                        .as_ref()
+                        .is_some_and(|job| job.is_debug_session()))
+                .then(|| editor.debug_status(cx));
+                (Some(editor.pane(pane, cx)), status)
+            })
+            .unwrap_or_default();
         let body = div().min_h_0().flex_1().overflow_hidden();
         div()
             .track_focus(&self.focus)
@@ -322,6 +336,56 @@ impl Render for FloatingPane {
                     cx.notify();
                 });
             }))
+            .on_action(cx.listener(|view, _: &super::DebugRun, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.execute_debug(cx);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::DebugStepInto, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.send_debug_command(crate::project::DebugCommand::StepInto);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::DebugStepOver, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.send_debug_command(crate::project::DebugCommand::StepOver);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::DebugStepOut, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.send_debug_command(crate::project::DebugCommand::StepOut);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::DebugPause, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.send_debug_command(crate::project::DebugCommand::Pause);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::DebugStop, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.stop_debug_session();
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|view, _: &super::ToggleBreakpoint, _, cx| {
+                let _ = view.editor.update(cx, |editor, cx| {
+                    editor.toggle_current_breakpoint();
+                    cx.notify();
+                });
+            }))
+            .on_action(
+                cx.listener(|view, _: &super::ClearProjectBreakpoints, _, cx| {
+                    let _ = view.editor.update(cx, |editor, cx| {
+                        editor.remove_project_breakpoints();
+                        cx.notify();
+                    });
+                }),
+            )
             .on_action(cx.listener(|view, _: &super::NextDiagnostic, _, cx| {
                 let _ = view.editor.update(cx, |editor, cx| {
                     let result = editor.next_problem();
@@ -344,19 +408,28 @@ impl Render for FloatingPane {
             .font_family("Segoe UI")
             .child(
                 div()
-                    .id("dock-back")
-                    .px_3()
-                    .py_1()
-                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
                     .bg(rgb(0x303841))
-                    .child("Dock in editor")
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        let _ = view.editor.update(cx, |e, cx| {
-                            e.floating.remove(&pane);
-                            cx.notify();
-                        });
-                        window.remove_window();
-                    })),
+                    .child(
+                        div()
+                            .id("dock-back")
+                            .px_3()
+                            .py_1()
+                            .cursor_pointer()
+                            .bg(rgb(0x303841))
+                            .child("Dock in editor")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let _ = view.editor.update(cx, |e, cx| {
+                                    e.floating.remove(&pane);
+                                    cx.notify();
+                                });
+                                window.remove_window();
+                            })),
+                    )
+                    .children(status),
             )
             .child(body.children(content))
     }
@@ -423,11 +496,13 @@ impl Editor {
                     }
                 },
             );
+            let visible =
+                !cfg!(test) || std::env::var_os("RUST_BLUEPRINT_TEST_SHOW_PANES").is_some();
             let handle = cx.open_window(
                 gpui::WindowOptions {
                     window_bounds: Some(bounds),
-                    show: !cfg!(test),
-                    focus: !cfg!(test),
+                    show: visible,
+                    focus: visible,
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some(format!("Rust Blueprint · {}", pane.label()).into()),
                         ..Default::default()

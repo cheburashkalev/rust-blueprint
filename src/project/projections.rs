@@ -93,6 +93,24 @@ pub(crate) fn resolve(
     functions: &Functions,
     module: &[String],
 ) -> Option<Shape> {
+    resolve_in(
+        label,
+        owner,
+        functions,
+        module,
+        module,
+        &mut std::collections::BTreeSet::new(),
+    )
+}
+
+fn resolve_in(
+    label: &str,
+    owner: Option<&TypeDefinition>,
+    functions: &Functions,
+    module: &[String],
+    lookup: &[String],
+    visited: &mut std::collections::BTreeSet<String>,
+) -> Option<Shape> {
     let resolved = type_resolution::resolve(label, owner).ok()?;
     let name = resolved.base;
     let parsed = syn::parse_str::<Type>(&name).ok()?;
@@ -138,9 +156,9 @@ pub(crate) fn resolve(
         .types
         .iter()
         .find(|d| {
-            d.path_from(module) == base
+            d.path_from(lookup) == base
                 || d.name == base.strip_prefix("crate::").unwrap_or(&base)
-                    && (module.is_empty() || base.contains("::"))
+                    && (lookup.is_empty() || base.contains("::"))
         })
         .or_else(|| {
             let mut candidates = functions
@@ -150,6 +168,49 @@ pub(crate) fn resolve(
             let unique = candidates.next()?;
             candidates.next().is_none().then_some(unique)
         })?;
+    let mut types = Types(Vec::new());
+    if let PathArguments::AngleBracketed(args) = &last.arguments {
+        types.0 = def
+            .generics()
+            .type_params()
+            .map(|t| t.ident.to_string())
+            .zip(args.args.iter().filter_map(|a| {
+                if let GenericArgument::Type(t) = a {
+                    Some(t.clone())
+                } else {
+                    None
+                }
+            }))
+            .collect();
+    }
+    if let Some(alias) = def.alias() {
+        if !visited.insert(def.name.clone())
+            || visited.len() > 64
+            || !module.starts_with(&limit_scope(&def.scope, &[], &alias.vis)?)
+        {
+            return None;
+        }
+        let mut target = (*alias.ty).clone();
+        types.visit_type_mut(&mut target);
+        let mut shape = resolve_in(
+            &target.to_token_stream().to_string(),
+            None,
+            functions,
+            module,
+            &def.scope,
+            visited,
+        )?;
+        shape.name = name;
+        shape.protected |= protected;
+        if !constructible {
+            shape.constructor = None;
+        } else if shape.named && shape.constructor.is_some() {
+            shape.constructor = Some(base);
+        } else if shape.constructor.as_deref() != Some("") && lookup != module {
+            shape.constructor = None;
+        }
+        return Some(shape);
+    }
     let item = def.structure()?;
     let scope = limit_scope(&def.scope, &[], &item.vis)?;
     if !module.starts_with(&scope) {
@@ -162,21 +223,6 @@ pub(crate) fn resolve(
     };
     if conditional(&item.attrs) || item.fields.iter().any(|f| conditional(&f.attrs)) {
         return None;
-    }
-    let mut types = Types(Vec::new());
-    if let PathArguments::AngleBracketed(args) = &last.arguments {
-        types.0 = item
-            .generics
-            .type_params()
-            .map(|t| t.ident.to_string())
-            .zip(args.args.iter().filter_map(|a| {
-                if let GenericArgument::Type(t) = a {
-                    Some(t.clone())
-                } else {
-                    None
-                }
-            }))
-            .collect();
     }
     let fields = item
         .fields
@@ -333,3 +379,26 @@ impl PinEdit {
 #[cfg(test)]
 #[path = "projection_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+
+    #[test]
+    fn dimensions_alias_exposes_concrete_fields() -> Result<()> {
+        let f = Functions::parse(
+            "struct Vec2<T> { pub x:T, pub y:T } type Pair<U> = Vec2<U>; type Dimensions = Pair<usize>; type Loop = Loop;",
+        )?;
+        let shape = resolve("&Dimensions", None, &f, &[]).context("missing Dimensions")?;
+        assert!(shape.protected && shape.make().is_none());
+        let pins = shape.projections();
+        assert_eq!(
+            pins.iter()
+                .map(|p| (p.name.as_str(), p.rust_type.as_str()))
+                .collect::<Vec<_>>(),
+            [("x", "usize"), ("y", "usize")]
+        );
+        assert!(resolve("Loop", None, &f, &[]).is_none());
+        Ok(())
+    }
+}

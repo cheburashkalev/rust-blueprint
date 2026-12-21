@@ -149,6 +149,9 @@ impl Symbol {
         let mut node = Node::new(kind);
         node.syntax = syntax;
         node.value = value;
+        if let Self::Constructor(syntax) = self {
+            node.struct_type = syntax.rust_type.clone().unwrap_or_default();
+        }
         Ok(node)
     }
 }

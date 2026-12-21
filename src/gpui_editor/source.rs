@@ -112,6 +112,19 @@ impl SourceView {
         view
     }
 
+    pub(super) fn navigate(&mut self, range: Range<usize>) {
+        let start = range.start.min(self.text.len());
+        let end = range.end.min(self.text.len()).max(start);
+        let line = self
+            .lines
+            .partition_point(|line_start| *line_start <= start)
+            .saturating_sub(1);
+        self.highlight = Some(start..end);
+        let scroll = gpui::UniformListScrollHandle::new();
+        scroll.scroll_to_item(line, gpui::ScrollStrategy::Center);
+        self.scroll = Some(scroll);
+    }
+
     fn styled(&self, line: usize, selected: &BTreeSet<NodeId>) -> StyledText {
         let start = self.lines[line];
         let end = self.lines.get(line + 1).copied().unwrap_or(self.text.len());
@@ -199,20 +212,57 @@ impl Editor {
     }
     pub(super) fn prepare_source_view(&mut self) {
         if self.source_view.is_none() {
-            let (text, spans) = if let Some(doc) = &self.document {
+            let (text, spans, is_source) = if let Some(doc) = &self.document {
+                let source = self.live_source();
                 (
-                    self.live_source().unwrap_or_else(|e| format!("{e:#}")),
+                    source
+                        .as_ref()
+                        .cloned()
+                        .unwrap_or_else(|e| format!("{e:#}")),
                     doc.source_spans(self.function, &self.graph)
                         .unwrap_or_default(),
+                    source.is_ok(),
                 )
             } else {
-                self.plugins
-                    .compile_mapped(&self.graph)
-                    .map(|result| (result.code, result.nodes))
-                    .unwrap_or_else(|e| (format!("{e:#}"), NodeSpans::default()))
+                match self.plugins.compile_mapped(&self.graph) {
+                    Ok(result) => (result.code, result.nodes, true),
+                    Err(error) => (format!("{error:#}"), NodeSpans::default(), false),
+                }
             };
+            let source_identity = self.source_identity();
+            if is_source {
+                self.settings.breakpoints.reconcile(&source_identity, &text);
+            }
+            self.source_cursor_line = None;
             self.source_view = Some(SourceView::new(text, spans));
         }
+    }
+
+    pub(super) fn source_identity(&self) -> std::path::PathBuf {
+        self.document
+            .as_ref()
+            .map(|document| document.identity.clone())
+            .or_else(|| self.standalone.clone())
+            .unwrap_or_else(|| std::path::PathBuf::from("blueprint-graph://main"))
+    }
+
+    pub(super) fn navigate_trace_source(&mut self, range: Range<usize>, node: Option<NodeId>) {
+        self.source_view = None;
+        self.prepare_source_view();
+        if let Some(view) = &mut self.source_view {
+            view.navigate(range);
+            self.source_cursor_line = view.highlight.as_ref().map(|range| {
+                view.lines
+                    .partition_point(|start| *start <= range.start)
+                    .saturating_sub(1)
+            });
+        }
+        self.selected = node.filter(|id| self.graph.nodes.contains_key(id));
+        self.canvas_state.selection.clear();
+        if let Some(node) = self.selected {
+            self.canvas_state.selection.insert(node);
+        }
+        self.show_tab(super::Tab::Source);
     }
     pub(super) fn source_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let view_id = self
@@ -220,13 +270,16 @@ impl Editor {
             .as_ref()
             .map(|d| d.path.display().to_string())
             .unwrap_or_default();
+        let source_identity = self.source_identity();
+        let allow_breakpoints =
+            !self.problem.showing && self.job.as_ref().is_none_or(|job| job.is_debug_session());
         self.prepare_source_view();
         let count = self.displayed_source().map_or(0, |v| v.lines.len());
         let id = gpui::SharedString::from(format!("source-{view_id}-{}", self.function));
         let list = uniform_list(
             "source-lines",
             count,
-            cx.processor(|editor, range: Range<usize>, _, cx| {
+            cx.processor(move |editor, range: Range<usize>, _, cx| {
                 let mut selected = editor.canvas_state.selection.clone();
                 selected.extend(editor.selected);
                 let Some(view) = editor.displayed_source() else {
@@ -239,6 +292,10 @@ impl Editor {
                         let start = view.lines[i];
                         let layout = text.layout().clone();
                         let drag = layout.clone();
+                        let breakpoint = (!editor.problem.showing)
+                            .then(|| editor.settings.breakpoints.at(&source_identity, i))
+                            .flatten();
+                        let breakpoint_path = source_identity.clone();
                         div()
                             .id(("source-line", i))
                             .h(px(20.))
@@ -246,13 +303,78 @@ impl Editor {
                             .items_center()
                             .gap_2()
                             .whitespace_nowrap()
+                            .when(
+                                allow_breakpoints && editor.source_cursor_line == Some(i),
+                                |line| line.bg(rgb(0x202b35)),
+                            )
                             .child(
                                 div()
-                                    .w(px(46.))
+                                    .w(px(54.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
                                     .flex_shrink_0()
-                                    .text_right()
-                                    .text_color(rgb(0x73808d))
-                                    .child((i + 1).to_string()),
+                                    .child(
+                                        div()
+                                            .id(("source-breakpoint", i))
+                                            .w(px(15.))
+                                            .h(px(20.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .flex_shrink_0()
+                                            .when(allow_breakpoints, |marker| {
+                                                marker.cursor_pointer()
+                                            })
+                                            .text_size(px(11.))
+                                            .text_color(rgb(0x4f5863))
+                                            .hover(|style| style.text_color(rgb(0xff7278)))
+                                            .when(breakpoint.is_none() && allow_breakpoints, |marker| marker.child("·"))
+                                            .when_some(breakpoint, |marker, bp| {
+                                                let icon = super::canvas::breakpoint_marker(
+                                                    bp, 15., false, false, cx,
+                                                );
+                                                let hint = bp.warning().unwrap_or(if allow_breakpoints {
+                                                    "Remove Breakpoint · Right-click for options"
+                                                } else if bp.enabled {
+                                                    "Enabled breakpoint"
+                                                } else {
+                                                    "Disabled breakpoint"
+                                                }).to_owned();
+                                                let marker = marker.when(editor.breakpoint_menu.is_none(), |marker| {
+                                                    marker.tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(hint.clone())).into())
+                                                });
+                                                if allow_breakpoints {
+                                                    marker.child(editor.breakpoint_context_target(
+                                                        icon, bp, super::trace_view::BreakpointSurface::Source, cx,
+                                                    ))
+                                                } else {
+                                                    marker.child(icon)
+                                                }
+                                            })
+                                            .on_click(cx.listener(move |editor, _, _, cx| {
+                                                if allow_breakpoints
+                                                    && let Err(error) = editor
+                                                        .toggle_source_breakpoint(
+                                                            &breakpoint_path,
+                                                            i,
+                                                        )
+                                                {
+                                                    editor.set_status(format!(
+                                                        "Breakpoint · {error:#}"
+                                                    ));
+                                                }
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_right()
+                                            .text_color(rgb(0x73808d))
+                                            .child((i + 1).to_string()),
+                                    ),
                             )
                             .child(text)
                             .on_mouse_down(
@@ -265,12 +387,18 @@ impl Editor {
                                                 .unwrap_or_else(|ix| ix),
                                         true,
                                     );
+                                    if allow_breakpoints {
+                                        e.source_cursor_line = Some(i);
+                                    }
                                     cx.notify()
                                 }),
                             )
                             .on_mouse_move(cx.listener(
                                 move |e, ev: &gpui::MouseMoveEvent, _, cx| {
                                     if ev.pressed_button == Some(MouseButton::Left) {
+                                        if allow_breakpoints {
+                                            e.source_cursor_line = Some(i);
+                                        }
                                         e.select_source(
                                             start
                                                 + drag

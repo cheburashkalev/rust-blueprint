@@ -76,6 +76,9 @@ pub(super) const CONST_TYPES: &[&str] = &[
 #[derive(Clone, Copy)]
 pub(super) enum InputMode {
     Listed,
+    AssociatedName,
+    DebugTarget,
+    Bound,
     Type(&'static str),
     ConstType,
     Handler,
@@ -97,9 +100,11 @@ impl InputMode {
     }
     fn allows(self, text: &str) -> bool {
         match self {
-            Self::Listed | Self::ConstType | Self::PanelOptions => false,
+            Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions => false,
             Self::Type(_) => syn::parse_str::<syn::Type>(text).is_ok(),
+            Self::Bound => syn::parse_str::<syn::TypeParamBound>(text).is_ok(),
             Self::Handler => syn::parse_str::<syn::Path>(text).is_ok(),
+            Self::AssociatedName => text.chars().next().is_some_and(char::is_uppercase) && syn::parse_str::<syn::Ident>(text).is_ok_and(|id|id.to_string()==text),
             Self::Version => semver::VersionReq::parse(text).is_ok(),
         }
     }
@@ -229,7 +234,13 @@ impl Editor {
                     return;
                 }
                 let query = cx.new(|cx| {
-                    TextInput::new("", cx)
+                    let initial =
+                        if matches!(mode, InputMode::Bound) && !initial_value.starts_with('+') {
+                            initial_value.as_str()
+                        } else {
+                            ""
+                        };
+                    TextInput::new(initial, cx)
                         .compact_search()
                         .with_placeholder("Search…")
                 });
@@ -257,7 +268,10 @@ impl Editor {
                 let y = event.position().y;
                 let below = w.viewport_size().height - y;
                 let menu_height = px((rows.len() as f32 * 21.).min(320.) + 66.);
-                let open_above = mode.is_type_picker() && below < menu_height && y > below;
+                let open_above = (mode.is_type_picker()
+                    || matches!(mode, InputMode::DebugTarget | InputMode::Bound | InputMode::AssociatedName))
+                    && below < menu_height
+                    && y > below;
                 scroll.scroll_to_item(selected);
                 e.panel.picker = Some(Picker {
                     id: key.clone(),
@@ -372,7 +386,13 @@ impl Editor {
             .id("choice-popup")
             .key_context("Picker")
             .occlude()
-            .w(px(224.))
+            .w(px(
+                if matches!(mode, InputMode::DebugTarget | InputMode::Bound | InputMode::AssociatedName) {
+                    380.
+                } else {
+                    224.
+                },
+            ))
             .p_1()
             .flex()
             .flex_col()
@@ -494,9 +514,9 @@ impl Editor {
                         deferred(
                             anchored()
                                 .anchor(if p.open_above {
-                        gpui::Anchor::BottomLeft
+                                    gpui::Anchor::BottomLeft
                                 } else {
-                        gpui::Anchor::TopLeft
+                                    gpui::Anchor::TopLeft
                                 })
                                 .snap_to_window_with_margin(px(4.))
                                 .child(popup),
@@ -696,6 +716,7 @@ impl Editor {
                 }
             }
         }
+        let elided = matches!(&context, TypeScope::Function);
         let scope = scope.to_vec();
         let initial = base.to_owned();
         let picker = self.menu_picker(
@@ -718,6 +739,10 @@ impl Editor {
         let base = base.to_owned();
         let mut_base = base.clone();
         let mut choices = vec![("By value".to_owned(), String::new())];
+        if elided {
+            choices.push(("&".to_owned(), "&".to_owned()));
+            choices.push(("&mut".to_owned(), "& mut".to_owned()));
+        }
         for lt in lifetimes {
             let value = format!("&{lt}");
             choices.push((value.clone(), value));
@@ -732,7 +757,13 @@ impl Editor {
             .to_owned();
         let lifetime = self.select_option(
             gpui::SharedString::from(format!("borrow-{id:?}")),
-            if by_value { "By value" } else { &prefix },
+            if by_value {
+                "By value"
+            } else if prefix == "& mut" {
+                "&mut"
+            } else {
+                &prefix
+            },
             choices,
             cx,
             move |e, prefix, w, cx| {
@@ -743,13 +774,18 @@ impl Editor {
                         base.clone()
                     }
                 } else {
-                    format!("{prefix} {base}")
+                    match prefix.as_str() {
+                        "&" => format!("&{base}"),
+                        "& mut" => format!("&mut {base}"),
+                        _ => format!("{prefix} {base}"),
+                    }
                 };
                 apply(e, &ty, w, cx);
             },
         );
         let mut_toggle = if by_value {
-            div().id("borrow-mut-disabled")
+            div()
+                .id("borrow-mut-disabled")
                 .min_h(px(22.))
                 .h(px(22.))
                 .w(px(22.))

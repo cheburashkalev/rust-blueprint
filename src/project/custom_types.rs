@@ -44,10 +44,19 @@ pub fn analyze_borrows(ty: &syn::Type, bound: &[String]) -> BorrowAnalysis {
             if let Some(lifetime) = &reference.lifetime {
                 let name = lifetime.ident.to_string();
                 if name != "static"
-                    && !self.bound.iter().any(|bound| bound.trim_start_matches('\'') == name)
-                    && !self.result.unbound.iter().any(|item| item.name == lifetime.to_string())
+                    && !self
+                        .bound
+                        .iter()
+                        .any(|bound| bound.trim_start_matches('\'') == name)
+                    && !self
+                        .result
+                        .unbound
+                        .iter()
+                        .any(|item| item.name == lifetime.to_string())
                 {
-                    self.result.unbound.push(UnboundLifetime { name: lifetime.to_string() });
+                    self.result.unbound.push(UnboundLifetime {
+                        name: lifetime.to_string(),
+                    });
                 }
             } else {
                 self.result.elided.push(ElidedBorrow);
@@ -84,7 +93,9 @@ pub fn resolve_elided_borrows(settings: &TypeSettings) -> Result<(TypeSettings, 
     }
 
     let mut updated = settings.clone();
-    let used = settings.parameters.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+    let used = settings
+        .parameters
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
@@ -93,28 +104,47 @@ pub fn resolve_elided_borrows(settings: &TypeSettings) -> Result<(TypeSettings, 
         resolver.next += 1;
     }
     let mut resolve = |text: &mut String| -> Result<()> {
-        let Ok(mut ty) = syn::parse_str::<syn::Type>(text) else { return Ok(()) };
+        let Ok(mut ty) = syn::parse_str::<syn::Type>(text) else {
+            return Ok(());
+        };
         resolver.visit_type_mut(&mut ty);
         *text = quote::ToTokens::to_token_stream(&ty).to_string();
         Ok(())
     };
     match &mut updated.body {
         TypeBody::Structure { fields, .. } => {
-            for field in fields { resolve(&mut field.rust_type)?; }
+            for field in fields {
+                resolve(&mut field.rust_type)?;
+            }
         }
         TypeBody::Enum { variants } => {
-            for variant in variants { resolve(&mut variant.payload)?; }
+            for variant in variants {
+                resolve(&mut variant.payload)?;
+            }
         }
         TypeBody::Alias { target } => resolve(target)?,
     }
     if resolver.added > 0 {
         let lifetimes = (0..resolver.next)
-            .filter(|index| used.contains(&lifetime_name(*index)) || *index >= resolver.next - resolver.added)
+            .filter(|index| {
+                used.contains(&lifetime_name(*index)) || *index >= resolver.next - resolver.added
+            })
             .map(|index| format!("'{}", lifetime_name(index)))
             .collect::<Vec<_>>();
         let existing = settings.parameters.trim().trim_matches(',').trim();
-        updated.parameters = if existing.is_empty() { lifetimes.join(", ") }
-            else { format!("{existing}, {}", lifetimes.iter().filter(|l| !existing.contains(l.as_str())).cloned().collect::<Vec<_>>().join(", ")) };
+        updated.parameters = if existing.is_empty() {
+            lifetimes.join(", ")
+        } else {
+            format!(
+                "{existing}, {}",
+                lifetimes
+                    .iter()
+                    .filter(|l| !existing.contains(l.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
     }
     Ok((updated, resolver.added))
 }
@@ -124,12 +154,15 @@ fn lifetime_name(index: usize) -> String {
     let mut name = String::new();
     loop {
         name.insert(0, char::from(b'a' + (value % 26) as u8));
-        if value < 26 { break; }
+        if value < 26 {
+            break;
+        }
         value = value / 26 - 1;
     }
     name
 }
 
+pub mod bounds;
 mod implementations;
 pub(crate) use implementations::impl_header;
 
@@ -257,9 +290,7 @@ fn ensure_lifetimes_bound(
     let bounds: Vec<String> = parameters
         .iter()
         .filter_map(|param| match param {
-            syn::GenericParam::Lifetime(lifetime) => {
-                Some(lifetime.lifetime.ident.to_string())
-            }
+            syn::GenericParam::Lifetime(lifetime) => Some(lifetime.lifetime.ident.to_string()),
             _ => None,
         })
         .collect();
@@ -362,7 +393,7 @@ impl TypeSettings {
                 },
                 TypeKind::Structure => TypeBody::Structure {
                     fields: Vec::new(),
-                    derive_default: true,
+                    derive_default: false,
                 },
                 TypeKind::Alias => TypeBody::Alias {
                     target: "i64".into(),
@@ -388,6 +419,13 @@ pub struct TypeDefinition {
 }
 
 impl TypeDefinition {
+    pub(crate) fn alias(&self) -> Option<&syn::ItemType> {
+        match &self.declaration {
+            Declaration::Alias(item) => Some(item),
+            _ => None,
+        }
+    }
+
     pub(crate) fn structure(&self) -> Option<&syn::ItemStruct> {
         match &self.declaration {
             Declaration::Structure(item) => Some(item),
@@ -504,20 +542,15 @@ impl TypeDefinition {
             })
         };
         match &self.declaration {
-            Declaration::Structure(item)
-                if item.generics.params.is_empty() && !conditional(&item.attrs) =>
-            {
+            Declaration::Structure(item) if !conditional(&item.attrs) => {
                 make(name.to_owned(), &item.fields).into_iter().collect()
             }
-            Declaration::Enum(item)
-                if item.generics.params.is_empty() && !conditional(&item.attrs) =>
-            {
-                item.variants
-                    .iter()
-                    .filter(|v| !conditional(&v.attrs))
-                    .filter_map(|v| make(format!("{name}::{}", v.ident), &v.fields))
-                    .collect()
-            }
+            Declaration::Enum(item) if !conditional(&item.attrs) => item
+                .variants
+                .iter()
+                .filter(|v| !conditional(&v.attrs))
+                .filter_map(|v| make(format!("{name}::{}", v.ident), &v.fields))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -604,9 +637,8 @@ impl TypeDefinition {
             syn::parse_str(&settings.visibility).context("Invalid visibility")?;
         let generics = settings.generics(self.generics())?;
         let bound: Punctuated<syn::GenericParam, syn::Token![,]> = generics.params.clone();
-        let bound_lifetimes = |rust_type: &str| -> Result<()> {
-            ensure_lifetimes_bound(rust_type, &bound)
-        };
+        let bound_lifetimes =
+            |rust_type: &str| -> Result<()> { ensure_lifetimes_bound(rust_type, &bound) };
         match (&self.declaration, &settings.body) {
             (Declaration::Enum(original), TypeBody::Enum { variants }) => {
                 let mut item = original.clone();
@@ -894,6 +926,144 @@ mod generic_tests {
     use super::*;
 
     #[test]
+    fn bp132_struct_constructors_initialize_independent_values_without_default() -> Result<()> {
+        let mut settings = TypeSettings::new(TypeKind::Structure);
+        settings.name = "Counter".into();
+        let TypeBody::Structure {
+            fields,
+            derive_default,
+        } = &mut settings.body
+        else {
+            anyhow::bail!("expected structure")
+        };
+        assert!(!*derive_default, "Default must be an explicit opt-in");
+        fields.push(TypeField::new("token".into(), "NonDefault".into()));
+        let declaration = new_declaration(&settings)?;
+        assert!(!declaration.contains("derive (Default)"), "{declaration}");
+
+        let item: Item = syn::parse_quote! {
+            struct Counter<T> {
+                value: u64,
+                token: T,
+            }
+        };
+        let definition = TypeDefinition::from_item(&item, &[], 0).context("Counter")?;
+        let constructor = definition
+            .constructors()
+            .into_iter()
+            .next()
+            .context("Make Counter")?;
+        assert_eq!(constructor.inputs, ["value", "token"]);
+        assert_eq!(constructor.input_types, ["u64", "T"]);
+
+        let mut graph = crate::graph::Graph::empty();
+        let place_counter =
+            |graph: &mut crate::graph::Graph, value: &str| -> Result<crate::graph::NodeId> {
+                let mut node = crate::graph::Node::new(crate::graph::Kind::RustSyntax);
+                node.syntax = Some(constructor.clone());
+                node.struct_type = "Counter".into();
+                let id = graph.place(node, [240.0, 80.0])?;
+                graph
+                    .nodes
+                    .get_mut(&id)
+                    .context("Make node")?
+                    .set_default(0, Some(value.to_owned()))?;
+                graph
+                    .nodes
+                    .get_mut(&id)
+                    .context("Make node")?
+                    .set_default(1, Some("NonDefault".into()))?;
+                Ok(id)
+            };
+        let first = place_counter(&mut graph, "1")?;
+        let second = place_counter(&mut graph, "2")?;
+        let first_binding = graph.place(
+            crate::graph::Node::new(crate::graph::Kind::RustLet),
+            [500.0, 80.0],
+        )?;
+        let second_binding = graph.place(
+            crate::graph::Node::new(crate::graph::Kind::RustLet),
+            [760.0, 80.0],
+        )?;
+        for (id, name, mutable) in [
+            (first_binding, "first", true),
+            (second_binding, "second", false),
+        ] {
+            graph
+                .nodes
+                .get_mut(&id)
+                .context("local binding")?
+                .local_binding = Some(crate::graph::LocalBinding::Named {
+                name: name.into(),
+                rust_type: "Counter<NonDefault>".into(),
+                mutable,
+                by_ref: false,
+            });
+        }
+        let mut read_first = crate::graph::Node::new(crate::graph::Kind::RustSyntax);
+        read_first.syntax = Some(crate::graph::RustSyntax {
+            title: "Get · first".into(),
+            inputs: Vec::new(),
+            input_types: Vec::new(),
+            fragments: Vec::new(),
+            variadic: None,
+            rust_type: Some("Counter<NonDefault>".into()),
+        });
+        read_first.value = "first".into();
+        let read_first = graph.place(read_first, [760.0, 240.0])?;
+        let mut set_first = crate::graph::Node::field_set("value", "u64");
+        set_first.struct_type = "Counter<NonDefault>".into();
+        set_first.set_default(2, Some("9_u64".into()))?;
+        let set_first = graph.place(set_first, [1000.0, 80.0])?;
+        let link = |from, from_slot, to, to_slot| crate::graph::Link {
+            from: crate::graph::Pin {
+                node: from,
+                slot: from_slot,
+            },
+            to: crate::graph::Pin {
+                node: to,
+                slot: to_slot,
+            },
+        };
+        graph.connect(link(crate::graph::NodeId(0), 0, first_binding, 0))?;
+        graph.connect(link(first_binding, 0, second_binding, 0))?;
+        graph.connect(link(second_binding, 0, set_first, 0))?;
+        graph.connect(link(first, 0, first_binding, 1))?;
+        graph.connect(link(second, 0, second_binding, 1))?;
+        graph.connect(link(read_first, 0, set_first, 1))?;
+
+        let body = crate::compiler::generate_body(&graph)?;
+        assert!(body.contains("value: 1"), "{body}");
+        assert!(body.contains("value: 2"), "{body}");
+        assert!(body.contains("first.value = 9_u64"), "{body}");
+        let source = format!(
+            "struct NonDefault; struct Counter<T> {{ value: u64, token: T }}\nfn main() {{ {body} assert_eq!(first.value, 9); assert_eq!(second.value, 2); }}"
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("main.rs");
+        let executable = dir.path().join("counter-test.exe");
+        std::fs::write(&path, source)?;
+        let output = std::process::Command::new("rustc")
+            .arg("--edition=2024")
+            .arg(&path)
+            .arg("-o")
+            .arg(&executable)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = std::process::Command::new(executable).output()?;
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn field_visibility_round_trips_through_render_and_settings() -> Result<()> {
         for (visibility, expected) in [
             (FieldVisibility::Private, "pub struct Point"),
@@ -944,9 +1114,8 @@ mod generic_tests {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("point.rs");
             std::fs::write(&path, &rendered)?;
-            let reopened = crate::project::reverse::Functions::parse(
-                &std::fs::read_to_string(&path)?,
-            )?;
+            let reopened =
+                crate::project::reverse::Functions::parse(&std::fs::read_to_string(&path)?)?;
             let saved = reopened
                 .types
                 .first()
@@ -956,7 +1125,10 @@ mod generic_tests {
             };
             assert_eq!(fields[0].visibility, visibility);
         }
-        assert_eq!(FieldVisibility::parse("pub (crate)"), FieldVisibility::Crate);
+        assert_eq!(
+            FieldVisibility::parse("pub (crate)"),
+            FieldVisibility::Crate
+        );
         assert_eq!(FieldVisibility::parse("invented"), FieldVisibility::Private);
         assert_eq!(FieldVisibility::Public.token(), "pub");
         Ok(())
@@ -1023,7 +1195,10 @@ mod generic_tests {
         if let TypeBody::Structure { fields, .. } = &mut settings.body {
             fields[0].rust_type = "&'a mut Vec<T>".into();
         }
-        let error = definition.render(&settings).err().context("expected error")?;
+        let error = definition
+            .render(&settings)
+            .err()
+            .context("expected error")?;
         assert!(
             format!("{error:#}").contains("'a"),
             "error should name the unbound lifetime: {error:#}"
@@ -1041,7 +1216,10 @@ mod generic_tests {
         }
         settings.parameters = "'a, T".into();
         let rendered = definition.render(&settings)?;
-        assert!(rendered.contains("& 'a Vec"), "unexpected render: {rendered}");
+        assert!(
+            rendered.contains("& 'a Vec"),
+            "unexpected render: {rendered}"
+        );
 
         // The same rule applies to enum variant payloads.
         let enum_item: Item = syn::parse_quote! {
@@ -1083,7 +1261,10 @@ mod generic_tests {
             if let TypeBody::Structure { fields, .. } = &mut settings.body {
                 fields[0].rust_type = rust_type.into();
             }
-            let error = definition.render(&settings).err().context("expected error")?;
+            let error = definition
+                .render(&settings)
+                .err()
+                .context("expected error")?;
             assert!(
                 format!("{error:#}").to_lowercase().contains("lifetime"),
                 "error should explain the missing lifetime for {rust_type}: {error:#}"

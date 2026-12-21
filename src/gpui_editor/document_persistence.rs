@@ -2,6 +2,20 @@ use super::*;
 use std::io::{Read, Seek};
 use tempfile::NamedTempFile;
 
+pub(in crate::gpui_editor) struct PreparedRender {
+    source: String,
+    functions: Functions,
+    sidecar: SavedFile,
+    bytes: Vec<u8>,
+    files: Vec<FileEdit>,
+}
+
+impl PreparedRender {
+    pub(in crate::gpui_editor) fn file_edits(&self) -> &[FileEdit] {
+        &self.files
+    }
+}
+
 // A journal is confined to the adjacent source and sidecar. Never interpret
 // paths from the journal or replay a source write when opening a project.
 #[derive(Serialize, Deserialize)]
@@ -113,6 +127,106 @@ pub(super) fn recover(source: &Path) -> Result<()> {
 }
 
 impl Document {
+    pub(in crate::gpui_editor) fn prepare_rendered_transaction(
+        &self,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+        (updated, spans): (String, NodeSpans),
+    ) -> Result<PreparedRender> {
+        self.check_snapshot()?;
+        graph.validate_saved()?;
+        ensure!(
+            camera.0.iter().all(|v| v.is_finite()) && camera.1.is_finite() && camera.1 > 0.0,
+            "Invalid canvas view"
+        );
+        let occurrence = self.occurrence(index)?;
+        let functions = Functions::parse(&updated)?;
+        let function = functions
+            .items
+            .get(index)
+            .context("Missing updated function")?;
+        let mut sidecar = self.sidecar.clone();
+        let existing = sidecar
+            .views
+            .iter()
+            .position(|view| view.name == function.name && view.occurrence == occurrence);
+        let (function_key, ports) = if let Some(i) = existing {
+            let old = sidecar.views.remove(i);
+            let previous_matches = self
+                .source
+                .get(self.functions.items[index].item_range.clone())
+                == Some(old.source.as_str());
+            (
+                old.function_key,
+                old.ports.capture(graph, previous_matches)?,
+            )
+        } else {
+            (
+                sidecar.next_function()?,
+                ports::Ports::default().capture(graph, false)?,
+            )
+        };
+        for view in &mut sidecar.views {
+            view.active = false;
+        }
+        sidecar.views.push(SavedFunction {
+            function_key,
+            ports,
+            name: function.name.clone(),
+            occurrence,
+            source: updated[function.item_range.clone()].to_owned(),
+            active: true,
+            graph: graph.clone(),
+            canvas: SavedCanvas {
+                pan: camera.0,
+                zoom: camera.1,
+                selection: camera.2.into_iter().collect(),
+                focus_entry: false,
+            },
+            spans,
+        });
+        let bytes = serde_json::to_vec(&sidecar)?;
+        let mut files = Vec::new();
+        if updated != self.source {
+            files.push(FileEdit {
+                path: self.identity.clone(),
+                before: Some(self.source.clone()),
+                after: updated.clone(),
+            });
+        }
+        let path = sidecar_path(&self.identity);
+        let before = self
+            .sidecar_bytes
+            .as_deref()
+            .map(std::str::from_utf8)
+            .transpose()?
+            .map(str::to_owned);
+        let after = String::from_utf8(bytes.clone())?;
+        if before.as_deref() != Some(after.as_str()) {
+            files.push(FileEdit {
+                path,
+                before,
+                after,
+            });
+        }
+        Ok(PreparedRender {
+            source: updated,
+            functions,
+            sidecar,
+            bytes,
+            files,
+        })
+    }
+
+    pub(in crate::gpui_editor) fn finish_rendered_transaction(&mut self, prepared: PreparedRender) {
+        self.source = prepared.source;
+        self.functions = prepared.functions;
+        self.revision = self.revision.next();
+        self.sidecar = prepared.sidecar;
+        self.sidecar_bytes = Some(prepared.bytes);
+    }
+
     pub(in crate::gpui_editor) fn save_view(
         &mut self,
         index: usize,

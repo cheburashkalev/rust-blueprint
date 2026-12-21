@@ -69,5 +69,47 @@ pub(super) fn write_example(path: &Path, library: bool) -> Result<()> {
         },
         to: Pin { node: end, slot: 1 },
     })?;
+    graph.notes.insert(
+        end,
+        if library {
+            "Измените имя функции, тип результата и подключённое значение."
+        } else {
+            "Измените текст или подключите сюда значение для вывода."
+        }
+        .into(),
+    );
     write_function_source(path, header, graph)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_application_and_library_graphs_include_editing_hints() -> Result<()> {
+        for (name, library, expected_note) in [
+            (
+                "main.rs",
+                false,
+                "Измените текст или подключите сюда значение для вывода.",
+            ),
+            (
+                "lib.rs",
+                true,
+                "Измените имя функции, тип результата и подключённое значение.",
+            ),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let source = directory.path().join(name);
+            write_example(&source, library)?;
+            let sidecar = directory
+                .path()
+                .join(".rust-blueprint")
+                .join(format!("{name}.json"));
+            let value: serde_json::Value = serde_json::from_slice(&fs::read(sidecar)?)?;
+            let graph: Graph = serde_json::from_value(value["views"][0]["graph"].clone())?;
+            assert!(graph.notes.values().any(|note| note == expected_note));
+        }
+        Ok(())
+    }
 }

@@ -8,26 +8,34 @@ use super::{
 use crate::{
     graph::LocalBinding,
     project::{
-        custom_types::{EnumVariant, FieldVisibility, TypeBody, TypeField, TypeKind, TypeSettings},
-        reverse::{Functions, MemberKind},
+        custom_types::{
+            EnumVariant, FieldVisibility, TypeBody, TypeDefinition, TypeField, TypeKind,
+            TypeSettings,
+        },
+        reverse::{Function, Functions, MemberKind},
     },
 };
 use anyhow::{Context as _, Result};
 use gpui::{
     Bounds, Context, Entity, IntoElement, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
+use std::path::PathBuf;
 
 use super::inspector::{Properties, action, property};
 mod context;
-mod member;
 mod lifetime_fixes;
+mod member;
 mod parameters;
 mod quick;
 mod rename;
-#[cfg(test)] pub(super) use rename::local_offset;
+mod trait_impls;
+mod trait_editor;
+mod impl_import;
 pub(super) use context::ContextTarget;
 use member::MemberFields;
 pub(super) use quick::InlineName;
+#[cfg(test)]
+pub(super) use rename::local_offset;
 pub(super) use rename::{NameField, RenameTarget, SymbolSelection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +43,7 @@ pub(super) enum AddSymbol {
     Function,
     Local,
     Type(TypeKind),
+    Trait,
     Macro,
     Constant,
     Static,
@@ -56,6 +65,8 @@ const SECTIONS: [&str; 5] = [
 ];
 
 pub(super) enum Draft {
+    Bounds(usize),
+    Trait { key: String, fields: trait_editor::Form },
     TypeName {
         key: String,
         kind: TypeKind,
@@ -85,7 +96,134 @@ fn symbol_scope(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn receiver_parameter(function: &Function, source: &str) -> Option<String> {
+    let first = function.settings(source).ok()?.inputs.into_iter().next()?;
+    match syn::parse_str::<syn::FnArg>(&first).ok()? {
+        syn::FnArg::Receiver(_) => Some(first),
+        syn::FnArg::Typed(argument) if matches!(*argument.pat, syn::Pat::Ident(ref pattern) if pattern.ident == "self") => {
+            Some(first)
+        }
+        _ => None,
+    }
+}
+
+fn type_member_label(function: &Function, source: &str, owner: &str) -> String {
+    let name = function.name.rsplit("::").next().unwrap_or(&function.name);
+    let receiver = receiver_parameter(function, source)
+        .map_or_else(|| "associated".to_owned(), |value| value.trim().to_owned());
+    format!("{name}  ·  {receiver} : {owner}")
+}
+
+fn type_fields(definition: &TypeDefinition) -> Vec<(String, String)> {
+    let Ok(settings) = definition.settings() else {
+        return Vec::new();
+    };
+    match settings.body {
+        TypeBody::Structure { fields, .. } => fields
+            .into_iter()
+            .map(|field| (field.name, field.rust_type))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn grouped_type_method(function: &Function, definition: &TypeDefinition) -> bool {
+    function.owner.as_deref() == Some(definition.name.as_str())
+}
+
+fn is_event_handler(function: &Function, handlers: &[String]) -> bool {
+    if function.owner.is_some() {
+        return false;
+    }
+    if handlers.iter().any(|handler| handler == &function.name) {
+        return true;
+    }
+    let suffix = format!("::{}", function.name);
+    handlers
+        .iter()
+        .filter(|handler| handler.ends_with(&suffix))
+        .take(2)
+        .count()
+        == 1
+}
+
+fn outline_group_header(text: String, depth: usize) -> gpui::AnyElement {
+    div()
+        .pl(px(10. + depth as f32 * 12.))
+        .py_1()
+        .text_size(px(10.))
+        .text_color(rgb(0xaab4be))
+        .child(text)
+        .into_any_element()
+}
+
 impl Editor {
+    fn function_outline_row(
+        &self,
+        index: usize,
+        display: String,
+        depth: usize,
+        path: PathBuf,
+        call: Option<crate::rust_nodes::RustFunction>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let name = self
+            .document
+            .as_ref()
+            .and_then(|document| document.functions.items.get(index))
+            .map(|function| function.name.clone());
+        if index == self.function
+            && let Some(name) = &name
+            && let Some(row) = self.inline_symbol_row(AddSymbol::Function, name, cx)
+        {
+            return row.into_any_element();
+        }
+        let selected = index == self.function
+            && self.panel.outline.is_none()
+            && self.selected.is_none_or(|id| {
+                self.graph
+                    .nodes
+                    .get(&id)
+                    .is_some_and(|node| node.kind.is_signature_node())
+            });
+        let row = item(
+            ("outline-function", index),
+            "ƒ",
+            display,
+            depth,
+            selected,
+            0x84c7ec,
+        )
+        .on_click(
+            cx.listener(move |editor, event: &gpui::ClickEvent, window, cx| {
+                let result = if editor.function == index
+                    && editor
+                        .document
+                        .as_ref()
+                        .is_some_and(|document| document.path == path)
+                {
+                    editor.select_outline_properties();
+                    editor.panel.outline = None;
+                    Ok(())
+                } else {
+                    editor.open_source(&path, Some(index))
+                };
+                if result.is_ok() && editor.function == index {
+                    editor.selected = None;
+                    editor.outline_clicked(event.click_count(), window, cx);
+                }
+                editor.report(result);
+                cx.notify();
+            }),
+        );
+        let row = match call {
+            Some(call) => super::canvas::symbol_row(row, super::canvas::Symbol::Call(call)),
+            None => row,
+        };
+        self.context_row(row, ContextTarget::Function(index), cx)
+            .into_any_element()
+    }
+
     pub(super) fn outline(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self
             .sidebar
@@ -106,6 +244,9 @@ impl Editor {
                 .p_2()
                 .child(label("Open a Rust file to browse its symbols."));
         };
+        if self.sidebar.event_graph {
+            return self.event_graph_outline(cx);
+        }
         let path = document.path.clone();
         let caller = document.functions.items.get(self.function);
         let field = self.sidebar.symbol_filter.field("Search symbols", cx);
@@ -142,6 +283,28 @@ impl Editor {
                 ),
             )
             .child(div().flex_1().min_w_0().child(field))
+            .when(self.project.is_some(), |toolbar| {
+                toolbar.child(
+                    button(
+                        ("outline-event-graph", 0usize),
+                        if self.sidebar.event_graph {
+                            "Symbols"
+                        } else {
+                            "Events"
+                        },
+                    )
+                    .bg(rgb(0x333537))
+                    .min_h(px(23.))
+                    .px_2()
+                    .on_click(cx.listener(|editor, _, _, cx| {
+                        editor.sidebar.event_graph = !editor.sidebar.event_graph;
+                        if editor.sidebar.event_graph {
+                            editor.refresh_event_graph();
+                        }
+                        cx.notify();
+                    })),
+                )
+            })
             .child(
                 self.outline_trigger(
                     OutlineMenu::View,
@@ -163,87 +326,68 @@ impl Editor {
         body = body.bg(rgb(0x191a1c)).child(toolbar);
         let mut function_rows = Vec::new();
         let mut local_rows = Vec::new();
-        let selected_local=self.selected_local();
+        let selected_local = self.selected_local();
         let mut type_rows = Vec::new();
+        let mut n_types = 0;
         let mut values = Vec::new();
         let mut macros = Vec::new();
+        let mut handler_rows = Vec::new();
         let mut functions: Vec<_> = document.functions.items.iter().enumerate().collect();
         functions.sort_by_key(|(_, function)| (function.owner.clone(), function.name.clone()));
+        let type_names: std::collections::BTreeSet<_> = document
+            .functions
+            .types
+            .iter()
+            .map(|definition| definition.name.as_str())
+            .collect();
         let mut owner = None;
         let mut n_functions = 0;
+        let mut n_handlers = 0;
         for (index, function) in functions {
+            if function.is_trait_declaration()
+                || function
+                    .owner
+                    .as_deref()
+                    .is_some_and(|owner| type_names.contains(owner))
+            {
+                continue;
+            }
             if !matches(&function.name) {
                 continue;
             }
-            n_functions += 1;
+            let is_handler = is_event_handler(function, &self.handlers);
+            let rows = if is_handler {
+                n_handlers += 1;
+                &mut handler_rows
+            } else {
+                n_functions += 1;
+                &mut function_rows
+            };
             if owner != function.owner {
                 owner = function.owner.clone();
                 if let Some(name) = &owner {
-                    function_rows.push(
-                        div()
-                            .pl_3()
-                            .py_1()
-                            .text_size(px(11.))
-                            .text_color(rgb(0xc5b3df))
-                            .child(format!("impl {name}"))
-                            .into_any_element(),
-                    );
+                    rows.push(outline_group_header(format!("impl {name}"), 0));
                 }
             }
-            let path = path.clone();
             let display = if owner.is_some() {
                 function.name.rsplit("::").next().unwrap_or(&function.name)
             } else {
                 &function.name
             };
-            if index == self.function
-                && let Some(row) = self.inline_symbol_row(AddSymbol::Function, &function.name, cx)
-            {
-                function_rows.push(row.into_any_element());
-                continue;
-            }
-            let row = item(
-                ("outline-function", index),
-                "ƒ",
-                display.to_owned(),
-                usize::from(owner.is_some()),
-                index == self.function
-                    && self.panel.outline.is_none()
-                    && self.selected.is_none_or(|id| {
-                        self.graph
-                            .nodes
-                            .get(&id)
-                            .is_some_and(|n| n.kind.is_signature_node())
-                    }),
-                0x84c7ec,
-            )
-            .on_click(cx.listener(
-                move |editor, event: &gpui::ClickEvent, window, cx| {
-                    let result = if editor.function == index
-                        && editor.document.as_ref().is_some_and(|d| d.path == path)
-                    {
-                        editor.select_outline_properties();
-                        editor.panel.outline = None;
-                        Ok(())
-                    } else {
-                        editor.open_source(&path, Some(index))
-                    };
-                    if result.is_ok() && editor.function == index {
-                        editor.selected = None;
-                        editor.outline_clicked(event.click_count(), window, cx);
-                    }
-                    editor.report(result);
-                    cx.notify();
-                },
-            ));
-            let row = match caller.and_then(|caller| function.call_from(caller)) {
-                Some(call) => symbol_row(row, Symbol::Call(call)),
-                None => row,
+            let display = if is_handler {
+                format!("handler · {display}")
+            } else {
+                display.to_owned()
             };
-            function_rows.push(
-                self.context_row(row, super::outline::ContextTarget::Function(index), cx)
-                    .into_any_element(),
-            );
+            let call = caller.and_then(|caller| function.call_from(caller));
+            rows.push(self.function_outline_row(
+                index,
+                display,
+                usize::from(owner.is_some()),
+                path.clone(),
+                call,
+                cx,
+            ));
         }
         for (&id, node) in &self.graph.nodes {
             let Some(LocalBinding::Named {
@@ -313,15 +457,78 @@ impl Editor {
         }
         for (index, definition) in document.functions.types.iter().enumerate() {
             let key = definition.name.clone();
-            if !matches(&key) && !matches(definition.kind().label()) {
+            let display_type = definition.display_name();
+            let type_matches = matches(&key) || matches(definition.kind().label());
+            let show_all_children = query.is_empty() || type_matches;
+            let fields: Vec<_> = type_fields(definition)
+                .into_iter()
+                .filter(|(name, ty)| show_all_children || matches(name) || matches(ty))
+                .collect();
+            let methods: Vec<_> = document
+                .functions
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, function)| grouped_type_method(function, definition))
+                .collect();
+            let methods: Vec<_> = methods
+                .into_iter()
+                .filter(|(_, function)| {
+                    let label = type_member_label(function, &document.source, &display_type);
+                    show_all_children
+                        || matches(&function.name)
+                        || matches(&label)
+                        || function
+                            .implementation_trait
+                            .as_deref()
+                            .is_some_and(matches)
+                })
+                .collect();
+            let trait_implementations: Vec<_> = document
+                .functions
+                .trait_implementations
+                .iter()
+                .enumerate()
+                .filter(|(_, implementation)| implementation.owner == definition.name)
+                .collect();
+            let constants = document.functions.impl_constants.iter().filter(|(owner, _, label)|
+                owner == &definition.name && (show_all_children || matches(label))).collect::<Vec<_>>();
+            let trait_implementation_matches =
+                trait_implementations.iter().any(|(_, implementation)| {
+                    show_all_children
+                        || matches(&implementation.trait_path)
+                        || trait_impls::resolve_trait(implementation, &document.functions.traits)
+                            .is_some_and(|trait_definition| {
+                                document.functions.items.iter().any(|function| {
+                                    function.is_trait_declaration()
+                                        && function.owner.as_deref()
+                                            == Some(trait_definition.name.as_str())
+                                        && matches(
+                                            function
+                                                .name
+                                                .rsplit("::")
+                                                .next()
+                                                .unwrap_or(&function.name),
+                                        )
+                                })
+                            })
+                });
+            if !type_matches
+                && constants.is_empty()
+                && fields.is_empty()
+                && methods.is_empty()
+                && !trait_implementation_matches
+            {
                 continue;
             }
+            n_types += 1;
             if let Some(row) = self.inline_symbol_row(AddSymbol::Type(definition.kind()), &key, cx)
             {
                 type_rows.push(row.into_any_element());
                 continue;
             }
             let context_key = key.clone();
+            let select_key = key.clone();
             let row = item(
                 ("outline-type", index),
                 "T",
@@ -331,7 +538,7 @@ impl Editor {
                 0xbda6e4,
             )
             .on_click(cx.listener(move |editor, event: &gpui::ClickEvent, w, cx| {
-                let result = editor.select_outline_type(&key, cx);
+                let result = editor.select_outline_type(&select_key, cx);
                 if result.is_ok() {
                     editor.outline_clicked(event.click_count(), w, cx);
                 }
@@ -375,6 +582,297 @@ impl Editor {
                     ));
             }
             type_rows.push(type_line.into_any_element());
+
+            if !fields.is_empty() {
+                type_rows.push(outline_group_header("Fields".into(), 1));
+                for (field_index, (name, rust_type)) in fields.into_iter().enumerate() {
+                    let field_key = key.clone();
+                    let row = item(
+                        format!("outline-type-field:{index}:{field_index}"),
+                        "◆",
+                        format!("{name} : {rust_type}"),
+                        2,
+                        false,
+                        0x9fb9da,
+                    )
+                    .on_click(cx.listener(
+                        move |editor, event: &gpui::ClickEvent, w, cx| {
+                            let result = editor.select_outline_type(&field_key, cx);
+                            if result.is_ok() {
+                                editor.outline_clicked(event.click_count(), w, cx);
+                            }
+                            editor.report(result);
+                            cx.notify();
+                        },
+                    ));
+                    type_rows.push(row.into_any_element());
+                }
+            }
+
+            let inherent=constants.iter().filter(|(_,tr,_)|tr.is_none()).collect::<Vec<_>>();
+            if !inherent.is_empty(){
+                type_rows.push(outline_group_header("Associated constants".into(),1));
+                for (_,_,label) in inherent {type_rows.push(outline_group_header(label.clone(),2));}
+            }
+            let mut inherent_methods = Vec::new();
+            let mut associated_functions = Vec::new();
+            for (method_index, function) in methods {
+                if function.implementation_trait.is_some() {
+                    continue;
+                } else if receiver_parameter(function, &document.source).is_some() {
+                    inherent_methods.push((method_index, function));
+                } else {
+                    associated_functions.push((method_index, function));
+                }
+            }
+            if !inherent_methods.is_empty() {
+                type_rows.push(outline_group_header("Methods".into(), 1));
+                for (method_index, function) in inherent_methods {
+                    let label = type_member_label(function, &document.source, &display_type);
+                    let call = caller.and_then(|caller| function.call_from(caller));
+                    type_rows.push(self.function_outline_row(
+                        method_index,
+                        label,
+                        2,
+                        path.clone(),
+                        call,
+                        cx,
+                    ));
+                }
+            }
+            if !associated_functions.is_empty() {
+                type_rows.push(outline_group_header("Associated functions".into(), 1));
+                for (method_index, function) in associated_functions {
+                    let label = type_member_label(function, &document.source, &display_type);
+                    let call = caller.and_then(|caller| function.call_from(caller));
+                    type_rows.push(self.function_outline_row(
+                        method_index,
+                        label,
+                        2,
+                        path.clone(),
+                        call,
+                        cx,
+                    ));
+                }
+            }
+            for (implementation_index, implementation) in &trait_implementations {
+                let implementation_index = *implementation_index;
+                let implementation_methods: Vec<_> = document
+                    .functions
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, function)| {
+                        implementation.range.contains(&function.item_range.start)
+                            && function.owner.as_deref() == Some(definition.name.as_str())
+                            && function.implementation_trait.is_some()
+                            && (show_all_children
+                                || matches(&function.name)
+                                || matches(&implementation.trait_path)
+                                || matches(&type_member_label(
+                                    function,
+                                    &document.source,
+                                    &display_type,
+                                )))
+                    })
+                    .collect();
+                let first_method = implementation_methods.first().map(|(index, _)| *index);
+                let header = item(
+                    ("outline-trait-impl", implementation_index),
+                    "◇",
+                    format!("impl {} for {}", implementation.trait_path, display_type),
+                    1,
+                    false,
+                    0xbda6e4,
+                );
+                let header = if let Some(method_index) = first_method {
+                    let path = path.clone();
+                    header.on_click(cx.listener(move |editor, _, _, cx| {
+                        let result = editor.open_source(&path, Some(method_index));
+                        editor.report(result);
+                        cx.notify();
+                    }))
+                } else {
+                    header.cursor_default()
+                };
+                type_rows.push(header.into_any_element());
+                for (_,_,label) in constants.iter().filter(|(_,tr,_)|tr.as_ref()==Some(&implementation.trait_path)){
+                    type_rows.push(outline_group_header(label.clone(),2));
+                }
+
+                for (method_index, function) in &implementation_methods {
+                    let label = format!(
+                        "{} · implemented",
+                        type_member_label(function, &document.source, &display_type)
+                    );
+                    let call = caller.and_then(|caller| function.call_from(caller));
+                    type_rows.push(self.function_outline_row(
+                        *method_index,
+                        label,
+                        2,
+                        path.clone(),
+                        call,
+                        cx,
+                    ));
+                }
+
+                if let Some(trait_definition) =
+                    trait_impls::resolve_trait(implementation, &document.functions.traits)
+                {
+                    let declared_methods: Vec<_> = document
+                        .functions
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, function)| {
+                            function.is_trait_declaration()
+                                && function.owner.as_deref() == Some(trait_definition.name.as_str())
+                        })
+                        .collect();
+                    for (trait_method_index, function) in declared_methods {
+                        let method_name =
+                            function.name.rsplit("::").next().unwrap_or(&function.name);
+                        if implementation.methods.contains(method_name)
+                            || (!show_all_children
+                                && !matches(method_name)
+                                && !matches(&implementation.trait_path))
+                        {
+                            continue;
+                        }
+                        let has_default = function.body_range().is_some();
+                        let status = if has_default {
+                            "default available"
+                        } else {
+                            "required"
+                        };
+                        let label = format!("{method_name} · {status}");
+                        let trait_row = item(
+                            format!(
+                                "outline-trait-method:{implementation_index}:{trait_method_index}"
+                            ),
+                            if has_default { "◇" } else { "!" },
+                            label,
+                            2,
+                            false,
+                            if has_default { 0x9acf77 } else { 0xe59a74 },
+                        );
+                        let button_label = if has_default { "Override" } else { "Implement" };
+                        let add = button(
+                            format!("outline-add-trait-method:{implementation_index}:{trait_method_index}"),
+                            button_label,
+                        )
+                        .min_h(px(22.))
+                        .px_2()
+                        .on_click(cx.listener(move |editor, _, _, cx| {
+                            let result = editor.add_trait_impl_method(
+                                implementation_index,
+                                trait_method_index,
+                                cx,
+                            );
+                            editor.report(result);
+                            cx.notify();
+                        }));
+                        type_rows.push(
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(div().flex_1().min_w_0().child(trait_row))
+                                .child(add)
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+        }
+        for site in &document.functions.bound_sites {
+            if (site.owner.is_some() || site.label.starts_with("trait ")) && matches(&site.label) {
+                let offset=site.range.start;
+                let label=format!("{} - Bounds",site.label);
+                type_rows.push(action(("outline-bounds",offset),label).on_click(cx.listener(move |e,_,_,cx|{
+                    e.select_outline_properties();
+                    e.panel.outline=Some(Draft::Bounds(offset));
+                    cx.notify();
+                })).into_any_element());
+                n_types+=1;
+            }
+        }
+        for (index, trait_definition) in document.functions.traits.iter().enumerate() {
+            let trait_methods: Vec<_> = document
+                .functions
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, function)| {
+                    function.is_trait_declaration()
+                        && function.owner.as_deref() == Some(trait_definition.name.as_str())
+                })
+                .filter(|(_, function)| {
+                    matches(&trait_definition.name)
+                        || matches(function.name.rsplit("::").next().unwrap_or(&function.name))
+                        || matches(if function.body_range().is_some() {
+                            "default"
+                        } else {
+                            "required"
+                        })
+                })
+                .collect();
+            let show_all = query.is_empty() || matches(&trait_definition.name);
+            let associated = trait_definition.associated_items.iter()
+                .filter(|label| show_all || matches(label)).collect::<Vec<_>>();
+            if show_all || !associated.is_empty() || !trait_methods.is_empty() {
+                n_types += 1;
+                let key = trait_definition.name.clone();
+                if let Some(row) = self.inline_symbol_row(AddSymbol::Trait, &key, cx) {
+                    type_rows.push(row.into_any_element());
+                } else {
+                    let selected = matches!(&self.panel.outline, Some(Draft::Trait {key: selected, ..}) if selected == &key);
+                    let name = key.clone();
+                    let row = item(("outline-trait", index), "T", format!("trait {key}"), 0, selected, 0xbda6e4)
+                        .on_click(cx.listener(move |editor, _, _, cx| {
+                            let result = editor.select_trait(&name, cx);
+                            editor.report(result);
+                            cx.notify();
+                        }));
+                    type_rows.push(self.context_row(row, ContextTarget::Member { key, kind: AddSymbol::Trait }, cx).into_any_element());
+                }
+                for label in associated {
+                    type_rows.push(outline_group_header(label.clone(), 1));
+                }
+                for (method_index, function) in trait_methods {
+                    let status = if function.body_range().is_some() {
+                        "default implementation"
+                    } else {
+                        "required"
+                    };
+                    let label = format!(
+                        "{} · {status}",
+                        function.name.rsplit("::").next().unwrap_or(&function.name)
+                    );
+                    if function.body_range().is_some() {
+                        type_rows.push(self.function_outline_row(
+                            method_index,
+                            label,
+                            1,
+                            path.clone(),
+                            None,
+                            cx,
+                        ));
+                    } else {
+                        type_rows.push(
+                            item(
+                                ("outline-required-trait-method", method_index),
+                                "ƒ",
+                                label,
+                                1,
+                                false,
+                                0xe59a74,
+                            )
+                            .cursor_default()
+                            .into_any_element(),
+                        );
+                    }
+                }
+            }
         }
         for (index, member) in document.functions.members.iter().enumerate() {
             if !matches(&member.name) {
@@ -460,8 +958,9 @@ impl Editor {
                 function_rows,
                 Some(AddSymbol::Function),
             ),
+            ("Event handlers", n_handlers, handler_rows, None),
             ("Macros", macros.len(), macros, Some(AddSymbol::Macro)),
-            ("Types", type_rows.len(), type_rows, None),
+            ("Types", n_types, type_rows, None),
             ("Constants & statics", values.len(), values, None),
             ("Fields", field_rows.len(), field_rows, None),
             (
@@ -600,6 +1099,114 @@ impl Editor {
         body
     }
 
+    fn event_graph_outline(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = div()
+            .key_context("OutlineSymbols")
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .bg(rgb(0x191a1c));
+        let heading = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .bg(rgb(0x212224))
+            .child(label("Entry Points"))
+            .child(div().flex_1())
+            .child(
+                button(("outline-event-symbols", 0usize), "Symbols")
+                    .bg(rgb(0x333537))
+                    .min_h(px(23.))
+                    .px_2()
+                    .on_click(cx.listener(|editor, _, _, cx| {
+                        editor.sidebar.event_graph = false;
+                        cx.notify();
+                    })),
+            );
+        body = body.child(heading);
+
+        let entries = self.sidebar.event_entries.clone();
+        let mut entry_id = 0usize;
+        for (group, mark, tint) in [
+            ("User events", "⚡", 0xd7ad75),
+            ("CLI commands", "▶", 0x9acf77),
+            ("HTTP routes", "↗", 0x84c7ec),
+            ("Queue handlers", "⇢", 0xd7ad75),
+        ] {
+            let group_entries: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry.group == group)
+                .cloned()
+                .collect();
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(25.))
+                    .px_2()
+                    .bg(rgb(0x303133))
+                    .border_t_1()
+                    .border_color(rgb(0x171819))
+                    .text_size(px(10.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xaab4be))
+                    .child(group.to_uppercase())
+                    .child(
+                        div()
+                            .ml_1()
+                            .text_color(rgb(0xa6a9ae))
+                            .child(format!("({})", group_entries.len())),
+                    ),
+            );
+            for entry in group_entries {
+                let row = item(
+                    ("event-entry", entry_id),
+                    mark,
+                    entry.title.clone(),
+                    0,
+                    false,
+                    tint,
+                );
+                let row = if let Some((path, function)) = entry.destination.clone() {
+                    row.on_click(cx.listener(move |editor, _, _, cx| {
+                        let result = editor.open_source(&path, Some(function));
+                        editor.report(result);
+                        cx.notify();
+                    }))
+                } else {
+                    row.cursor_default()
+                        .text_color(rgb(0x777b80))
+                        .hover(|style| style.bg(rgb(0x1b2026)))
+                };
+                body = body.child(row);
+                entry_id += 1;
+                if !entry.detail.is_empty() {
+                    body = body.child(
+                        div()
+                            .pl(px(38.))
+                            .pr_1()
+                            .pb_1()
+                            .text_size(px(10.))
+                            .text_color(rgb(0x92979d))
+                            .child(entry.detail),
+                    );
+                }
+            }
+        }
+        if entries.is_empty() {
+            body = body.child(
+                div()
+                    .p_2()
+                    .text_size(px(11.))
+                    .text_color(rgb(0x92979d))
+                    .child("No application entry points were found."),
+            );
+        }
+        body
+    }
+
     fn outline_trigger(
         &self,
         kind: OutlineMenu,
@@ -711,6 +1318,7 @@ impl Editor {
             ("Macro", AddSymbol::Macro),
             ("Structure", AddSymbol::Type(TypeKind::Structure)),
             ("Enum", AddSymbol::Type(TypeKind::Enum)),
+            ("Trait", AddSymbol::Trait),
             ("Type alias", AddSymbol::Type(TypeKind::Alias)),
             ("Local variable", AddSymbol::Local),
             ("Constant", AddSymbol::Constant),
@@ -721,7 +1329,7 @@ impl Editor {
         {
             if kind == OutlineMenu::Values
                 && !matches!(action, AddSymbol::Constant | AddSymbol::Static)
-                || kind == OutlineMenu::Types && !matches!(action, AddSymbol::Type(_))
+                || kind == OutlineMenu::Types && !matches!(action, AddSymbol::Type(_) | AddSymbol::Trait)
                 || !has_body && matches!(action, AddSymbol::Local)
             {
                 continue;
@@ -730,6 +1338,20 @@ impl Editor {
                 menu_item(("add-symbol", i), title)
                     .on_click(cx.listener(move |e, _, w, cx| e.add_symbol(action, w, cx))),
             );
+        }
+        if matches!(kind, OutlineMenu::Types | OutlineMenu::Add) {
+            menu = menu.child(menu_item(("paste-impl", 0), "Paste struct + impl").on_click(cx.listener(|editor, _, _, cx| {
+                editor.sidebar.outline_menu = None;
+                let result = editor.paste_implementation(cx);
+                editor.report(result);
+                cx.notify();
+            })));
+            menu = menu.child(menu_item(("paste-trait", 0), "Paste trait").on_click(cx.listener(|editor, _, _, cx| {
+                editor.sidebar.outline_menu = None;
+                let result = editor.paste_trait(cx);
+                editor.report(result);
+                cx.notify();
+            })));
         }
         menu
     }
@@ -814,14 +1436,21 @@ impl Editor {
                 parameters,
                 rows,
             } => {
-                let (title, collection) = match settings.body {
-                    TypeBody::Enum { .. } => ("Enum", "Variants"),
-                    TypeBody::Structure { .. } => ("Structure", "Fields"),
-                    TypeBody::Alias { .. } => ("Type Alias", "Alias"),
+                let title = match settings.body {
+                    TypeBody::Enum { .. } => "Enum",
+                    TypeBody::Structure { .. } => "Structure",
+                    TypeBody::Alias { .. } => "Type Alias",
                 };
                 let header = form.group(title);
                 self.rename_property(header, "Name", key.clone());
+                if let Some(picker)=self.implementation_picker(key,cx){
+                    header.row("Implement trait",picker);
+                }
                 if let TypeBody::Structure { derive_default, .. } = &settings.body {
+                    header.value(
+                        "Initialization",
+                        "Make nodes initialize fields separately for each instance. Derive Default only when the Rust trait is useful for this type.",
+                    );
                     header.row(
                         "Derive Default",
                         super::inspector::checkbox("derive-default", *derive_default).on_click(
@@ -839,8 +1468,14 @@ impl Editor {
                         ),
                     );
                 }
+                let (title, collection) = match settings.body {
+                    TypeBody::Enum { .. } => ("Enum", "Variants"),
+                    TypeBody::Structure { .. } => ("Structure", "Fields"),
+                    TypeBody::Alias { .. } => ("Type Alias", "Alias"),
+                };
                 self.parameter_group(&mut form, key, parameters, cx);
-                self.lifetime_fix_rows(&mut form,cx);
+                self.lifetime_fix_rows(&mut form, cx);
+                let _ = &title;
                 let group = form.group(collection);
                 let scope = symbol_scope(key);
                 for (index, (name, ty)) in rows.iter().enumerate() {
@@ -1012,6 +1647,8 @@ impl Editor {
                 self.rename_property(form.group(kind.label()), "Name", key.clone());
                 self.parameter_group(&mut form, key, parameters, cx);
             }
+            Draft::Trait { key, fields } => self.trait_form(&mut form, key, fields, cx),
+            Draft::Bounds(offset) => self.declaration_bounds(&mut form,*offset,cx),
             Draft::Member(fields) => {
                 self.member_form(&mut form, fields, cx);
             }
@@ -1022,7 +1659,8 @@ impl Editor {
     fn apply_outline(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let draft = self.panel.outline.as_ref().context("Select a symbol")?;
         match draft {
-            Draft::TypeName { .. } => return Ok(()),
+            Draft::Trait { .. } => return self.commit_trait_form(false, cx),
+            Draft::TypeName { .. } | Draft::Bounds(_) => return Ok(()),
             Draft::Type {
                 key,
                 settings,
@@ -1097,7 +1735,7 @@ impl Editor {
         self.write_outline_source(source, super::Document::save_source)
     }
 
-    fn write_outline_source(
+    pub(super) fn write_outline_source(
         &mut self,
         source: String,
         save: fn(&mut super::Document, &str) -> Result<()>,
@@ -1132,6 +1770,77 @@ impl Editor {
         );
         self.refresh_calls();
         self.record_change("Edit declaration", files);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+
+    #[test]
+    fn bp131_groups_type_fields_and_trait_impls_and_labels_self_receivers() -> Result<()> {
+        let source = r#"
+struct Counter { value: u64 }
+impl Counter {
+    fn get(&self) -> u64 { self.value }
+    fn increment(&mut self) { self.value += 1; }
+    fn new(value: u64) -> Self { Self { value } }
+}
+trait Snapshot { fn snapshot(&self) -> u64; }
+impl Snapshot for Counter {
+    fn snapshot(&self) -> u64 { self.value }
+}
+fn unrelated() {}
+"#;
+        let functions = Functions::parse(source)?;
+        let definition = functions
+            .types
+            .iter()
+            .find(|definition| definition.name == "Counter")
+            .context("Counter type")?;
+        assert_eq!(
+            type_fields(definition),
+            vec![("value".into(), "u64".into())]
+        );
+
+        let find = |name: &str| {
+            functions
+                .items
+                .iter()
+                .find(|function| function.name.ends_with(name))
+                .with_context(|| format!("Missing {name}"))
+        };
+        let get = find("get")?;
+        assert!(grouped_type_method(get, definition));
+        assert_eq!(receiver_parameter(get, source).as_deref(), Some("&self"));
+        assert!(type_member_label(get, source, "Counter").contains("&self : Counter"));
+
+        let increment = find("increment")?;
+        assert_eq!(
+            receiver_parameter(increment, source).as_deref(),
+            Some("&mut self")
+        );
+        assert_eq!(find("new")?.implementation_trait, None);
+        let snapshot = functions
+            .items
+            .iter()
+            .find(|function| {
+                function.name.ends_with("snapshot") && function.implementation_trait.is_some()
+            })
+            .context("Snapshot implementation")?;
+        assert_eq!(snapshot.owner.as_deref(), Some("Counter"));
+        assert_eq!(snapshot.implementation_trait.as_deref(), Some("Snapshot"));
+        assert_eq!(find("unrelated")?.owner, None);
+
+        let handler_functions = Functions::parse("async fn status() {}\n")?;
+        let handler = handler_functions.items.first().context("status handler")?;
+        assert!(is_event_handler(handler, &["api::status".into()]));
+        assert!(!is_event_handler(
+            handler,
+            &["api::status".into(), "admin::status".into()]
+        ));
         Ok(())
     }
 }

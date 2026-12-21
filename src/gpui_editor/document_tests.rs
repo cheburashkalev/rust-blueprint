@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
+use crate::graph::{Kind, Node};
 
 #[test]
 fn bp00_examples_reopen_every_saved_function_and_preserve_source() -> Result<()> {
@@ -51,6 +52,102 @@ fn bp00_examples_reopen_every_saved_function_and_preserve_source() -> Result<()>
 }
 
 #[test]
+fn user_event_signatures_require_safe_synchronous_static_payloads() -> Result<()> {
+    for (source, expected_valid) in [
+        ("fn event(value: u32) {}", true),
+        ("fn event(value: &'static str) {}", true),
+        ("async fn event(value: u32) {}", false),
+        ("unsafe fn event(value: u32) {}", false),
+        ("fn event(value: &str) {}", false),
+        ("fn event<T>(value: T) {}", false),
+        ("fn event(mut value: u32) {}", false),
+        ("fn event((left, right): (u32, u32)) {}", false),
+    ] {
+        let functions = crate::project::reverse::Functions::parse(source)?;
+        let function = functions.items.first().context("event function")?;
+        assert_eq!(
+            Document::validate_user_event(function, source).is_ok(),
+            expected_valid,
+            "unexpected validation result for {source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn await_is_validated_against_the_owning_async_context() -> Result<()> {
+    let graph_for = |statement: &str| -> Result<Graph> {
+        let mut graph = Graph::empty();
+        let statement_id = graph.place(Node::new(Kind::RustStatement), [240., 80.])?;
+        graph
+            .nodes
+            .get_mut(&statement_id)
+            .context("statement")?
+            .value = statement.into();
+        graph.connect(crate::graph::Link {
+            from: crate::graph::Pin {
+                node: NodeId(0),
+                slot: 0,
+            },
+            to: crate::graph::Pin {
+                node: statement_id,
+                slot: 0,
+            },
+        })?;
+        Ok(graph)
+    };
+    for (source, statement, expected_valid) in [
+        ("fn sync() {}", "future.await;", false),
+        ("async fn asynchronous() {}", "future.await;", true),
+        (
+            "fn nested_async_block() {}",
+            "let _future = async { future.await };",
+            true,
+        ),
+        (
+            "async fn nested_sync_closure() {}",
+            "let _closure = || future.await;",
+            false,
+        ),
+        (
+            "fn nested_async_closure() {}",
+            "let _closure = async || future.await;",
+            true,
+        ),
+        (
+            "async fn nested_sync_trait_method() {}",
+            "trait Local { fn method() { future.await; } }",
+            false,
+        ),
+        (
+            "async fn nested_async_trait_method() {}",
+            "trait Local { async fn method() { future.await; } }",
+            true,
+        ),
+        (
+            "async fn nested_const_initializer() {}",
+            "const VALUE: () = { future.await; };",
+            false,
+        ),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("await.rs");
+        fs::write(&path, source)?;
+        let document = Document::open(&path)?;
+        let result = document.preview(0, &graph_for(statement)?);
+        assert_eq!(
+            result.is_ok(),
+            expected_valid,
+            "unexpected `.await` validation result for {source}: {result:?}"
+        );
+        if !expected_valid {
+            assert!(format!("{:#}", result.unwrap_err()).contains("async"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn moving_a_node_and_camera_does_not_replace_the_rust_file() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("main.rs");
@@ -66,11 +163,19 @@ fn moving_a_node_and_camera_does_not_replace_the_rust_file() -> Result<()> {
     let mut graph = doc.select_graph(0)?;
     let (&id, node) = graph.nodes.iter_mut().next().context("missing entry")?;
     node.position = [333., 127.];
-    graph.set_route(graph.links[0],vec![[155.,310.]])?;
+    graph.set_route(graph.links[0], vec![[155., 310.]])?;
     graph.notes.insert(id, "Only visible on the canvas".into());
-    graph.bookmarks.push(crate::graph::CameraBookmark{title:"Entry".into(),pan:[15.,17.],zoom:0.75,node:Some(id),frame:None,anchor:Some([333.,127.]),parents:vec![1]});
+    graph.bookmarks.push(crate::graph::CameraBookmark {
+        title: "Entry".into(),
+        pan: [15., 17.],
+        zoom: 0.75,
+        node: Some(id),
+        frame: None,
+        anchor: Some([333., 127.]),
+        parents: vec![1],
+    });
     graph.frames.push(crate::graph::CommentFrame {
-        key:1,
+        key: 1,
         title: "Parsing".into(),
         note: "Check UTF-8".into(),
         color: 0x365c81,

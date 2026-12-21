@@ -3,12 +3,15 @@ use std::{cell::RefCell, collections::BTreeMap, fmt::Write, ops::Range};
 use anyhow::{Context, Result};
 use syn::parse::Parser;
 
-use crate::graph::{Graph, Kind, LocalBinding, LoopKind, Node, NodeId, Pin, RustAction};
+use crate::graph::{
+    CallEvaluation, EventReentryPolicy, Graph, Kind, LocalBinding, LoopKind, Node, NodeId, Pin,
+    RustAction, Signal,
+};
 
 mod api_nodes;
 mod json_ops;
 mod values;
-pub use values::Values;
+pub use values::{Values, is_variable_read};
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct NodeSpans(Vec<(Range<usize>, NodeId)>);
@@ -79,6 +82,141 @@ pub struct Compilation {
     pub nodes: NodeSpans,
 }
 
+/// Return the Rust expression used by the debugger to inspect a graph output pin.
+/// A `RustFunctionResult` may be returned for a trace-only watch that instruments
+/// the original evaluation site; callers must never send it to DAP `evaluate`.
+pub fn debug_pin_expression(graph: &Graph, pin: Pin) -> Result<Option<String>> {
+    let Some(node) = graph.nodes.get(&pin.node) else {
+        return Ok(None);
+    };
+    let per_use_result = node.call_evaluation() == Some(CallEvaluation::PerUse)
+        && node.kind == Kind::RustFunctionResult
+        && (node.function.is_some() || node.syntax.is_some());
+    if node
+        .pin(pin.slot, true)
+        .is_none_or(|(_, signal)| signal == Signal::Flow)
+        || node.call_evaluation() == Some(CallEvaluation::PerUse) && !per_use_result
+    {
+        return Ok(None);
+    }
+    let inputs = graph
+        .links
+        .iter()
+        .map(|link| (link.to, link.from))
+        .collect();
+    let spans = RefCell::default();
+    let values = Values::new(graph, &inputs, None, None, &spans);
+    // Imported local reads refer to their Rust binding, not a generated vN temporary.
+    let expression = if values::is_variable_read(node)
+        || matches!(
+            node.kind,
+            Kind::Literal | Kind::Integer | Kind::Text | Kind::Boolean | Kind::Unit
+        ) {
+        values.inline_value(pin)?
+    } else {
+        values.reference(pin)?
+    };
+    let Ok(parsed) = syn::parse_str::<syn::Expr>(&expression) else {
+        return Ok(None);
+    };
+    if !per_use_result && debug_expression_has_calls(&parsed) {
+        return Ok(None);
+    }
+    Ok(Some(expression))
+}
+
+/// Recover inline arithmetic for a hover when no generated temporary exists.
+/// Keep saved watches and materialized values on their original bindings.
+pub fn debug_inline_offset(graph: &Graph, pin: Pin, output: bool) -> Option<String> {
+    use crate::graph::Operator;
+    let source = if output {
+        pin
+    } else {
+        graph.links.iter().find(|link| link.to == pin)?.from
+    };
+    let node = graph.nodes.get(&source.node)?;
+    if source.slot != 0
+        || !matches!(
+            node.kind,
+            Kind::Operator(Operator::Add | Operator::Subtract | Operator::Multiply)
+        )
+    {
+        return None;
+    }
+    // Count each occurrence before inlining. A shared subgraph can expand
+    // exponentially even if the graph has no cycles.
+    let mut pending = vec![source.node];
+    let mut remaining = 32usize;
+    while let Some(id) = pending.pop() {
+        remaining = remaining.checked_sub(1)?;
+        for link in graph.links.iter().filter(|link| link.to.node == id) {
+            if pending.len() >= remaining {
+                return None;
+            }
+            pending.push(link.from.node);
+        }
+    }
+    let inputs = graph
+        .links
+        .iter()
+        .map(|link| (link.to, link.from))
+        .collect();
+    let spans = RefCell::default();
+    Values::new(graph, &inputs, None, None, &spans)
+        .inline_value(source)
+        .ok()
+}
+
+fn debug_expression_has_calls(expression: &syn::Expr) -> bool {
+    struct Calls(bool);
+    impl<'ast> syn::visit::Visit<'ast> for Calls {
+        fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
+            self.0 = true;
+            syn::visit::visit_expr_call(self, expression);
+        }
+
+        fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+            self.0 = true;
+            syn::visit::visit_expr_method_call(self, expression);
+        }
+
+        fn visit_expr_macro(&mut self, _: &'ast syn::ExprMacro) {
+            self.0 = true;
+        }
+    }
+
+    let mut calls = Calls(false);
+    syn::visit::Visit::visit_expr(&mut calls, expression);
+    calls.0
+}
+
+/// Return a non-side-effecting expression for an input pin's current value.
+pub fn debug_input_expression(graph: &Graph, pin: Pin) -> Result<Option<String>> {
+    if let Some(link) = graph.links.iter().find(|link| link.to == pin) {
+        return debug_pin_expression(graph, link.from);
+    }
+    let Some(source) = graph
+        .nodes
+        .get(&pin.node)
+        .and_then(|node| node.input_defaults.get(&pin.slot))
+    else {
+        return Ok(None);
+    };
+    let Ok(expression) = syn::parse_str::<syn::Expr>(source) else {
+        return Ok(None);
+    };
+    fn literal(expression: &syn::Expr) -> bool {
+        match expression {
+            syn::Expr::Lit(_) => true,
+            syn::Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {
+                matches!(&*unary.expr, syn::Expr::Lit(_))
+            }
+            _ => false,
+        }
+    }
+    Ok(literal(&expression).then(|| source.clone()))
+}
+
 pub trait CompilerExtension {
     fn program(&self, flow: &Flow<'_>, start: NodeId, code: &mut String) -> Result<()>;
     fn endpoint_tail(&self) -> &str;
@@ -90,6 +228,23 @@ pub trait CompilerExtension {
     fn value_slots(&self, node: &Node) -> usize {
         node.pin_count(false)
     }
+}
+
+/// Emits the generated service shutdown channel used by HTTP server nodes.
+/// The stdin listener lets the IDE request graceful shutdown on every OS; Ctrl+C
+/// remains available when the generated service is run from a terminal.
+pub(crate) fn emit_shutdown_signal(code: &mut String, indent: &str, id: NodeId) -> Result<String> {
+    let sender = format!("__rust_blueprint_stop_sender_{}", id.0);
+    let receiver = format!("__rust_blueprint_stop_receiver_{}", id.0);
+    writeln!(
+        code,
+        "{indent}let ({sender}, {receiver}) = tokio::sync::oneshot::channel::<()>();"
+    )?;
+    writeln!(
+        code,
+        "{indent}std::thread::spawn(move || {{\n{indent}    let stdin = std::io::stdin();\n{indent}    let mut input = stdin.lock();\n{indent}    loop {{\n{indent}        let mut line = String::new();\n{indent}        match std::io::BufRead::read_line(&mut input, &mut line) {{\n{indent}            Ok(0) | Err(_) => std::thread::park(),\n{indent}            Ok(_) if line.trim_end_matches(|character| matches!(character, '\\r' | '\\n')) == \"RUST_BLUEPRINT_STOP\" => {{ let _ = {sender}.send(()); break; }}\n{indent}            Ok(_) => {{}}\n{indent}        }}\n{indent}    }}\n{indent}}});"
+    )?;
+    Ok(receiver)
 }
 
 pub struct Statement<'a, 'g> {
@@ -119,6 +274,10 @@ pub fn generate_mapped(
     graph: &Graph,
     extension: Option<&dyn CompilerExtension>,
 ) -> Result<Compilation> {
+    anyhow::ensure!(
+        graph.user_event.is_none(),
+        "User event functions require their Rust signature and cannot compile as a standalone entry point"
+    );
     let (flow, start) = program_flow(graph, extension)?;
     let mut code = module_source(graph)?;
     if let Some(extension) = extension {
@@ -156,10 +315,164 @@ pub fn generate_body_mapped(graph: &Graph) -> Result<Compilation> {
     let (flow, start) = program_flow(graph, None)?;
     let mut code = String::new();
     flow.emit(start, None, &mut code)?;
-    Ok(Compilation {
+    let mut nodes = flow.nodes.into_inner();
+    if graph.user_event.is_some() {
+        let (wrapped, body_start) = user_event_body(graph, start, &code)?;
+        code = wrapped;
+        nodes.shift(body_start);
+    }
+    Ok(Compilation { code, nodes })
+}
+
+fn user_event_body(graph: &Graph, start: NodeId, body: &str) -> Result<(String, usize)> {
+    let event = graph
+        .user_event
+        .as_ref()
+        .context("Missing user event settings")?;
+    let start = graph.nodes.get(&start).context("Missing Start node")?;
+    let mut names = Vec::new();
+    let mut types = Vec::new();
+    for input in &start.entry_inputs {
+        syn::parse_str::<syn::Ident>(&input.name)
+            .with_context(|| format!("Invalid user event parameter name `{}`", input.name))?;
+        syn::parse_str::<syn::Type>(&input.rust_type)
+            .with_context(|| format!("Invalid type for user event parameter `{}`", input.name))?;
+        names.push(input.name.as_str());
+        types.push(input.rust_type.as_str());
+    }
+    let payload_type = match types.as_slice() {
+        [] => "()".to_owned(),
+        [ty] => format!("({ty},)"),
+        _ => format!("({},)", types.join(", ")),
+    };
+    let payload = match names.as_slice() {
+        [] => "()".to_owned(),
+        [name] => format!("({name},)"),
+        _ => format!("({},)", names.join(", ")),
+    };
+    let unpack = match names.as_slice() {
+        [] => "()".to_owned(),
+        [name] => format!("({name},)"),
+        _ => format!("({},)", names.join(", ")),
+    };
+    let mut code = String::new();
+    let mut suffix = 0usize;
+    let [
+        dispatch_name,
+        queue_name,
+        active_name,
+        enqueue_name,
+        payload_name,
+        guard_type,
+        guard_name,
+    ] = loop {
+        let candidates = [
+            format!("__rust_blueprint_dispatch_event_{suffix}"),
+            format!("__RUST_BLUEPRINT_EVENT_QUEUE_{suffix}"),
+            format!("__RUST_BLUEPRINT_EVENT_ACTIVE_{suffix}"),
+            format!("__rust_blueprint_enqueue_event_{suffix}"),
+            format!("__rust_blueprint_event_payload_{suffix}"),
+            format!("__RustBlueprintEventGuard_{suffix}"),
+            format!("__rust_blueprint_event_guard_{suffix}"),
+        ];
+        if candidates.iter().all(|candidate| {
+            !body.contains(candidate)
+                && !names.contains(&candidate.as_str())
+                && !types.iter().any(|ty| ty.contains(candidate))
+        }) {
+            break candidates;
+        }
+        suffix += 1;
+    };
+    writeln!(
         code,
-        nodes: flow.nodes.into_inner(),
-    })
+        "fn {dispatch_name}({}) {{",
+        names
+            .iter()
+            .zip(&types)
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )?;
+    let body_start = code.len();
+    code.push_str(body);
+    if !body.ends_with('\n') {
+        code.push('\n');
+    }
+    code.push_str("}\n");
+    code.push_str(
+        "std::thread_local! {\n\
+             static __RUST_BLUEPRINT_EVENT_QUEUE: std::cell::RefCell<std::collections::VecDeque<Box<dyn std::any::Any>>> = std::cell::RefCell::new(std::collections::VecDeque::new());\n\
+             static __RUST_BLUEPRINT_EVENT_ACTIVE: std::cell::Cell<bool> = std::cell::Cell::new(false);\n\
+         }\n",
+    );
+    writeln!(
+        code,
+        "fn __rust_blueprint_enqueue_event(payload: Box<dyn std::any::Any>) {{\n\
+             __RUST_BLUEPRINT_EVENT_QUEUE.with(|queue| {{\n\
+                 let mut queue = queue.borrow_mut();\n\
+                 if queue.len() >= {} {{ panic!(\"User event queue exceeded its dispatch limit\"); }}\n\
+                 queue.push_back(payload);\n\
+             }});\n\
+         }}",
+        event.dispatch_limit
+    )?;
+    writeln!(code, "let __rust_blueprint_event_payload = {payload};")?;
+    code.push_str("if __RUST_BLUEPRINT_EVENT_ACTIVE.with(|active| active.get()) {\n");
+    match event.reentry {
+        EventReentryPolicy::Queue => {
+            code.push_str(
+                "    __rust_blueprint_enqueue_event(Box::new(__rust_blueprint_event_payload));\n    return;\n",
+            );
+        }
+        EventReentryPolicy::Ignore => code.push_str("    return;\n"),
+        EventReentryPolicy::Error => {
+            code.push_str("    panic!(\"User event was called while already dispatching\");\n")
+        }
+    }
+    code.push_str("}\n");
+    code.push_str(
+        "__rust_blueprint_enqueue_event(Box::new(__rust_blueprint_event_payload));\n\
+         __RUST_BLUEPRINT_EVENT_ACTIVE.with(|active| active.set(true));\n\
+         struct __RustBlueprintEventGuard;\n\
+         impl Drop for __RustBlueprintEventGuard {\n\
+             fn drop(&mut self) {\n\
+                 __RUST_BLUEPRINT_EVENT_QUEUE.with(|queue| queue.borrow_mut().clear());\n\
+                 __RUST_BLUEPRINT_EVENT_ACTIVE.with(|active| active.set(false));\n\
+             }\n\
+         }\n\
+         let __rust_blueprint_event_guard = __RustBlueprintEventGuard;\n",
+    );
+    writeln!(code, "for _ in 0..{} {{", event.dispatch_limit)?;
+    code.push_str(
+        "    let __rust_blueprint_event_payload = __RUST_BLUEPRINT_EVENT_QUEUE.with(|queue| queue.borrow_mut().pop_front());\n\
+             let Some(__rust_blueprint_event_payload) = __rust_blueprint_event_payload else { break; };\n\
+             let __rust_blueprint_event_payload = match __rust_blueprint_event_payload.downcast::<",
+    );
+    code.push_str(&payload_type);
+    code.push_str(
+        ">() { Ok(payload) => *payload, Err(_) => panic!(\"Invalid user event payload\") };\n",
+    );
+    writeln!(code, "    let {unpack} = __rust_blueprint_event_payload;")?;
+    writeln!(code, "    {dispatch_name}({});", names.join(", "))?;
+    code.push_str("}\n");
+    code.push_str(
+        "if __RUST_BLUEPRINT_EVENT_QUEUE.with(|queue| !queue.borrow().is_empty()) {\n\
+             panic!(\"User event exceeded its synchronous dispatch limit\");\n\
+         }\n\
+         drop(__rust_blueprint_event_guard);\n",
+    );
+    for (placeholder, replacement) in [
+        ("__RUST_BLUEPRINT_EVENT_QUEUE", queue_name),
+        ("__RUST_BLUEPRINT_EVENT_ACTIVE", active_name),
+        ("__rust_blueprint_enqueue_event", enqueue_name),
+        ("__rust_blueprint_event_payload", payload_name),
+        ("__RustBlueprintEventGuard", guard_type),
+        ("__rust_blueprint_event_guard", guard_name),
+    ] {
+        code = code.replace(placeholder, &replacement);
+    }
+    Ok((code, body_start))
 }
 
 fn program_flow<'a>(
@@ -326,6 +639,7 @@ impl Flow<'_> {
                 self.extension,
                 &self.nodes,
             );
+            emitter.statement = Some(id);
             let then = destination(id, 0);
             match node.kind {
                 Kind::Print => {
@@ -787,4 +1101,125 @@ pub fn missing_input(node: &Node, id: NodeId, slot: usize) -> String {
         .pin(slot, false)
         .unwrap_or(("?", crate::graph::Signal::Value));
     format!("Connect `{label}` on {} #{}", node.name(), id.0)
+}
+
+#[cfg(test)]
+mod debug_pin_tests {
+    use super::*;
+
+    #[test]
+    fn inline_offset_follows_operator_wires_without_changing_watch_binding() -> Result<()> {
+        use crate::graph::{Link, Operator};
+        let mut graph = Graph::empty();
+        let product = graph.add(Kind::Operator(Operator::Multiply), [0., 0.])?;
+        let sum = graph.add(Kind::Operator(Operator::Add), [0., 0.])?;
+        let target = Pin { node: sum, slot: 0 };
+        let result = Pin {
+            node: product,
+            slot: 0,
+        };
+        graph.connect(Link {
+            from: result,
+            to: target,
+        })?;
+        for (slot, name) in ["y", "width"].into_iter().enumerate() {
+            let mut node = Node::new(Kind::RustExpr);
+            node.value = name.into();
+            let id = graph.place(node, [0., 0.])?;
+            graph.connect(Link {
+                from: Pin { node: id, slot: 0 },
+                to: Pin {
+                    node: product,
+                    slot,
+                },
+            })?;
+        }
+        assert_eq!(
+            debug_inline_offset(&graph, result, true).as_deref(),
+            Some("((y) * (width))")
+        );
+        assert_eq!(
+            debug_inline_offset(&graph, target, false),
+            debug_inline_offset(&graph, result, true)
+        );
+        assert_eq!(
+            debug_input_expression(&graph, target)?,
+            Some(format!("v{}", product.0))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn debug_expressions_use_literal_values_and_materialized_node_names() -> Result<()> {
+        let mut graph = Graph::demo();
+        graph.nodes.insert(NodeId(0), Node::new(Kind::Start));
+        assert_eq!(
+            debug_pin_expression(
+                &graph,
+                Pin {
+                    node: NodeId(1),
+                    slot: 0,
+                },
+            )?,
+            Some("19_i64".into())
+        );
+        assert_eq!(
+            debug_pin_expression(
+                &graph,
+                Pin {
+                    node: NodeId(3),
+                    slot: 0,
+                },
+            )?,
+            Some("v3".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn debug_expressions_reject_execution_pins() -> Result<()> {
+        let mut graph = Graph::demo();
+        graph.nodes.insert(NodeId(0), Node::new(Kind::Start));
+        assert_eq!(
+            debug_pin_expression(
+                &graph,
+                Pin {
+                    node: NodeId(0),
+                    slot: 0,
+                },
+            )?,
+            None
+        );
+        graph
+            .nodes
+            .insert(NodeId(90), Node::new(Kind::RustFunctionResult));
+        assert_eq!(
+            debug_pin_expression(
+                &graph,
+                Pin {
+                    node: NodeId(90),
+                    slot: 0,
+                },
+            )?,
+            None,
+            "watch evaluation must not call a per-use function again"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn debug_input_expressions_follow_wires_without_re_evaluating_calls() -> Result<()> {
+        let graph = Graph::demo();
+        assert_eq!(
+            debug_input_expression(
+                &graph,
+                Pin {
+                    node: NodeId(4),
+                    slot: 1,
+                },
+            )?,
+            Some("v3".into())
+        );
+        Ok(())
+    }
 }

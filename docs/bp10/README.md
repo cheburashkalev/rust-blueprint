@@ -24,7 +24,7 @@
 
 ![Два объявления send_invoice в разных модулях](functions.png)
 
-В примере ↓ и Enter открывают вторую функцию. Выделение в My Blueprint и подпись над холстом показывают `archive::send_invoice`.
+В примере ↓ и Enter открывают вторую функцию. Выделение в Project и подпись над холстом показывают `archive::send_invoice`.
 
 ![Переход к Start в archive](jump.png)
 

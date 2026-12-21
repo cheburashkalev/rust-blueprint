@@ -299,8 +299,20 @@ impl Graph {
     }
 
     pub fn check_link(&self, link: Link) -> Result<Signal> {
-        self.check_link_with_hint(link, None)
-            .map(|(signal, _)| signal)
+        let (signal, _) = self.check_link_with_hint(link, None)?;
+        if [link.from.node, link.to.node].iter().any(|id| {
+            self.nodes
+                .get(id)
+                .and_then(|n| n.syntax.as_ref())
+                .and_then(|s| s.index_mode())
+                .is_some()
+        }) {
+            let mut links = self.links.clone();
+            links.retain(|l| l.to != link.to);
+            links.push(link);
+            self.index_labels(&links, None)?;
+        }
+        Ok(signal)
     }
 
     /// Find an output on `source` that can feed the selected input pin.
@@ -326,6 +338,17 @@ impl Graph {
     ) -> Result<(Signal, PinFit)> {
         let (output, input) = self.link_types(link)?;
         let output = output.with_inferred_type(inferred);
+        if self.nodes[&link.to.node]
+            .syntax
+            .as_ref()
+            .is_some_and(|s| s.title.starts_with("Borrow Mut Field · "))
+            && let Ok(syn::Type::Reference(r)) = syn::parse_str::<syn::Type>(output.label)
+        {
+            ensure!(
+                r.mutability.is_some(),
+                "Mutable field access requires a mutable receiver"
+            );
+        }
         let mut fit = output.fit_on(input, &self.nodes[&link.to.node], link.to.slot);
         // Handle descriptive type parameters on a generic return value.
         if fit == PinFit::Forbidden
@@ -372,7 +395,7 @@ impl Graph {
     }
 }
 
-fn primitive_number(ty: &str) -> bool {
+pub(super) fn primitive_number(ty: &str) -> bool {
     matches!(
         ty,
         "i8" | "i16"
@@ -945,6 +968,45 @@ mod tests {
         assert_eq!(planned.len(), original.links.len());
         graph.links = planned;
         graph.validate_saved()?;
+        Ok(())
+    }
+
+    #[test]
+    fn validate_rejects_a_cycle_in_a_graph_with_otherwise_valid_links() -> Result<()> {
+        let mut graph = Graph::demo();
+        let first = super::super::NodeId(3);
+        let second = graph.add(Kind::Add, [900., 200.])?;
+        graph
+            .links
+            .retain(|link| !(link.to.node == first && link.to.slot == 0));
+        graph.links.extend([
+            Link {
+                from: Pin {
+                    node: first,
+                    slot: 0,
+                },
+                to: Pin {
+                    node: second,
+                    slot: 0,
+                },
+            },
+            Link {
+                from: Pin {
+                    node: second,
+                    slot: 0,
+                },
+                to: Pin {
+                    node: first,
+                    slot: 0,
+                },
+            },
+        ]);
+
+        assert!(
+            graph
+                .validate()
+                .is_err_and(|error| error.to_string().contains("cycle"))
+        );
         Ok(())
     }
 

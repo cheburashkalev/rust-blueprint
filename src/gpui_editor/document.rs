@@ -97,6 +97,13 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 impl Document {
+    pub(super) fn template_use_graphs(&self) -> impl Iterator<Item = (&str, usize, &Graph)> {
+        self.sidecar
+            .views
+            .iter()
+            .map(|view| (view.name.as_str(), view.occurrence, &view.graph))
+    }
+
     pub(super) fn snapshot(&self) -> (String, Option<Vec<u8>>) {
         (self.source.clone(), self.sidecar_bytes.clone())
     }
@@ -125,23 +132,23 @@ impl Document {
         Ok(edits)
     }
     pub(super) fn open(path: &Path) -> Result<Self> {
-        Self::read_document(path,true)
+        Self::read_document(path, true)
     }
 
     /// Indexing must never recover a pending save or write a sidecar.
-    pub(super) fn for_search(path:&Path)->Result<Self>{
-        Self::read_document(path,false)
+    pub(super) fn for_search(path: &Path) -> Result<Self> {
+        Self::read_document(path, false)
     }
 
-    pub(super) fn search_stamp(&self)->u64{
-        use std::hash::{Hash,Hasher,DefaultHasher};
-        let mut hasher=DefaultHasher::new();
+    pub(super) fn search_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
         self.source.hash(&mut hasher);
         self.sidecar_bytes.hash(&mut hasher);
         hasher.finish()
     }
 
-    fn read_document(path:&Path,recover:bool)->Result<Self>{
+    fn read_document(path: &Path, recover: bool) -> Result<Self> {
         ensure!(
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("rs")),
@@ -149,9 +156,14 @@ impl Document {
         );
         let identity = fs::canonicalize(path)?;
         let mut read_only = if recover {
-            persistence::recover(&identity).err().map(|error|format!("Unfinished save. {error:#}"))
-        }else{
-            ensure!(!persistence::pending_path(&identity).try_exists()?,"Pending save");
+            persistence::recover(&identity)
+                .err()
+                .map(|error| format!("Unfinished save. {error:#}"))
+        } else {
+            ensure!(
+                !persistence::pending_path(&identity).try_exists()?,
+                "Pending save"
+            );
             None
         };
         let source = fs::read_to_string(&identity)?;
@@ -338,6 +350,9 @@ impl Document {
             .items
             .get(index)
             .context("Missing Rust function")?;
+        if graph.user_event.is_some() {
+            Self::validate_user_event(function, &self.source)?;
+        }
         let (mut baseline, stored_spans) = self.stored_graph(index)?;
         baseline.routes.clone_from(&graph.routes);
         baseline.folds.clone_from(&graph.folds);
@@ -363,7 +378,189 @@ impl Document {
             };
             source = function.replace_settings(source, (&original, &edited))?;
         }
+        let updated_functions = Functions::parse(&source)?;
+        let updated_function = updated_functions
+            .items
+            .get(index)
+            .context("Missing Rust function after graph update")?;
+        Self::validate_await_context(&source, updated_function)?;
         Ok((source, spans))
+    }
+
+    fn validate_await_context(
+        source: &str,
+        function: &crate::project::reverse::Function,
+    ) -> Result<()> {
+        use syn::visit::{self, Visit};
+
+        struct AwaitContext {
+            asynchronous: bool,
+            invalid: bool,
+        }
+        impl<'ast> Visit<'ast> for AwaitContext {
+            fn visit_expr_await(&mut self, node: &'ast syn::ExprAwait) {
+                self.invalid |= !self.asynchronous;
+                visit::visit_expr_await(self, node);
+            }
+
+            fn visit_expr_async(&mut self, node: &'ast syn::ExprAsync) {
+                let previous = self.asynchronous;
+                self.asynchronous = true;
+                visit::visit_expr_async(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+                let previous = self.asynchronous;
+                self.asynchronous = node.asyncness.is_some();
+                visit::visit_expr_closure(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_expr_const(&mut self, node: &'ast syn::ExprConst) {
+                let previous = self.asynchronous;
+                self.asynchronous = false;
+                visit::visit_expr_const(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+                let previous = self.asynchronous;
+                self.asynchronous = node.sig.asyncness.is_some();
+                visit::visit_item_fn(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+                let previous = self.asynchronous;
+                self.asynchronous = node.sig.asyncness.is_some();
+                visit::visit_impl_item_fn(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+                let previous = self.asynchronous;
+                self.asynchronous = node.sig.asyncness.is_some();
+                visit::visit_trait_item_fn(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+                let previous = self.asynchronous;
+                self.asynchronous = false;
+                visit::visit_item_const(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+                let previous = self.asynchronous;
+                self.asynchronous = false;
+                visit::visit_item_static(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+                let previous = self.asynchronous;
+                self.asynchronous = false;
+                visit::visit_impl_item_const(self, node);
+                self.asynchronous = previous;
+            }
+
+            fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+                let previous = self.asynchronous;
+                self.asynchronous = false;
+                visit::visit_trait_item_const(self, node);
+                self.asynchronous = previous;
+            }
+        }
+
+        let item = syn::parse_str::<syn::ItemFn>(
+            source
+                .get(function.item_range.clone())
+                .context("Invalid function source range")?,
+        )
+        .context("Could not parse updated function")?;
+        let mut context = AwaitContext {
+            asynchronous: item.sig.asyncness.is_some(),
+            invalid: false,
+        };
+        context.visit_block(&item.block);
+        ensure!(
+            !context.invalid,
+            "`.await` is only valid inside an async function, async block, or async closure"
+        );
+        Ok(())
+    }
+
+    pub(super) fn validate_user_event(
+        function: &crate::project::reverse::Function,
+        source: &str,
+    ) -> Result<()> {
+        ensure!(
+            function.owner.is_none(),
+            "User events must be free Rust functions"
+        );
+        let item = syn::parse_str::<syn::ItemFn>(
+            source
+                .get(function.item_range.clone())
+                .context("Invalid user event source range")?,
+        )
+        .context("Could not parse user event function")?;
+        ensure!(
+            item.sig.asyncness.is_none()
+                && item.sig.constness.is_none()
+                && item.sig.unsafety.is_none()
+                && item.sig.generics.params.is_empty()
+                && item.sig.variadic.is_none(),
+            "User events must be safe, synchronous, non-generic functions without variadic parameters"
+        );
+        ensure!(
+            matches!(&item.sig.output, syn::ReturnType::Default)
+                || matches!(&item.sig.output, syn::ReturnType::Type(_, ty) if matches!(ty.as_ref(), syn::Type::Tuple(tuple) if tuple.elems.is_empty())),
+            "User event functions must return ()"
+        );
+        struct PayloadTypes(bool);
+        impl<'ast> syn::visit::Visit<'ast> for PayloadTypes {
+            fn visit_type_reference(&mut self, node: &'ast syn::TypeReference) {
+                self.0 |= node.mutability.is_some()
+                    || node
+                        .lifetime
+                        .as_ref()
+                        .is_none_or(|lifetime| lifetime.ident != "static");
+                syn::visit::visit_type_reference(self, node);
+            }
+
+            fn visit_lifetime(&mut self, lifetime: &'ast syn::Lifetime) {
+                self.0 |= lifetime.ident != "static";
+            }
+
+            fn visit_type_impl_trait(&mut self, _: &'ast syn::TypeImplTrait) {
+                self.0 = true;
+            }
+        }
+        let mut payload_types = PayloadTypes(false);
+        for input in item.sig.inputs {
+            let syn::FnArg::Typed(input) = input else {
+                anyhow::bail!("User event functions cannot take self")
+            };
+            ensure!(
+                matches!(
+                    &*input.pat,
+                    syn::Pat::Ident(pattern)
+                        if pattern.by_ref.is_none()
+                            && pattern.mutability.is_none()
+                            && pattern.subpat.is_none()
+                            && pattern.attrs.is_empty()
+                ),
+                "User event parameters must use simple immutable names"
+            );
+            syn::visit::Visit::visit_type(&mut payload_types, &input.ty);
+        }
+        ensure!(
+            !payload_types.0,
+            "User event parameters must be owned or use only 'static shared references"
+        );
+        Ok(())
     }
 
     pub(super) fn select_camera(&self, index: usize) -> Option<([f32; 2], f32, Option<NodeId>)> {

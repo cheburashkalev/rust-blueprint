@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -14,6 +15,78 @@ pub use relocation::{relocated, relocated_modules};
 pub struct ModuleTree {
     files: Vec<(PathBuf, Vec<String>)>,
     calls: Vec<ModuleCall>,
+}
+
+pub(crate) struct TraceModuleReference {
+    pub declaration: Range<usize>,
+    pub path_attribute: Option<Range<usize>>,
+    pub source: PathBuf,
+}
+
+/// Lists unconditional external module declarations and their resolved files,
+/// using the same Rust module path rules as the workspace indexer.
+pub(crate) fn trace_module_references(
+    file_path: &Path,
+    is_root: bool,
+    workspace: &Path,
+) -> Result<Vec<TraceModuleReference>> {
+    let source = fs::read_to_string(file_path)?;
+    let file = syn::parse_file(&source)?;
+    let workspace = workspace.canonicalize()?;
+    let directory = file_path.parent().context("Missing module directory")?;
+    let offset = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8()
+        + file.shebang.as_ref().map_or(0, String::len);
+    let mut references = Vec::new();
+    collect_trace_module_references(
+        &file.items,
+        (directory, &module_directory(file_path, is_root)),
+        &workspace,
+        offset,
+        &mut references,
+    );
+    Ok(references)
+}
+
+fn collect_trace_module_references(
+    items: &[Item],
+    (explicit_dir, default_dir): (&Path, &Path),
+    workspace: &Path,
+    offset: usize,
+    references: &mut Vec<TraceModuleReference>,
+) {
+    for item in items {
+        let Item::Mod(item) = item else { continue };
+        if !unconditional(&item.attrs) {
+            continue;
+        }
+        let Some((path, _)) = module_location(item, explicit_dir, default_dir) else {
+            continue;
+        };
+        if let Some((_, items)) = &item.content {
+            collect_trace_module_references(items, (&path, &path), workspace, offset, references);
+            continue;
+        }
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if !path.starts_with(workspace) {
+            continue;
+        }
+        let path_attribute = item
+            .attrs
+            .iter()
+            .find(|attribute| attribute.path().is_ident("path"))
+            .map(|attribute| {
+                let range = attribute.span().byte_range();
+                range.start + offset..range.end + offset
+            });
+        let declaration = item.span().byte_range();
+        references.push(TraceModuleReference {
+            declaration: declaration.start + offset..declaration.end + offset,
+            path_attribute,
+            source: path,
+        });
+    }
 }
 
 struct ModuleCall {

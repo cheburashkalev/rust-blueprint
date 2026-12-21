@@ -77,6 +77,41 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
     assert!(!CargoProject::open(&ordinary)?.packages[0].is_http_api());
 
     let mut main = Graph::http_main()?;
+    let create_server = main
+        .nodes
+        .iter()
+        .find(|(_, node)| node.kind == Kind::HttpAction(HttpAction::CreateServer))
+        .map(|(id, _)| *id)
+        .context("Create server node")?;
+    let startup = main
+        .links
+        .iter()
+        .find(|link| link.from.node == crate::graph::NodeId(0) && link.to.node == create_server)
+        .copied()
+        .context("Startup link")?;
+    main.links.retain(|link| *link != startup);
+    let background_task = main.add(Kind::RustStatement, [80.0, 300.0])?;
+    main.nodes
+        .get_mut(&background_task)
+        .context("Background task node")?
+        .value = "let _task_id = crate::tasks::spawn_service_task(|token| async move { let _token = token; std::future::pending::<Result<(), String>>().await }).expect(\"start background task\");".into();
+    main.connect(Link {
+        from: Pin {
+            node: crate::graph::NodeId(0),
+            slot: 0,
+        },
+        to: Pin {
+            node: background_task,
+            slot: 0,
+        },
+    })?;
+    main.connect(Link {
+        from: Pin {
+            node: background_task,
+            slot: 0,
+        },
+        to: startup.to,
+    })?;
     let serve = main
         .nodes
         .iter()
@@ -163,6 +198,7 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
             crate::compiler::generate_body(&Graph::http_echo()?)?
         ),
     )?;
+    super::super::install_runtime_modules(root, "main.rs", true)?;
 
     let exported = project::export_cargo_project(root, temporary.path())?;
     let mut command = project::cargo_command(&exported);
@@ -213,7 +249,11 @@ fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
         Ok(())
     })?;
     job.stop()?;
-    wait_for_stop(&job)?;
+    let shutdown_output = wait_for_stop(&job)?;
+    assert!(
+        shutdown_output.contains("Background tasks remaining after shutdown: 0"),
+        "HTTP Stop did not gracefully drain service tasks:\n{shutdown_output}"
+    );
     assert!(
         client
             .get(format!("http://{address}/health"))
@@ -239,15 +279,25 @@ fn wait_for_server(job: &project::RunJob) -> Result<String> {
                 anyhow::bail!("Server exited before readiness: {}", result?)
             }
             RunEvent::Problem(_) => {}
+            RunEvent::BreakpointResolution { .. } | RunEvent::DebugSnapshot(_) => {}
         }
     }
 }
 
-fn wait_for_stop(job: &project::RunJob) -> Result<()> {
+fn wait_for_stop(job: &project::RunJob) -> Result<String> {
+    let mut output = String::new();
     loop {
-        if let RunEvent::Finished(result) = job.events.recv_timeout(Duration::from_secs(15))? {
-            assert_eq!(result?, "Stopped");
-            return Ok(());
+        match job.events.recv_timeout(Duration::from_secs(15))? {
+            RunEvent::Output(line) => output.push_str(&line),
+            RunEvent::Problem(problem) => anyhow::bail!(
+                "Unexpected problem while stopping the HTTP service: {}",
+                problem.message
+            ),
+            RunEvent::BreakpointResolution { .. } | RunEvent::DebugSnapshot(_) => {}
+            RunEvent::Finished(result) => {
+                assert_eq!(result?, "Stopped");
+                return Ok(output);
+            }
         }
     }
 }

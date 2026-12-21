@@ -167,7 +167,33 @@ impl Builder<'_> {
         first_input: usize,
     ) -> Result<RustSyntax> {
         let span = expr.span().byte_range();
+        // Keep the borrow and the indexed place on one editable node.
+        let expr = match expr {
+            Expr::Reference(r) if r.attrs.is_empty() && matches!(&*r.expr, Expr::Index(_)) => {
+                &*r.expr
+            }
+            _ => expr,
+        };
         let mut children = Operands::default();
+        let repeat = if let Expr::Macro(call) = expr
+            && call
+                .mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "vec")
+            && self.variadics.macro_call(self.module, &call.mac).is_some()
+        {
+            call.mac
+                .parse_body_with(|input: syn::parse::ParseStream| {
+                    let value = input.parse::<Expr>()?;
+                    input.parse::<Token![;]>()?;
+                    Ok([value, input.parse::<Expr>()?])
+                })
+                .ok()
+        } else {
+            None
+        };
         let macro_args = if let Expr::Macro(call) = expr {
             call.mac
                 .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
@@ -186,12 +212,14 @@ impl Builder<'_> {
             rust_type: None,
         };
         if matches!(expr, Expr::Verbatim(_))
-            || (matches!(expr, Expr::Macro(_)) && macro_args.is_none())
+            || (matches!(expr, Expr::Macro(_)) && macro_args.is_none() && repeat.is_none())
         {
             syntax.fragments.push(self.slice(span)?.to_owned());
             return Ok(syntax);
         }
-        if let Some(args) = &macro_args {
+        if let Some(args) = &repeat {
+            children.0.extend(args.iter());
+        } else if let Some(args) = &macro_args {
             children.0.extend(args.iter());
         } else {
             visit::visit_expr(&mut children, expr);
@@ -250,7 +278,10 @@ impl Builder<'_> {
         }
 
         syntax.fragments.push(self.slice(offset..span.end)?.into());
-        if let Some(args) = self.argument_list(expr, macro_args.as_ref()) {
+        if repeat.is_some() {
+            syntax.inputs = vec!["Value".into(), "Count".into()];
+            syntax.input_types = vec![String::new(), "usize".into()];
+        } else if let Some(args) = self.argument_list(expr, macro_args.as_ref()) {
             syntax.set_variadic(args);
         }
         Ok(syntax)

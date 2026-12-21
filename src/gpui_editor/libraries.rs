@@ -44,6 +44,18 @@ impl Libraries {
     pub(super) fn busy(&self) -> bool {
         self.job.is_some() || self.request.is_some()
     }
+    pub(super) fn indexed_traits(
+        &self,
+    ) -> impl Iterator<Item = (&String, &crate::rust_nodes::Documentation)> {
+        self.index
+            .values()
+            .flat_map(|library| library.types.iter())
+            .filter(|(_, docs)| {
+                docs.url
+                    .as_deref()
+                    .is_some_and(|url| url.contains("/trait."))
+            })
+    }
     pub(super) fn indexed_calls(&self) -> impl Iterator<Item = &RustFunction> {
         self.index
             .values()

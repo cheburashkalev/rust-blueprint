@@ -4,6 +4,8 @@ use super::*;
 use crate::project::ProjectKind;
 use gpui::{AnyElement, Div, ElementId, IntoElement, Stateful, div, rgb};
 
+use super::canvas::Hint as TooltipHint;
+
 #[derive(Clone)]
 pub(super) enum Command {
     Browse,
@@ -19,6 +21,9 @@ pub(super) enum Command {
     ReloadDisk,
     SaveCopy,
     Run(bool),
+    Debug,
+    DebugControl(project::DebugCommand),
+    Trace,
     View,
     Show(Zone),
     Switch(Tab),
@@ -36,6 +41,8 @@ pub(super) enum Command {
     Expand(u64),
     Undo(bool),
     Problem(usize),
+    TestFailure(usize, bool),
+    RerunFailedTest(usize),
     NextProblem,
     Recheck,
     ProblemSource,
@@ -86,6 +93,70 @@ fn tool(
         .child(name.into())
         .on_click(cx.listener(move |e, _, w, cx| e.dispatch(cmd.clone(), w, cx)))
 }
+
+fn debug_toolbar_tool(
+    cx: &mut Context<Editor>,
+    id: &'static str,
+    glyph: &'static str,
+    name: &'static str,
+    hint: &'static str,
+    shortcut: &'static str,
+    command: project::DebugCommand,
+    enabled: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_color(rgb(if enabled { 0xf0f1f3 } else { 0x73808d }))
+        .bg(rgb(if enabled { 0x303b48 } else { 0x252b33 }))
+        .hover(|style| style.bg(rgb(0x354353)))
+        .tooltip(move |_, cx| {
+            cx.new(|_| TooltipHint(format!("{hint} · {shortcut}")))
+                .into()
+        })
+        .child(div().font_family("Consolas").child(glyph))
+        .child(name)
+        .on_click(cx.listener(move |editor, _, _, cx| {
+            if enabled {
+                editor.send_debug_command(command.clone());
+            }
+            cx.notify();
+        }))
+}
+
+fn debug_toolbar_stop(cx: &mut Context<Editor>) -> Stateful<Div> {
+    div()
+        .id("debug-toolbar-stop")
+        .flex_shrink_0()
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_color(rgb(0xffb4a9))
+        .bg(rgb(0x493239))
+        .hover(|style| style.bg(rgb(0x5a3d43)))
+        .tooltip(move |_, cx| {
+            cx.new(|_| TooltipHint(format!("Stop debugging · {}", shortcuts::DEBUG_STOP)))
+                .into()
+        })
+        .child(div().w(px(9.)).h(px(9.)).bg(rgb(0xff9297)))
+        .child("Stop")
+        .on_click(cx.listener(|editor, _, _, cx| {
+            editor.stop_debug_session();
+            cx.notify();
+        }))
+}
+
 impl Editor {
     pub(super) fn dispatch(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let result = (|| -> Result<()> {
@@ -105,19 +176,22 @@ impl Editor {
                 Command::Form(f) => self.show_form(f, window, cx),
                 Command::Submit => {
                     self.finish_form(cx)?;
-                    if self.form.is_none() {window.focus(&self.focus, cx);}
-                }
-                Command::ApplyExtraction => {
-                    match self.apply_extraction(cx) {
-                        Ok(()) => window.focus(&self.focus,cx),
-                        Err(error) => self.extract.error=Some(format!("{error:#}")),
+                    if self.form.is_none() {
+                        window.focus(&self.focus, cx);
                     }
                 }
+                Command::ApplyExtraction => match self.apply_extraction(cx) {
+                    Ok(()) => window.focus(&self.focus, cx),
+                    Err(error) => self.extract.error = Some(format!("{error:#}")),
+                },
                 Command::Cancel => {
+                    if self.breakpoint_menu.take().is_some() {
+                        return Ok(());
+                    }
                     self.extract = Default::default();
-                    if self.find.visible(){
+                    if self.find.visible() {
                         self.find.close();
-                        window.focus(&self.focus,cx);
+                        window.focus(&self.focus, cx);
                         return Ok(());
                     }
                     self.cancel_canvas_gesture();
@@ -127,6 +201,7 @@ impl Editor {
                     self.panel.outline = None;
                     self.canvas_state.context = None;
                     self.form = None;
+                    self.pending_visual_macro = None;
                     self.panel.menu = None;
                     self.view_menu = false;
                     self.recent_open = false;
@@ -154,6 +229,9 @@ impl Editor {
                 Command::ReloadDisk => self.reload_conflict()?,
                 Command::SaveCopy => self.copy_conflict()?,
                 Command::Run(check) => self.execute(check, cx),
+                Command::Debug => self.execute_debug(cx),
+                Command::DebugControl(command) => self.send_debug_command(command),
+                Command::Trace => self.execute_trace(cx),
                 Command::View => {
                     self.view_menu = !self.view_menu;
                     self.recent_open = false;
@@ -191,7 +269,7 @@ impl Editor {
                     }
                     self.tabs.retain(|path| path != &p);
                 }
-                Command::Find => self.open_find(false, window,cx),
+                Command::Find => self.open_find(false, window, cx),
                 Command::Palette => {
                     self.open_palette(self.canvas_center(), None, window, cx);
                 }
@@ -215,6 +293,8 @@ impl Editor {
                 Command::Undo(redo) => self.history(redo),
                 Command::Back => self.back(),
                 Command::Problem(i) => self.open_problem(i)?,
+                Command::TestFailure(i, function) => self.open_test_failure(i, function)?,
+                Command::RerunFailedTest(i) => self.rerun_failed_test(i, cx)?,
                 Command::NextProblem => self.next_problem()?,
                 Command::Recheck => {
                     self.execute(true, cx);
@@ -253,6 +333,7 @@ impl Editor {
                         return Ok(());
                     }
                     self.target = Some((p, t));
+                    self.active_cargo_configuration = None;
                     self.refresh_calls();
                     self.refresh_libraries(cx);
                     self.view_menu = false;
@@ -340,6 +421,7 @@ impl Editor {
         self.tab = tab;
         let pane = match tab {
             Tab::Console => Pane::Console,
+            Tab::Trace => Pane::Trace,
             Tab::Source => Pane::Source,
             Tab::Problems => Pane::Problems,
             Tab::References => Pane::References,
@@ -439,7 +521,103 @@ impl Editor {
         self.report(result);
         true
     }
+    pub(super) fn debug_status(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let debug_paused = self.debug_snapshot.is_some();
+        let current_location = self
+            .paused_location()
+            .and_then(|snapshot| {
+                snapshot
+                    .frames
+                    .iter()
+                    .find(|frame| frame.id == snapshot.selected_frame_id)
+            })
+            .and_then(|frame| {
+                let (path, line) = (frame.source.as_ref()?, frame.line?);
+                Some(format!(
+                    "{}:{}",
+                    path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned()
+                    ),
+                    line + 1
+                ))
+            });
+        div()
+            .id("debug-focus-current-stop")
+            .when(debug_paused, |item| {
+                item.cursor_pointer()
+                    .rounded_sm()
+                    .hover(|style| style.bg(rgb(0x354353)))
+                    .tooltip(|_, cx| {
+                        cx.new(|_| {
+                            TooltipHint(
+                                "Focus the paused node and return to the stopped frame".into(),
+                            )
+                        })
+                        .into()
+                    })
+                    .on_click(cx.listener(|editor, _, _, cx| {
+                        editor.focus_current_stop();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+            })
+            .flex_shrink_0()
+            .mx_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(rgb(if debug_paused { 0xffce83 } else { 0x8ddbaf })),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(if debug_paused { 0xffce83 } else { 0x8ddbaf }))
+                    .child(if debug_paused { "Paused" } else { "Running" }),
+            )
+            .when_some(current_location, |row, location| {
+                row.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(0x91baf1))
+                        .child(location),
+                )
+            })
+    }
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let debug_session = self.job.as_ref().is_some_and(|job| job.is_debug_session());
+        let debug_paused = self.debug_snapshot.is_some();
+        let can_step = self
+            .debug_snapshot
+            .as_ref()
+            .is_some_and(|stop| stop.can_step());
+        let debug_action = if debug_session {
+            Command::DebugControl(if debug_paused {
+                project::DebugCommand::Continue
+            } else {
+                project::DebugCommand::Pause
+            })
+        } else if self.job.is_some() {
+            Command::Run(false)
+        } else {
+            Command::Debug
+        };
+        let debug_label = if debug_session {
+            if debug_paused {
+                format!("Continue · {}", shortcuts::DEBUG_RUN)
+            } else {
+                format!("Pause · {}", shortcuts::DEBUG_PAUSE)
+            }
+        } else if self.job.is_some() {
+            "Stop".into()
+        } else {
+            format!("Debug · {}", shortcuts::DEBUG_RUN)
+        };
         let mut bar = row()
             .h(px(43.))
             .px_3()
@@ -474,18 +652,67 @@ impl Editor {
                 Command::Save,
                 false,
             ))
-            .child(tool(
-                cx,
-                "run",
-                format!(
-                    "{} · {}",
-                    if self.job.is_some() { "Stop" } else { "Run" },
-                    shortcuts::RUN
-                ),
-                Command::Run(false),
-                true,
-            ));
-        if self.project.is_some() {
+            .when(!debug_session, |bar| {
+                bar.child(tool(
+                    cx,
+                    "run",
+                    format!(
+                        "{} · {}",
+                        if self.job.is_some() {
+                            "Stop"
+                        } else if self.active_cargo_configuration.as_ref().is_some_and(
+                            |configuration| { configuration.action == project::CargoAction::Test }
+                        ) {
+                            "Test"
+                        } else {
+                            "Run"
+                        },
+                        shortcuts::RUN
+                    ),
+                    Command::Run(false),
+                    true,
+                ))
+            })
+            .child(tool(cx, "debug", debug_label, debug_action, debug_session))
+            .when(!debug_session, |bar| {
+                bar.child(tool(cx, "trace", "Trace", Command::Trace, false))
+            });
+        if debug_session {
+            bar = bar
+                .child(self.debug_status(cx))
+                .child(debug_toolbar_tool(
+                    cx,
+                    "debug-toolbar-step-into",
+                    "↓",
+                    "Step Into",
+                    "Step into the next call",
+                    shortcuts::DEBUG_INTO,
+                    project::DebugCommand::StepInto,
+                    can_step,
+                ))
+                .child(debug_toolbar_tool(
+                    cx,
+                    "debug-toolbar-step-over",
+                    "→",
+                    "Step Over",
+                    "Step over the next statement",
+                    shortcuts::DEBUG_OVER,
+                    project::DebugCommand::StepOver,
+                    can_step,
+                ))
+                .child(debug_toolbar_tool(
+                    cx,
+                    "debug-toolbar-step-out",
+                    "↑",
+                    "Step Out",
+                    "Step out of the current function",
+                    shortcuts::DEBUG_OUT,
+                    project::DebugCommand::StepOut,
+                    can_step,
+                ))
+                .child(debug_toolbar_stop(cx));
+        }
+        if self.project.is_some() && !debug_session {
             bar = bar
                 .child(tool(
                     cx,
@@ -502,7 +729,17 @@ impl Editor {
                     false,
                 ));
         }
-        bar.when(!self.welcome_active(),|bar|bar.child(tool(cx,"find-graph","Find · Ctrl+F",Command::Find,self.find.visible()))).child(div().flex_1()).child(tool(
+        bar.when(!self.welcome_active(), |bar| {
+            bar.child(tool(
+                cx,
+                "find-graph",
+                "Find · Ctrl+F",
+                Command::Find,
+                self.find.visible(),
+            ))
+        })
+        .child(div().flex_1())
+        .child(tool(
             cx,
             "settings",
             "Workspace",
@@ -534,40 +771,86 @@ impl Editor {
                 .text_size(px(12.))
                 .child(self.console.clone())
                 .into_any_element(),
+            Pane::Trace => self.trace_view(cx).into_any_element(),
             Pane::Problems => {
-                let mut list = div().p_2().flex().flex_col().gap_1().child(self.check_summary());
+                let mut list = div()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.check_summary());
                 let mut actions = row();
                 if !self.problems.is_empty() || self.checks.has_node_errors {
-                    actions = actions.child(tool(cx, "next-problem", format!("Next problem · {}", shortcuts::NEXT_DIAGNOSTIC), Command::NextProblem, false));
+                    actions = actions.child(tool(
+                        cx,
+                        "next-problem",
+                        format!("Next problem · {}", shortcuts::NEXT_DIAGNOSTIC),
+                        Command::NextProblem,
+                        false,
+                    ));
                 }
                 if self.project.is_some() && self.job.is_none() {
-                    actions = actions.child(tool(cx, "check-again", "Recheck", Command::Recheck, false));
+                    actions =
+                        actions.child(tool(cx, "check-again", "Recheck", Command::Recheck, false));
                 }
                 if self.problem.view.is_some() {
-                    actions = actions.child(tool(cx, "problem-source", "Show source", Command::ProblemSource, false));
+                    actions = actions.child(tool(
+                        cx,
+                        "problem-source",
+                        "Show source",
+                        Command::ProblemSource,
+                        false,
+                    ));
                 }
                 list = list.child(actions);
                 if let Some(p) = self.problem.index.and_then(|i| self.problems.get(i)) {
-                    list = list.child(label(self.problem.caption.clone()).text_color(rgb(0x94cdef)));
+                    list =
+                        list.child(label(self.problem.caption.clone()).text_color(rgb(0x94cdef)));
                     if !self.problem.excerpt.is_empty() {
-                        list = list.child(div().font_family("Consolas").child(self.problem.excerpt.clone()));
+                        list = list.child(
+                            div()
+                                .font_family("Consolas")
+                                .child(self.problem.excerpt.clone()),
+                        );
                     }
                     list = list.child(p.message.clone());
                     for line in p.explanation.lines() {
-                        if line == p.message || self.problem.preview.as_ref().is_some_and(|fix|
-                            line.strip_prefix("help · ") == Some(fix.message.as_str())) {
+                        if line == p.message
+                            || self.problem.preview.as_ref().is_some_and(|fix| {
+                                line.strip_prefix("help · ") == Some(fix.message.as_str())
+                            })
+                        {
                             continue;
                         }
                         list = list.child(label(line.to_owned()));
                     }
                     if let Some(fix) = &self.problem.preview {
-                        list = list.child(label(format!("Preview · {}", fix.message)))
-                            .child(div().font_family("Consolas").text_color(rgb(0xffafa7)).child(format!("− {}", fix.before)))
-                            .child(div().font_family("Consolas").text_color(rgb(0x99e4ba)).child(format!("+ {}", fix.after)));
+                        list = list
+                            .child(label(format!("Preview · {}", fix.message)))
+                            .child(
+                                div()
+                                    .font_family("Consolas")
+                                    .text_color(rgb(0xffafa7))
+                                    .child(format!("− {}", fix.before)),
+                            )
+                            .child(
+                                div()
+                                    .font_family("Consolas")
+                                    .text_color(rgb(0x99e4ba))
+                                    .child(format!("+ {}", fix.after)),
+                            );
                         if fix.applicable && self.job.is_none() {
-                            list = list.child(row().child(tool(cx, "apply-fix", "Apply and recheck", Command::ApplySuggestion, true)));
+                            list = list.child(row().child(tool(
+                                cx,
+                                "apply-fix",
+                                "Apply and recheck",
+                                Command::ApplySuggestion,
+                                true,
+                            )));
                         } else if !fix.applicable {
-                            list = list.child(label("Review manually · compiler could not verify this edit."));
+                            list = list.child(label(
+                                "Review manually · compiler could not verify this edit.",
+                            ));
                         }
                     }
                 }
@@ -578,15 +861,21 @@ impl Editor {
                 if let Some(message) = &self.checks.local_error
                     && !local.iter().any(|(_, issue)| issue == message)
                 {
-                    list = list.child(label(format!("Graph · {message}")).text_color(rgb(0xff9595)));
+                    list =
+                        list.child(label(format!("Graph · {message}")).text_color(rgb(0xff9595)));
                 }
                 if self.checks.local_error.is_none()
                     && self.problems.is_empty()
+                    && self.test_failures.is_empty()
                     && self.node_issues.is_empty()
                     && self.preflight.is_empty()
                 {
                     list = list.child(label(match self.checks.cargo {
-                        super::checks::Phase::Stale | super::checks::Phase::Modified if self.project.is_some() => "Run Check to update workspace diagnostics.",
+                        super::checks::Phase::Stale | super::checks::Phase::Modified
+                            if self.project.is_some() =>
+                        {
+                            "Run Check to update workspace diagnostics."
+                        }
                         super::checks::Phase::Checking => "Checking workspace…",
                         super::checks::Phase::Failed => "Check failed. See Console for details.",
                         _ => "No problems reported.",
@@ -601,9 +890,7 @@ impl Editor {
                         false,
                     ));
                 }
-                for (id, message) in local.iter()
-                    .filter(|_| self.preflight.is_empty())
-                {
+                for (id, message) in local.iter().filter(|_| self.preflight.is_empty()) {
                     list = list.child(tool(
                         cx,
                         ("issue", id.0 as usize),
@@ -616,11 +903,60 @@ impl Editor {
                     list = list.child(tool(
                         cx,
                         ("problem", i),
-                        format!("{} {}  {}  {}", p.severity.label(), p.code.as_deref().unwrap_or_default(),
-                            p.location.as_ref().map(|l| format!("{}:{}:{}",l.path.file_name().unwrap_or_default().to_string_lossy(),l.line,l.column)).unwrap_or_default(),p.message),
+                        format!(
+                            "{} {}  {}  {}",
+                            p.severity.label(),
+                            p.code.as_deref().unwrap_or_default(),
+                            p.location
+                                .as_ref()
+                                .map(|l| format!(
+                                    "{}:{}:{}",
+                                    l.path.file_name().unwrap_or_default().to_string_lossy(),
+                                    l.line,
+                                    l.column
+                                ))
+                                .unwrap_or_default(),
+                            p.message
+                        ),
                         Command::Problem(i),
                         self.problem.index == Some(i),
                     ));
+                }
+                for (i, failure) in self.test_failures.iter().enumerate() {
+                    let location = failure
+                        .source
+                        .as_ref()
+                        .zip(failure.line)
+                        .map(|(path, line)| {
+                            format!(
+                                "{}:{line}",
+                                path.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        })
+                        .unwrap_or_else(|| "source location unavailable".into());
+                    list = list.child(tool(
+                        cx,
+                        ("test-failure", i),
+                        format!("Test failed · {} · {location}", failure.name),
+                        Command::TestFailure(i, false),
+                        false,
+                    ));
+                    list = list.child(tool(
+                        cx,
+                        ("rerun-failed-test", i),
+                        "Rerun this test",
+                        Command::RerunFailedTest(i),
+                        false,
+                    ));
+                    if let Some(function) = &failure.tested_function {
+                        list = list.child(tool(
+                            cx,
+                            ("tested-function", i),
+                            format!("Open tested function · {function}"),
+                            Command::TestFailure(i, true),
+                            false,
+                        ));
+                    }
                 }
                 list.into_any_element()
             }
@@ -862,7 +1198,28 @@ impl Editor {
         selection.extend(self.selected);
         if !read_only {
             if self.document.is_some() && !selection.is_empty() {
-                header=header.child(tool(cx,"extract-function","Extract Function",Command::Form(Form::Extract),false));
+                header = header.child(tool(
+                    cx,
+                    "extract-function",
+                    "Extract Function",
+                    Command::Form(Form::Extract),
+                    false,
+                ));
+            }
+            if self.project.is_some()
+                && self
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.functions.items.get(self.function))
+                    .is_some_and(|function| function.has_body())
+            {
+                header = header.child(tool(
+                    cx,
+                    "create-test",
+                    "Create test",
+                    Command::Form(Form::GenerateTest),
+                    false,
+                ));
             }
             if let Some(key) = self.selected_fold().or_else(|| path.last().map(|p| p.0)) {
                 header = header.child(tool(
@@ -991,32 +1348,192 @@ impl Editor {
         if let Some(form) = self.form {
             let (name, action) = match form {
                 Form::Project(_) => ("New project", "Choose parent folder…"),
+                Form::CargoConfiguration => ("Cargo configuration", "Save configuration"),
+                Form::GenerateTest => ("Rust unit test", "Create test"),
                 Form::Handler(_) => ("New HTTP handler", "Create handler"),
                 Form::Find => ("Find project file", "Open"),
                 Form::Extract => ("Extract Function · Rust name", "Preview"),
+                Form::VisualMacro => ("Create Visual Macro", "Save macro"),
+                Form::InstantiateVisualMacro => ("Expand Visual Macro", "Expand"),
                 Form::Clone => ("Clone repository", "Clone"),
             };
             menu = menu
                 .key_context("ProjectForm")
                 .child(name)
                 .child(self.field.clone());
+            if form == Form::CargoConfiguration {
+                let actions = [
+                    ("Check", project::CargoAction::Check),
+                    ("Run", project::CargoAction::Run),
+                    ("Test", project::CargoAction::Test),
+                ];
+                menu = menu.child(label("Action")).child(
+                    self.select_option(
+                        "cargo-config-action",
+                        self.cargo_config_action.label(),
+                        actions
+                            .into_iter()
+                            .map(|(label, action)| (label.to_owned(), action))
+                            .collect(),
+                        cx,
+                        |editor, action, _, cx| {
+                            editor.cargo_config_action = action;
+                            if action != project::CargoAction::Test {
+                                editor.cargo_config_test_scope = project::CargoTestScope::Target;
+                                editor
+                                    .cargo_config_test_filter
+                                    .update(cx, |field, cx| field.set_value("", cx));
+                            }
+                            cx.notify();
+                        },
+                    ),
+                );
+                if self.cargo_config_action == project::CargoAction::Test {
+                    let scopes = [
+                        ("Target", project::CargoTestScope::Target),
+                        ("Package", project::CargoTestScope::Package),
+                        ("Workspace", project::CargoTestScope::Workspace),
+                    ];
+                    menu = menu
+                        .child(label("Test scope"))
+                        .child(
+                            self.select_option(
+                                "cargo-config-test-scope",
+                                self.cargo_config_test_scope.label(),
+                                scopes
+                                    .into_iter()
+                                    .map(|(label, scope)| (label.to_owned(), scope))
+                                    .collect(),
+                                cx,
+                                |editor, scope, _, cx| {
+                                    editor.cargo_config_test_scope = scope;
+                                    cx.notify();
+                                },
+                            ),
+                        )
+                        .child(label("Test name filter · optional"))
+                        .child(self.cargo_config_test_filter.clone());
+                }
+                if self.cargo_config_test_scope == project::CargoTestScope::Workspace
+                    && self.cargo_config_action == project::CargoAction::Test
+                {
+                    menu = menu.child(label(
+                        "Workspace scope uses Cargo arguments for feature selection, such as --all-features.",
+                    ));
+                } else {
+                    menu = menu
+                        .child(label("Features · comma separated"))
+                        .child(self.cargo_config_features.clone());
+                }
+                menu = menu
+                    .child(label("Cargo arguments · JSON string array"))
+                    .child(self.cargo_config_cargo_arguments.clone())
+                    .child(label("Program/test arguments · JSON string array"))
+                    .child(self.cargo_config_program_arguments.clone())
+                    .child(label("Working directory · relative to package or absolute"))
+                    .child(self.cargo_config_working_directory.clone())
+                    .child(label(
+                        "Saved in user-local settings. Environment variables are inherited and never stored here.",
+                    ));
+            }
+            if form == Form::GenerateTest {
+                for argument in &self.test_arguments {
+                    menu = menu
+                        .child(label(format!("{} · {}", argument.name, argument.rust_type)))
+                        .child(argument.field.clone());
+                }
+                if let Some(expected) = &self.test_expected {
+                    let return_type = self
+                        .test_target
+                        .as_ref()
+                        .and_then(|(_, index, _)| {
+                            self.document
+                                .as_ref()
+                                .and_then(|document| document.functions.items.get(*index))
+                        })
+                        .and_then(|function| {
+                            let source = self.document.as_ref()?.source.as_str();
+                            function
+                                .settings(source)
+                                .ok()?
+                                .return_type()
+                                .ok()
+                                .flatten()
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "expected value".into());
+                    menu = menu
+                        .child(label(format!("Expected result · {return_type}")))
+                        .child(expected.clone());
+                }
+                menu = menu.child(label(
+                    "Expressions start with todo!(). Replace them with Rust values. Equality uses assert_eq! and is checked by Cargo.",
+                ));
+            }
+            if form == Form::VisualMacro {
+                menu = menu.child(label(
+                    "Saved graph fragments expand inline. Reconnect their boundary inputs and outputs after placement.",
+                )).child(label("Generic parameters · optional")).child(self.macro_type_parameters.clone());
+            }
+            if form == Form::InstantiateVisualMacro {
+                if let Some((definition, _, _)) = &self.pending_visual_macro {
+                    let parameters = definition
+                        .type_parameters
+                        .iter()
+                        .map(|parameter| {
+                            if parameter.bounds.is_empty() {
+                                parameter.name.clone()
+                            } else {
+                                format!("{}: {}", parameter.name, parameter.bounds.join(" + "))
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    menu = menu.child(label(format!("Type parameters · {parameters}")));
+                    menu = menu.child(label(
+                        "Bind each parameter to a Rust type, for example T = i64",
+                    ));
+                }
+            }
             if form == Form::Extract {
                 if self.extract.busy() {
                     menu = menu.child(label("Analyzing the selection with rust-analyzer…"));
                 }
-                if let Some((before,after,definition,risks)) = self.extract.current(self.field.read(cx).value()) {
-                    for (title,code,color) in [("Selection",before,0xffb3aa),("Replacement",after,0x9de6bc),("New function",definition,0xb4dfff)] {
-                        menu = menu.child(label(title)).child(div().p_2().rounded_sm().bg(rgb(0x191f25))
-                            .font_family("Consolas").text_size(px(13.)).text_color(rgb(color)).child(code.to_owned()));
+                if let Some((before, after, definition, risks)) =
+                    self.extract.current(self.field.read(cx).value())
+                {
+                    for (title, code, color) in [
+                        ("Selection", before, 0xffb3aa),
+                        ("Replacement", after, 0x9de6bc),
+                        ("New function", definition, 0xb4dfff),
+                    ] {
+                        menu = menu.child(label(title)).child(
+                            div()
+                                .p_2()
+                                .rounded_sm()
+                                .bg(rgb(0x191f25))
+                                .font_family("Consolas")
+                                .text_size(px(13.))
+                                .text_color(rgb(color))
+                                .child(code.to_owned()),
+                        );
                     }
-                    for risk in risks { menu = menu.child(label(risk.clone())); }
+                    for risk in risks {
+                        menu = menu.child(label(risk.clone()));
+                    }
                     menu = menu.child(label("Apply saves the caller and the new helper together. Check the result with Cargo."));
                     if self.extract.error.is_none() {
-                        menu = menu.child(row().child(tool(cx,"apply-extraction","Apply extraction",Command::ApplyExtraction,true)));
+                        menu = menu.child(row().child(tool(
+                            cx,
+                            "apply-extraction",
+                            "Apply extraction",
+                            Command::ApplyExtraction,
+                            true,
+                        )));
                     }
                 }
-                if let Some(error)=&self.extract.error {
-                    menu=menu.child(label(error.clone()).text_color(rgb(0xff9990)));
+                if let Some(error) = &self.extract.error {
+                    menu = menu.child(label(error.clone()).text_color(rgb(0xff9990)));
                 }
             }
             if let Form::Project(kind) = form {
@@ -1165,15 +1682,72 @@ impl Editor {
                     ));
             }
             if let Some(p) = &self.project {
-                let mut targets = Vec::new();
-                for (i, pkg) in p.packages.iter().enumerate() {
-                    for (j, t) in pkg.targets.iter().enumerate() {
-                        targets.push((
-                            format!("{} / {} · {}", pkg.name, t.name, t.kind.join(", ")),
-                            (i, j),
+                let manifest = p.workspace_root.join("Cargo.toml");
+                let targets = p.target_choices();
+                let configurations: Vec<_> = self
+                    .settings
+                    .cargo_configurations
+                    .iter()
+                    .filter(|configuration| configuration.manifest == manifest)
+                    .cloned()
+                    .map(|configuration| {
+                        let target_label = p
+                            .target_index(
+                                &configuration.package_id,
+                                &configuration.target_name,
+                                &configuration.target_kind,
+                            )
+                            .and_then(|target| {
+                                targets
+                                    .iter()
+                                    .find(|(_, candidate)| *candidate == target)
+                                    .map(|(label, _)| label.clone())
+                            })
+                            .unwrap_or_else(|| "Missing Cargo target".into());
+                        (
+                            format!(
+                                "{} · {} · {}",
+                                configuration.name,
+                                configuration.action.label(),
+                                target_label
+                            ),
+                            configuration,
+                        )
+                    })
+                    .collect();
+                if !configurations.is_empty() {
+                    let current = self
+                        .active_cargo_configuration
+                        .as_ref()
+                        .and_then(|active| {
+                            configurations
+                                .iter()
+                                .find(|(_, configuration)| configuration.name == active.name)
+                        })
+                        .map_or_else(String::new, |(label, _)| label.clone());
+                    menu = menu
+                        .child(label("Cargo configuration"))
+                        .child(self.select_option(
+                            "cargo-configuration",
+                            &current,
+                            configurations,
+                            cx,
+                            |editor, configuration, _, _| {
+                                if let Err(error) =
+                                    editor.activate_cargo_configuration(configuration)
+                                {
+                                    editor.report(Err(error));
+                                }
+                            },
                         ));
-                    }
                 }
+                menu = menu.child(tool(
+                    cx,
+                    "new-cargo-configuration",
+                    "New Cargo configuration…",
+                    Command::Form(Form::CargoConfiguration),
+                    false,
+                ));
                 if !targets.is_empty() {
                     let current = targets
                         .iter()
@@ -1182,7 +1756,7 @@ impl Editor {
                     menu = menu.child(label("Cargo target")).child(self.select_option(
                         "cargo-target",
                         &current,
-                        targets,
+                        targets.clone(),
                         cx,
                         |e, (i, j), w, cx| e.dispatch(Command::Target(i, j), w, cx),
                     ));
@@ -1263,7 +1837,16 @@ impl Editor {
             .absolute()
             .top(px(44.))
             .left(px(12.))
-            .w(px(if self.form==Some(Form::Extract) { 570. } else { 340. }))
+            .w(px(
+                if matches!(
+                    self.form,
+                    Some(Form::Extract | Form::VisualMacro | Form::InstantiateVisualMacro)
+                ) {
+                    570.
+                } else {
+                    340.
+                },
+            ))
             .into_any_element(),
         )
     }
@@ -1345,8 +1928,8 @@ impl Render for Editor {
                 e.show_form(Form::Project(ProjectKind::HttpApi), w, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|e, _: &FindGraph, w, cx|e.open_find(false,w,cx)))
-            .on_action(cx.listener(|e, _: &FindProject, w, cx|e.open_find(true,w,cx)))
+            .on_action(cx.listener(|e, _: &FindGraph, w, cx| e.open_find(false, w, cx)))
+            .on_action(cx.listener(|e, _: &FindProject, w, cx| e.open_find(true, w, cx)))
             .on_action(cx.listener(|e, _: &FindFile, w, cx| {
                 e.find.close();
                 e.show_form(Form::Find, w, cx);
@@ -1358,6 +1941,38 @@ impl Render for Editor {
             }))
             .on_action(cx.listener(|e, _: &Run, _, cx| {
                 e.execute(false, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugRun, _, cx| {
+                e.execute_debug(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugStepInto, _, cx| {
+                e.send_debug_command(crate::project::DebugCommand::StepInto);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugStepOver, _, cx| {
+                e.send_debug_command(crate::project::DebugCommand::StepOver);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugStepOut, _, cx| {
+                e.send_debug_command(crate::project::DebugCommand::StepOut);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugPause, _, cx| {
+                e.send_debug_command(crate::project::DebugCommand::Pause);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &DebugStop, _, cx| {
+                e.stop_debug_session();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &ToggleBreakpoint, _, cx| {
+                e.toggle_current_breakpoint();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|e, _: &ClearProjectBreakpoints, _, cx| {
+                e.remove_project_breakpoints();
                 cx.notify();
             }))
             .on_action(cx.listener(|e, _: &CollapseSelection, w, cx| {
@@ -1492,7 +2107,9 @@ impl Render for Editor {
                     .bg(rgb(0x222a32))
                     .child(label(self.status.clone()).flex_1().min_w_0().truncate())
                     .child(
-                        self.check_summary().id("check-summary").cursor_pointer()
+                        self.check_summary()
+                            .id("check-summary")
+                            .cursor_pointer()
                             .on_click(cx.listener(|e, _, _, cx| {
                                 e.show_tab(Tab::Problems);
                                 cx.notify();
@@ -1505,7 +2122,9 @@ impl Render for Editor {
         if let Some(overlay) = self.overlay(size.height, cx) {
             root = root.child(overlay);
         }
-        if let Some(find)=self.find_popup(w,cx){root=root.child(find);}
+        if let Some(find) = self.find_popup(w, cx) {
+            root = root.child(find);
+        }
         root
     }
 }

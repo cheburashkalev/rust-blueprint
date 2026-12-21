@@ -38,9 +38,7 @@ impl Editor {
                 .items
                 .iter()
                 .enumerate()
-                .any(|(index, function)| {
-                    function.name == *key && self.is_active_entrypoint(index)
-                })
+                .any(|(index, function)| function.name == *key && self.is_active_entrypoint(index))
         })
     }
 
@@ -63,7 +61,7 @@ impl Editor {
     pub(in crate::gpui_editor) fn selected_rename_target(&self) -> Option<RenameTarget> {
         let doc = self.document.as_ref()?;
         if let Some(node) = self.selected.and_then(|id| self.graph.nodes.get(&id)) {
-            if let Some(owner)=self.selected_local(){
+            if let Some(owner) = self.selected_local() {
                 return Some(RenameTarget::Local(owner));
             }
             if !node.kind.is_signature_node() {
@@ -71,7 +69,9 @@ impl Editor {
             }
         }
         let (kind, key) = match &self.panel.outline {
+            Some(Draft::Bounds(_)) => return None,
             Some(Draft::Member(fields)) => (fields.kind.into(), &fields.key),
+            Some(Draft::Trait { key, .. }) => (AddSymbol::Trait, key),
             Some(Draft::Type { key, .. } | Draft::TypeName { key, .. }) => {
                 let ty = doc.functions.types.iter().find(|t| t.name == *key)?;
                 (AddSymbol::Type(ty.kind()), key)
@@ -118,7 +118,7 @@ impl Editor {
         }
         let result = match target {
             RenameTarget::Local(id) => {
-                self.select_local(id,true);
+                self.select_local(id, true);
                 let name = self.rename_name(&target).unwrap_or_default().to_owned();
                 self.start_local_name(id, name, true, window, cx)
             }
@@ -208,6 +208,10 @@ impl Editor {
                     .context("Select the function again")?;
                 (f.name_offset, f.module_path().to_vec(), f.owner.as_deref())
             }
+            AddSymbol::Trait => {
+                let t = doc.functions.traits.iter().find(|t| t.name == key).context("Trait no longer exists")?;
+                (t.name_offset, symbol_scope(key), None)
+            }
             AddSymbol::Type(_) => {
                 let ty = doc
                     .functions
@@ -293,7 +297,7 @@ impl Editor {
             RenameTarget::Item(AddSymbol::Function, _) => self.select_outline_properties(),
             RenameTarget::Item(kind, key) => {
                 let key = key.rsplit_once("::").map_or_else(|| name.to_owned(), |(scope, _)| format!("{scope}::{name}"));
-                if matches!(kind, AddSymbol::Type(_)) {
+                if kind == AddSymbol::Trait { self.select_trait(&key, cx)?; } else if matches!(kind, AddSymbol::Type(_)) {
                     self.select_outline_type(&key, cx)?;
                 } else {
                     self.begin_member(&key, kind, cx)?;
@@ -309,7 +313,12 @@ impl Editor {
     }
 }
 
-pub(in crate::gpui_editor) fn local_offset(source: &str, spans: &NodeSpans, id: NodeId, name: &str) -> Result<usize> {
+pub(in crate::gpui_editor) fn local_offset(
+    source: &str,
+    spans: &NodeSpans,
+    id: NodeId,
+    name: &str,
+) -> Result<usize> {
     struct Binding<'a> {
         spans: &'a NodeSpans,
         id: NodeId,

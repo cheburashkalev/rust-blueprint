@@ -385,6 +385,7 @@ impl Kind {
             }
             Self::Branch | Self::RustIf => &[("True", Flow), ("False", Flow), ("Then", Flow)],
             Self::RustElseIf => &[("True", Flow), ("False", Flow)],
+            Self::Loop(LoopKind::For, _) => &[("Body", Flow), ("Then", Flow), ("Item", Signal::Value)],
             Self::RustLoop | Self::Loop(_, _) => &[("Body", Flow), ("Then", Flow)],
             Self::HttpRoute(_) => &[("Then", Flow), ("Body", Text), ("Route", Signal::Route)],
             Self::HttpRouter | Self::HttpRegister => &[("Router", Signal::Router)],

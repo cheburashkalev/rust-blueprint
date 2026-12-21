@@ -63,7 +63,7 @@ impl FileEdit {
                     .parent()
                     .and_then(|p| p.file_name())
                     .is_some_and(|n| n == ".rust-blueprint"),
-            "Only a newly created graph layout can be removed by history"
+            "Only a newly created JSON file in .rust-blueprint can be removed by history"
         );
         self.check(redo)?;
         if redo {
@@ -138,7 +138,7 @@ struct Parked {
     history: History,
 }
 
-/// A graph may be revisited through a tab, Back or My Blueprint. The entire
+/// A graph may be revisited through a tab, Back or Project. The entire
 /// source/layout pair must still match, since a transaction can rewrite both.
 #[derive(Default)]
 pub(super) struct GraphHistories(std::collections::VecDeque<Parked>);

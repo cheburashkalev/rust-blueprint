@@ -68,9 +68,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> T {
         let mut key = 0usize;
-        let view=folds::View::new(&self.graph,self.canvas_state.scope);
+        let view = folds::View::new(&self.graph, self.canvas_state.scope);
         for route in &self.graph.routes {
-            if !view.direct(route.link){continue}
+            if !view.direct(route.link) {
+                continue;
+            }
             let wire = route.link;
             for (index, p) in route.points.iter().enumerate() {
                 surface = surface.child(

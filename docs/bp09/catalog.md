@@ -93,7 +93,7 @@
 | RUST | Rust loop | 1 | 2 |
 | RUST | = Assign | 3 | 1 |
 | RUST | While | 2 | 2 |
-| RUST | For | 2 | 2 |
+| RUST | For | 2 | 3 |
 | RUST | Loop | 1 | 2 |
 | HTTP API | Create server | 1 | 2 |
 | HTTP API | Add route | 2 | 2 |

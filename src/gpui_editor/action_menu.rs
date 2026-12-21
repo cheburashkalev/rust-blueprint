@@ -26,6 +26,7 @@ struct Choice {
     search: String,
     tag: &'static str,
     node: Node,
+    visual_macro: Option<super::visual_macros::Definition>,
     slot: Option<usize>,
     output_slot: Option<usize>,
     available: bool,
@@ -232,10 +233,11 @@ impl Choice {
         Self {
             info: Default::default(),
             search: f.path.to_lowercase(),
-            category: "My Blueprint::Functions".into(),
+            category: "Project::Functions".into(),
             title,
             tag: if f.method { "method" } else { "fn" },
             node: Node::call(f),
+            visual_macro: None,
             slot: None,
             output_slot: None,
             available: false,
@@ -258,10 +260,10 @@ impl Editor {
                 let known = self.document.as_ref().is_some_and(|doc| {
                     type_resolution::resolve(ty, self.current_owner_definition()).is_ok_and(
                         |resolved| {
-                            doc.functions.types.iter().any(|t| {
-                                t.kind() != crate::project::custom_types::TypeKind::Alias
-                                    && type_resolution::same_scope(t, &resolved.base)
-                            })
+                            doc.functions
+                                .types
+                                .iter()
+                                .any(|t| type_resolution::same_scope(t, &resolved.base))
                         },
                     )
                 });
@@ -292,12 +294,18 @@ impl Editor {
                     }
                     _ => true,
                 };
-                let slot = output
-                    .as_ref()
-                    .and_then(|o| o.input_on(&action.node))
-                    .map(|(i, _)| i);
-                let output_slot =
-                    to.and_then(|target| self.graph.output_slot_to(target, &action.node));
+                let is_visual_macro = action.visual_macro.is_some();
+                let slot = (!is_visual_macro)
+                    .then(|| {
+                        output
+                            .as_ref()
+                            .and_then(|o| o.input_on(&action.node))
+                            .map(|(i, _)| i)
+                    })
+                    .flatten();
+                let output_slot = (!is_visual_macro)
+                    .then(|| to.and_then(|target| self.graph.output_slot_to(target, &action.node)))
+                    .flatten();
                 let path = action.node.function.as_ref().map_or("", |f| &f.path);
                 Choice {
                     info: Default::default(),
@@ -307,6 +315,7 @@ impl Editor {
                     title: action.title,
                     tag: action.tag,
                     node: action.node,
+                    visual_macro: action.visual_macro,
                     slot,
                     output_slot,
                     available,
@@ -340,10 +349,11 @@ impl Editor {
             choices.push(Choice {
                 info: Default::default(),
                 search: format!("make tuple struct создать {title}").to_lowercase(),
-                category: "My Blueprint::Structures".into(),
+                category: "Project::Structures".into(),
                 title,
                 tag: "struct",
                 node,
+                visual_macro: None,
                 slot: None,
                 output_slot: Some(slot),
                 available: true,
@@ -361,10 +371,11 @@ impl Editor {
                     choices.push(Choice {
                         info: Default::default(),
                         search: format!("get {name} match for binding переменная").to_lowercase(),
-                        category: "My Blueprint::Pattern bindings".into(),
+                        category: "Project::Pattern bindings".into(),
                         title: format!("Get {name}"),
                         tag: "get",
                         node,
+                        visual_macro: None,
                         slot: None,
                         output_slot: Some(slot),
                         available: true,
@@ -515,12 +526,23 @@ impl Editor {
             if verbs.is_empty() {
                 verbs.extend(["Get", "Set"]);
             }
+            if receiver_access == Access::Mutable && field.borrow {
+                verbs.push("Borrow Mut");
+            }
             for verb in verbs {
                 if verb == "Set" && receiver_access != Access::Mutable {
                     continue;
                 }
                 let title = format!("{verb} Field · {}", field.name);
-                let mut node = if verb == "Get" {
+                let mut node = if verb == "Borrow Mut" {
+                    let mut get =
+                        Node::field_get(&field.name, &format!("&mut {}", original.rust_type));
+                    if let Some(s) = get.syntax.as_mut() {
+                        s.title = title.clone();
+                        s.fragments = vec!["(&mut (".into(), format!(").{})", field.name)];
+                    }
+                    get
+                } else if verb == "Get" {
                     let mut get = Node::field_get(&field.name, &field.rust_type);
                     if field.borrow
                         && let Some(s) = get.syntax.as_mut()
@@ -538,12 +560,12 @@ impl Editor {
                 let slot = Some(node.kind.inputs().len());
                 choices.push(Choice {
                     info: Default::default(),
-                    search: format!("My Blueprint::Fields {} field {}", verb, field.name)
-                        .to_lowercase(),
-                    category: "My Blueprint::Fields".to_owned(),
+                    search: format!("Project::Fields {} field {}", verb, field.name).to_lowercase(),
+                    category: "Project::Fields".to_owned(),
                     title,
                     tag: "field",
                     node,
+                    visual_macro: None,
                     slot,
                     output_slot: None,
                     available: true,
@@ -556,11 +578,12 @@ impl Editor {
             node.value = shape.name.clone();
             choices.push(Choice {
                 info: Default::default(),
-                search: format!("My Blueprint::Structures break {title}").to_lowercase(),
-                category: "My Blueprint::Structures".into(),
+                search: format!("Project::Structures break {title}").to_lowercase(),
+                category: "Project::Structures".into(),
                 title,
                 tag: "struct",
                 node,
+                visual_macro: None,
                 slot: Some(0),
                 output_slot: None,
                 available: true,
@@ -572,11 +595,12 @@ impl Editor {
                 node.value = shape.name.clone();
                 choices.push(Choice {
                     info: Default::default(),
-                    search: format!("My Blueprint::Structures set members {title}").to_lowercase(),
-                    category: "My Blueprint::Structures".into(),
+                    search: format!("Project::Structures set members {title}").to_lowercase(),
+                    category: "Project::Structures".into(),
                     title,
                     tag: "struct",
                     node,
+                    visual_macro: None,
                     slot: Some(1),
                     output_slot: None,
                     available: true,
@@ -840,7 +864,7 @@ impl Editor {
                 window.focus(&menu.query.read(cx).focus_handle(cx), cx);
             }
             Some(Row::Action(index, _)) => {
-                let item = &menu.choices[*index];
+                let item = menu.choices[*index].clone();
                 if let Some(reason) = &item.info.blocked {
                     self.status = reason.clone();
                     menu.active = row;
@@ -848,6 +872,37 @@ impl Editor {
                     return;
                 }
                 let key = item.info.key.clone();
+                if let Some(definition) = item.visual_macro {
+                    let position = menu.position;
+                    if !definition.type_parameters.is_empty() {
+                        self.panel.menu = None;
+                        self.pending_visual_macro = Some((definition, position, key));
+                        self.show_form(
+                            crate::gpui_editor::Form::InstantiateVisualMacro,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                        return;
+                    }
+                    match self.expand_visual_macro(
+                        definition,
+                        position,
+                        &std::collections::BTreeMap::new(),
+                    ) {
+                        Ok(_) => {
+                            self.settings.note_action(key);
+                            if let Err(error) = self.settings.save_action_preferences() {
+                                self.report(Err(error));
+                            }
+                            self.panel.menu = None;
+                            window.focus(&self.focus, cx);
+                        }
+                        Err(error) => self.report(Err(error)),
+                    }
+                    cx.notify();
+                    return;
+                }
                 let result = (|| -> anyhow::Result<_> {
                     let id = self.graph.place(item.node.clone(), menu.position)?;
                     let connection = if let (Some(from), Some(slot)) = (menu.from, item.slot) {
@@ -1248,6 +1303,123 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]
+    fn slice_iter_method_from_actions() -> anyhow::Result<()> {
+        use crate::graph::NodeId;
+        use anyhow::Context as _;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("lib.rs");
+        std::fs::write(
+            &path,
+            "struct Matrix2<T: Default + Clone>{values:Vec<T>} impl<T:Default+Clone> Matrix2<T>{pub fn iter(&self)->std::slice::Iter<'_, T> {}}",
+        )?;
+        super::super::run_window_test(
+            |cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |w, cx| cx.new(|cx| Editor::new(w, cx)),
+                )
+            },
+            move |cx, handle| {
+                handle.update(cx,|e,_,_|->anyhow::Result<()>{
+                    e.install_document(super::super::document::Document::open(&path)?,Some(0))?;
+                    let mut from=Pin{node:NodeId(0),slot:1};
+                    for (query,title) in [("values","Get Field · values"),(".iter()","Iterate by Reference")] {
+                        let choices=e.action_choices(Some(from),None)?;
+                        let rows=matching_rows(&choices,&BTreeSet::new(),query,true,true,false);
+                        let choice=rows.iter().find_map(|row|match row {
+                            Row::Action(i,_) if choices[*i].title==title=>Some(&choices[*i]),
+                            _=>None
+                        }).with_context(||format!("missing {title}"))?;
+                        let node=e.graph.place(choice.node.clone(),[200.,100.])?;
+                        e.graph.connect(Link{from,to:Pin{node,slot:choice.slot.unwrap()}})?;
+                        from=Pin{node,slot:0};
+                    }
+                    let ret=*e.graph.nodes.iter().find(|(_,n)|!n.return_type.is_empty()).context("Return")?.0;
+                    e.graph.connect(Link{from,to:Pin{node:ret,slot:1}})?;
+                    let (mut code,_)=e.document.as_ref().unwrap().render_function(0,&e.graph)?;
+                    code.push_str("fn main(){let m=Matrix2{values:vec![1,2,3]}; assert_eq!(m.iter().copied().sum::<i32>(),6);}");
+                    std::fs::write(&path,&code)?;
+                    super::super::document::Document::open(&path)?.select_graph(0)?;
+                    let exe=dir.path().join("check.exe");
+                    let result=std::process::Command::new("rustc").arg(&path).arg("-o").arg(&exe).output()?;
+                    assert!(result.status.success(),"{code} {}",String::from_utf8_lossy(&result.stderr));
+                    assert!(std::process::Command::new(exe).status()?.success());
+                    Ok(())
+                })??;
+                Ok(())
+            },
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the native Windows GPUI renderer"]
+    fn dimensions_alias_context_menu() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("lib.rs");
+        std::fs::write(
+            &path,
+            "struct Vec2<T>{pub x:T,pub y:T} type Dimensions=Vec2<usize>; struct Matrix2<T:Default+Clone>(Vec<T>); impl<T:Default+Clone> Matrix2<T>{fn new(dimensions:&Dimensions)->Self {}}",
+        )?;
+        super::super::run_window_test(
+            |cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |w, cx| cx.new(|cx| Editor::new(w, cx)),
+                )
+            },
+            move |cx, handle| {
+                handle.update(cx, |e, _, _| -> anyhow::Result<()> {
+                    e.install_document(super::super::document::Document::open(&path)?, Some(0))?;
+                    let from = Pin {
+                        node: crate::graph::NodeId(0),
+                        slot: 1,
+                    };
+                    let choices = e.action_choices(Some(from), None)?;
+                    for name in ["x", "y"] {
+                        let rows =
+                            matching_rows(&choices, &BTreeSet::new(), name, true, true, false);
+                        let Some(Row::Action(i, _)) = rows.first() else {
+                            anyhow::bail!("missing {name}")
+                        };
+                        let c = &choices[*i];
+                        assert_eq!(c.title, format!("Get Field · {name}"));
+                        assert!(
+                            !choices
+                                .iter()
+                                .any(|v| v.title == format!("Set Field · {name}"))
+                        );
+                        assert_eq!(
+                            c.node.syntax.as_ref().unwrap().rust_type.as_deref(),
+                            Some("usize")
+                        );
+                        let node = e.graph.place(c.node.clone(), [220., 100.])?;
+                        e.graph.connect(Link {
+                            from,
+                            to: Pin {
+                                node,
+                                slot: c.slot.unwrap(),
+                            },
+                        })?;
+                    }
+                    Ok(())
+                })??;
+                Ok(())
+            },
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the native Windows GPUI renderer"]
     fn focused_search_and_enter_insert_at_pointer() -> anyhow::Result<()> {
         use anyhow::Context as _;
         use gpui::{
@@ -1406,7 +1578,247 @@ mod tests {
             output_slot: None,
             available: true,
             node: Node::new(Kind::Print),
+            visual_macro: None,
         }
+    }
+
+    #[test]
+    #[ignore = "manual action search CPU measurement"]
+    fn large_action_catalog_search_timings() {
+        for count in [100, 600, 1000, 5000] {
+            let choices = (0..count)
+                .map(|index| choice(&format!("Functions::worker_{index}"), None))
+                .collect::<Vec<_>>();
+            let expanded = BTreeSet::new();
+            for query in ["worker".to_owned(), format!("worker_{}", count / 2)] {
+                let search = || {
+                    std::hint::black_box(matching_rows(
+                        &choices, &expanded, &query, true, false, false,
+                    ));
+                };
+                search();
+                let mut samples = Vec::with_capacity(21);
+                for _ in 0..21 {
+                    let start = std::time::Instant::now();
+                    search();
+                    samples.push(start.elapsed().as_secs_f64() * 1000.);
+                }
+                samples.sort_by(f64::total_cmp);
+                println!(
+                    "action search n={count} query={query} median={:.3}ms p95={:.3}ms",
+                    samples[10], samples[19]
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "manual native GPUI action palette and draw measurement"]
+    fn large_action_catalog_window_search_timings() -> anyhow::Result<()> {
+        use crate::gpui_editor::{input, run_window_test, shortcuts};
+        use anyhow::Context as _;
+        use gpui::{Bounds, WindowBounds, WindowOptions, point, px, size};
+        use std::time::{Duration, Instant};
+
+        const COUNT: usize = 5000;
+        let choices = Arc::new(
+            (0..COUNT)
+                .map(|index| choice(&format!("Functions::worker_{index}"), None))
+                .collect::<Vec<_>>(),
+        );
+        run_window_test(
+            |cx| {
+                input::init(cx);
+                shortcuts::bind(cx);
+                cx.open_window(
+                    WindowOptions {
+                        show: true,
+                        focus: false,
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.), px(0.)),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |w, cx| {
+                        cx.new(|cx| {
+                            let mut editor = Editor::new(w, cx);
+                            editor.welcome = false;
+                            editor.settings = Default::default();
+                            editor.set_graph(Graph::empty());
+                            editor
+                        })
+                    },
+                )
+            },
+            move |cx, handle| {
+                handle.update(cx, |editor, window, cx| -> anyhow::Result<()> {
+                    editor.open_palette(point(px(520.), px(360.)), None, window, cx);
+                    let menu = editor
+                        .panel
+                        .menu
+                        .as_mut()
+                        .context("action menu did not open")?;
+                    menu.choices = choices.clone();
+                    menu.refresh();
+                    Ok(())
+                })??;
+                gpui::AnyWindowHandle::from(handle)
+                    .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+
+                for (query, expected) in [("worker", COUNT), ("worker_2500", 1)] {
+                    let mut sample = || -> anyhow::Result<f64> {
+                        let started = Instant::now();
+                        handle
+                            .update(cx, |editor, _, _| -> anyhow::Result<()> {
+                                let menu = editor
+                                    .panel
+                                    .menu
+                                    .as_mut()
+                                    .context("action menu closed during search")?;
+                                menu.filter = query.into();
+                                menu.search();
+
+                                let deadline = Instant::now() + Duration::from_secs(5);
+                                while editor.searching_actions() && Instant::now() < deadline {
+                                    editor.poll_actions();
+                                    std::thread::yield_now();
+                                }
+                                anyhow::ensure!(
+                                    !editor.searching_actions(),
+                                    "action search timed out for `{query}`"
+                                );
+                                let menu = editor
+                                    .panel
+                                    .menu
+                                    .as_ref()
+                                    .context("action menu closed before drawing results")?;
+                                let rows = menu
+                                    .rows
+                                    .iter()
+                                    .filter(|row| matches!(row, Row::Action(..)))
+                                    .count();
+                                anyhow::ensure!(
+                                    rows == expected,
+                                    "`{query}` returned {rows} rows, expected {expected}"
+                                );
+                                Ok(())
+                            })?
+                            .map_err(anyhow::Error::from)?;
+                        gpui::AnyWindowHandle::from(handle)
+                            .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                        Ok(started.elapsed().as_secs_f64() * 1000.)
+                    };
+
+                    sample()?;
+                    let mut values = (0..21)
+                        .map(|_| sample())
+                        .collect::<anyhow::Result<Vec<_>>>()?;
+                    values.sort_by(f64::total_cmp);
+                    println!(
+                        "action palette + draw n={COUNT} query={query} median={:.3}ms p95={:.3}ms max={:.3}ms",
+                        values[10], values[19], values[20]
+                    );
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "manual Windows working-set profile for the action catalog"]
+    fn large_action_catalog_memory_profile() -> anyhow::Result<()> {
+        use crate::gpui_editor::{input, run_window_test, shortcuts};
+        use anyhow::Context as _;
+        use gpui::{AnyWindowHandle, Bounds, WindowBounds, WindowOptions, point, px, size};
+        use std::time::{Duration, Instant};
+
+        let count = std::env::var("RUST_BLUEPRINT_ACTION_COUNT")
+            .unwrap_or_else(|_| "100".into())
+            .parse::<usize>()?;
+        anyhow::ensure!(
+            [100, 600, 1000, 5000].contains(&count),
+            "RUST_BLUEPRINT_ACTION_COUNT must be 100, 600, 1000, or 5000"
+        );
+        let choices = Arc::new(
+            (0..count)
+                .map(|index| choice(&format!("Functions::worker_{index}"), None))
+                .collect::<Vec<_>>(),
+        );
+
+        run_window_test(
+            |cx| {
+                input::init(cx);
+                shortcuts::bind(cx);
+                cx.open_window(
+                    WindowOptions {
+                        show: false,
+                        focus: false,
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.), px(0.)),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    |w, cx| {
+                        cx.new(|cx| {
+                            let mut editor = Editor::new(w, cx);
+                            editor.welcome = false;
+                            editor.settings = Default::default();
+                            editor.set_graph(Graph::empty());
+                            editor
+                        })
+                    },
+                )
+            },
+            move |cx, handle| {
+                handle.update(cx, |editor, window, cx| -> anyhow::Result<()> {
+                    editor.open_palette(point(px(520.), px(360.)), None, window, cx);
+                    let menu = editor
+                        .panel
+                        .menu
+                        .as_mut()
+                        .context("action menu did not open")?;
+                    menu.choices = choices;
+                    menu.filter = "worker".into();
+                    menu.search();
+                    Ok(())
+                })??;
+
+                handle.update(cx, |editor, _, _| -> anyhow::Result<()> {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while editor.searching_actions() && Instant::now() < deadline {
+                        editor.poll_actions();
+                        std::thread::yield_now();
+                    }
+                    anyhow::ensure!(
+                        !editor.searching_actions(),
+                        "action search timed out with {count} choices"
+                    );
+                    let rows = editor
+                        .panel
+                        .menu
+                        .as_ref()
+                        .context("action menu closed before memory profile")?
+                        .rows
+                        .iter()
+                        .filter(|row| matches!(row, Row::Action(..)))
+                        .count();
+                    anyhow::ensure!(rows == count, "expected {count} rows, got {rows}");
+                    Ok(())
+                })??;
+
+                AnyWindowHandle::from(handle)
+                    .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                println!(
+                    "action catalog memory hold n={count}; catalog and {count} search results retained for 15 seconds"
+                );
+                std::thread::sleep(Duration::from_secs(15));
+                Ok(())
+            },
+        )
     }
 
     #[test]

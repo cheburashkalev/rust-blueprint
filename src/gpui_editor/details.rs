@@ -1,10 +1,12 @@
 use super::inspector::{Properties, action, checkbox};
 use super::{
     Editor,
+    document::Document,
     input::{Change, TextInput},
 };
 use crate::graph::{
     HttpAction, HttpMethod, JsonField, JsonFieldEdit, JsonFieldType, Kind, NodeId, ResponseFormat,
+    UserEvent,
 };
 use gpui::{Context, Entity, Subscription, div, prelude::*, px, rgb};
 
@@ -35,11 +37,12 @@ pub(super) enum Field {
     /// reordering of other fields; `None` only while the field has no name yet.
     JsonName(Option<String>),
     ReturnType,
+    EventLimit,
     Argument(usize),
     LoopLabel,
     JumpLabel,
     MatchPattern(usize),
-    FlowInput(usize),
+    InputDefault(usize),
 }
 
 pub(super) fn button(
@@ -84,6 +87,24 @@ impl Editor {
         let subscription = cx.subscribe(&input, move |editor, input, _: &Change, cx| {
             let value = input.read(cx).value().to_owned();
             let Some(id) = editor.selected else { return };
+            if key == Field::EventLimit {
+                let Ok(limit) = value.trim().parse::<u16>() else {
+                    editor.set_status("Event limit must be between 1 and 1024".into());
+                    cx.notify();
+                    return;
+                };
+                if !(1..=1024).contains(&limit) {
+                    editor.set_status("Event limit must be between 1 and 1024".into());
+                    cx.notify();
+                    return;
+                }
+                if let Some(event) = editor.graph.user_event.as_mut() {
+                    event.dispatch_limit = limit;
+                    editor.changed();
+                }
+                cx.notify();
+                return;
+            }
             match &key {
                 Field::JsonName(name) => {
                     let Some(node) = editor.graph.nodes.get(&id) else {
@@ -134,6 +155,7 @@ impl Editor {
                             }
                         }
                         Field::ReturnType => node.return_type = value,
+                        Field::EventLimit => unreachable!(),
                         Field::LoopLabel => node.loop_label = value,
                         Field::JumpLabel => node.set_jump_label(&value),
                         Field::MatchPattern(index) => {
@@ -142,7 +164,7 @@ impl Editor {
                             };
                             arm.pattern = value;
                         }
-                        Field::FlowInput(slot) => {
+                        Field::InputDefault(slot) => {
                             if value.trim().is_empty() {
                                 node.input_defaults.remove(&slot);
                             } else {
@@ -296,6 +318,97 @@ impl Editor {
         }
         let mut content = Properties::default();
         content.group("Node").value("Name", node.display_name());
+        if let Some(mode) = node.syntax.as_ref().and_then(|s| s.index_mode()) {
+            use crate::graph::IndexMode;
+            content.group("Index").row(
+                "Mode",
+                self.select_option(
+                    ("index-mode", id.0),
+                    mode.label(),
+                    [IndexMode::Value, IndexMode::Shared, IndexMode::Mutable]
+                        .into_iter()
+                        .map(|m| (m.label().to_owned(), m))
+                        .collect(),
+                    cx,
+                    move |editor, next, _, cx| {
+                        if next == mode {
+                            return;
+                        }
+                        let result = editor.graph.set_index_mode(id, next);
+                        if result.is_ok() {
+                            editor.changed();
+                        }
+                        editor.property_result(result, cx);
+                    },
+                ),
+            );
+        }
+        if let Some(repeat) = node.syntax.as_ref().and_then(|s| s.vec_repeat()) {
+            let list = "List · vec![a, b]";
+            let repeated = "Repeat · vec![value; count]";
+            content.group("vec!").row(
+                "Mode",
+                self.select_option(
+                    ("vec-mode", id.0),
+                    if repeat { repeated } else { list },
+                    vec![(list.into(), false), (repeated.into(), true)],
+                    cx,
+                    move |editor, next, _, cx| {
+                        if next == repeat {
+                            return;
+                        }
+                        let result = editor.graph.set_vec_repeat(id, next);
+                        if result.is_ok() {
+                            editor.changed();
+                        }
+                        editor.property_result(result, cx);
+                        cx.notify();
+                    },
+                ),
+            );
+        }
+        if node.kind == Kind::RustSyntax
+            && !node.struct_type.is_empty()
+            && let Some(syntax) = node
+                .syntax
+                .as_ref()
+                .filter(|syntax| syntax.title.starts_with("Make "))
+        {
+            let group = content.group("Instance initialization");
+            group.value("Type", node.struct_type.clone());
+            group.value(
+                "Behavior",
+                "Each Make node stores its own field expressions. Connected pins override these values; Default is not required.",
+            );
+            for (index, name) in syntax.inputs.iter().enumerate() {
+                let slot = node.kind.inputs().len() + index;
+                let rust_type = syntax
+                    .input_types
+                    .get(index)
+                    .map_or("Rust expression", String::as_str);
+                group.row(
+                    format!("{name} : {rust_type}"),
+                    self.field(
+                        Field::InputDefault(slot),
+                        node.default_at(slot).unwrap_or_default().to_owned(),
+                        cx,
+                    ),
+                );
+                let status = if self
+                    .graph
+                    .links
+                    .iter()
+                    .any(|link| link.to == crate::graph::Pin { node: id, slot })
+                {
+                    "Connected pin overrides the expression"
+                } else if node.default_at(slot).is_some() {
+                    "Expression used for this instance"
+                } else {
+                    "Enter an expression or connect a value"
+                };
+                group.row(format!("{name} input"), div().min_w_0().child(status));
+            }
+        }
         let owner = self.selected_local();
         if let Some(owner) = owner {
             if let Some(crate::graph::LocalBinding::Named {
@@ -653,6 +766,76 @@ impl Editor {
                 self.type_choices(output, Some("No return value"), cx),
             );
         }
+        if node.kind == Kind::Start {
+            let group = content.group("User Event");
+            if let Some(settings) = self.graph.user_event.as_ref() {
+                group.row(
+                    "Definition",
+                    action("remove-user-event", "Remove user event").on_click(cx.listener(
+                        |editor, _, _, cx| {
+                            editor.graph.user_event = None;
+                            editor.panel.fields.clear();
+                            editor.changed();
+                            cx.notify();
+                        },
+                    )),
+                );
+                group.row(
+                    "Re-entry",
+                    action(("event-reentry", id.0), settings.reentry.label()).on_click(
+                        cx.listener(|editor, _, _, cx| {
+                            if let Some(event) = editor.graph.user_event.as_mut() {
+                                event.reentry = event.reentry.next();
+                            }
+                            editor.changed();
+                            cx.notify();
+                        }),
+                    ),
+                );
+                group.row(
+                    "Dispatch limit",
+                    self.field(Field::EventLimit, settings.dispatch_limit.to_string(), cx),
+                );
+                group.value(
+                    "Execution",
+                    "Calls run synchronously in Exec order. Reentrant calls follow the selected policy.",
+                );
+            } else {
+                group.row(
+                    "Definition",
+                    action("make-user-event", "Make user event").on_click(cx.listener(
+                        |editor, _, _, cx| {
+                            let valid = editor.document.as_ref().and_then(|document| {
+                                document
+                                    .functions
+                                    .items
+                                    .get(editor.function)
+                                    .map(|function| {
+                                        Document::validate_user_event(function, &document.source)
+                                    })
+                            });
+                            match valid {
+                                Some(Ok(())) => {
+                                    editor.graph.user_event = Some(UserEvent::default());
+                                    editor.changed();
+                                }
+                                Some(Err(error)) => editor.set_status(format!(
+                                    "Cannot mark this function as an event · {error:#}"
+                                )),
+                                None => editor.set_status(
+                                    "Open a Rust function before marking it as an event".into(),
+                                ),
+                            }
+                            cx.notify();
+                        },
+                    )),
+                );
+                group.value(
+                    "Parameters",
+                    "Use the function's typed parameters. Events must be safe, synchronous, return (), and use owned or 'static shared inputs.",
+                );
+            }
+        }
         if let Some(label) = match node.kind {
             Kind::Loop(LoopKind::For, _) => Some("Iterable if unwired"),
             Kind::RustAction(RustAction::Return(_) | RustAction::Break(_)) => {
@@ -663,7 +846,7 @@ impl Editor {
             content.group("Flow Control").row(
                 label,
                 self.field(
-                    Field::FlowInput(1),
+                    Field::InputDefault(1),
                     node.default_at(1).unwrap_or_default().into(),
                     cx,
                 ),
@@ -727,7 +910,7 @@ impl Editor {
                     group.row(
                         name,
                         self.field(
-                            Field::FlowInput(slot),
+                            Field::InputDefault(slot),
                             node.default_at(slot).unwrap_or_default().into(),
                             cx,
                         ),
@@ -748,7 +931,7 @@ impl Editor {
                 group.row(
                     label,
                     self.field(
-                        Field::FlowInput(slot),
+                        Field::InputDefault(slot),
                         node.default_at(slot).unwrap_or_default().into(),
                         cx,
                     ),

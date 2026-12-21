@@ -22,14 +22,20 @@ use variadics::Variadics;
 
 #[derive(Default)]
 pub struct Functions {
+    pub bound_imports: std::collections::BTreeMap<String,String>,
+    pub bound_sites: Vec<super::custom_types::bounds::Site>,
     pub(crate) drop_types: std::collections::BTreeSet<String>,
     pub enum_values: std::collections::BTreeMap<Vec<String>, Vec<ValueChoices>>,
     pub items: Vec<Function>,
     pub members: Vec<Member>,
     pub types: Vec<super::custom_types::TypeDefinition>,
+    pub traits: Vec<TraitDefinition>,
+    pub trait_implementations: Vec<TraitImplementation>,
+    pub impl_constants: Vec<(String, Option<String>, String)>,
     pub method_targets: std::collections::BTreeMap<String, MethodTarget>,
-    visibility_scope:Vec<String>,
+    visibility_scope: Vec<String>,
     current_owner: Option<String>,
+    current_trait: Option<String>,
     enclosing_generics: Vec<syn::GenericParam>,
     in_inherent: bool,
     pub first_item: Option<usize>,
@@ -50,6 +56,87 @@ pub struct MethodTarget {
     header: String,
     gates: String,
     ambiguous: bool,
+}
+
+#[derive(Clone)]
+pub struct TraitDefinition {
+    pub associated_items: Vec<String>,
+    pub name_offset: usize,
+    pub name: String,
+    pub range: Range<usize>,
+}
+
+#[derive(Clone)]
+pub struct TraitImplementation {
+    pub owner: String,
+    pub trait_path: String,
+    pub module: Vec<String>,
+    pub range: Range<usize>,
+    pub methods: std::collections::BTreeSet<String>,
+    position: usize,
+}
+
+impl TraitImplementation {
+    pub fn insert_method(
+        &self,
+        source: &str,
+        signature: &str,
+        attributes: &[String],
+        method_name: &str,
+        newline: &str,
+    ) -> Result<(String, Range<usize>)> {
+        anyhow::ensure!(
+            !self.methods.contains(method_name),
+            "Trait implementation already contains `{method_name}`"
+        );
+        anyhow::ensure!(
+            source.as_bytes().get(self.position) == Some(&b'}'),
+            "Trait implementation changed before the method could be added"
+        );
+
+        let close_line_start = source[..self.position]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let close_indent = &source[close_line_start..self.position];
+        let mut updated = source.to_owned();
+        let (insert_at, insertion) = if close_indent.chars().all(char::is_whitespace) {
+            let method_indent = format!("{close_indent}    ");
+            let mut insertion = String::new();
+            for attribute in attributes {
+                insertion.push_str(&method_indent);
+                insertion.push_str(attribute);
+                insertion.push_str(newline);
+            }
+            insertion.push_str(&method_indent);
+            insertion.push_str(signature);
+            insertion.push_str(" { todo!() }");
+            insertion.push_str(newline);
+            (close_line_start, insertion)
+        } else {
+            let impl_line_start = source[..self.range.start]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            let impl_indent: String = source[impl_line_start..self.range.start]
+                .chars()
+                .take_while(|character| matches!(character, ' ' | '\t'))
+                .collect();
+            let method_indent = format!("{impl_indent}    ");
+            let mut insertion = newline.to_owned();
+            for attribute in attributes {
+                insertion.push_str(&method_indent);
+                insertion.push_str(attribute);
+                insertion.push_str(newline);
+            }
+            insertion.push_str(&method_indent);
+            insertion.push_str(signature);
+            insertion.push_str(" { todo!() }");
+            insertion.push_str(newline);
+            insertion.push_str(&impl_indent);
+            (self.position, insertion)
+        };
+        updated.insert_str(insert_at, &insertion);
+        Ok((updated, insert_at..insert_at + insertion.len()))
+    }
 }
 
 impl MethodTarget {
@@ -85,6 +172,7 @@ pub struct Function {
     pub scoped_generics: Vec<syn::GenericParam>,
     pub name_offset: usize,
     pub owner: Option<String>,
+    pub implementation_trait: Option<String>,
     inherent: bool,
     pub name: String,
     pub item_range: Range<usize>,
@@ -107,6 +195,8 @@ impl Functions {
             + file.shebang.as_ref().map_or(0, String::len);
         let mut functions = Self {
             offset,
+            bound_imports: super::custom_types::bounds::imports(&file.items),
+            bound_sites: super::custom_types::bounds::sites(&file,offset),
             variadics: Rc::new(Variadics::from_items(&file.items)),
             first_item: file
                 .items
@@ -179,6 +269,13 @@ impl<'ast> Visit<'ast> for Functions {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if item
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("test"))
+        {
+            return;
+        }
         self.add(
             (&item.sig, &item.attrs, item.span().byte_range()),
             Some(&item.block),
@@ -236,12 +333,22 @@ impl<'ast> Visit<'ast> for Functions {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let outer=std::mem::take(&mut self.visibility_scope);
-        self.visibility_scope=super::rust_modules::limit_scope(&self.scope,&outer,&item.vis).unwrap_or_else(||self.scope.clone());
+        if item.attrs.iter().any(|attribute| {
+            attribute.path().is_ident("cfg")
+                && matches!(
+                    attribute.parse_args::<syn::Meta>(),
+                    Ok(syn::Meta::Path(path)) if path.is_ident("test")
+                )
+        }) {
+            return;
+        }
+        let outer = std::mem::take(&mut self.visibility_scope);
+        self.visibility_scope = super::rust_modules::limit_scope(&self.scope, &outer, &item.vis)
+            .unwrap_or_else(|| self.scope.clone());
         self.enter(item.ident.to_string(), |this| {
             syn::visit::visit_item_mod(this, item)
         });
-        self.visibility_scope=outer;
+        self.visibility_scope = outer;
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
@@ -268,8 +375,37 @@ impl<'ast> Visit<'ast> for Functions {
             }
             _ => item.self_ty.to_token_stream().to_string(),
         };
+        for member in &item.items {
+            if let syn::ImplItem::Const(c) = member {
+                self.impl_constants.push((
+                    self.qualified(&owner),
+                    item.trait_.as_ref().map(|(_, path, _)|path.to_token_stream().to_string().replace(" :: ", "::")),
+                    format!("const {}: {}", c.ident, c.ty.to_token_stream().to_string().replace(" :: ", "::")),
+                ));
+            }
+        }
+        if let Some((_, path, _)) = &item.trait_ {
+            self.trait_implementations.push(TraitImplementation {
+                owner: self.qualified(&owner),
+                trait_path: path.to_token_stream().to_string().replace(" :: ", "::"),
+                module: self.scope.clone(),
+                range: item.span().byte_range().start + self.offset
+                    ..item.span().byte_range().end + self.offset,
+                methods: item
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        syn::ImplItem::Fn(method) => Some(method.sig.ident.to_string()),
+                        _ => None,
+                    })
+                    .collect(),
+                position: item.brace_token.span.close().byte_range().start + self.offset,
+            });
+        }
         if item.trait_.as_ref().is_some_and(|(_, path, _)| {
-            path.segments.last().is_some_and(|part| part.ident == "Drop")
+            path.segments
+                .last()
+                .is_some_and(|part| part.ident == "Drop")
         }) {
             let mut module = self.scope.clone();
             let mut path = owner.as_str();
@@ -287,6 +423,12 @@ impl<'ast> Visit<'ast> for Functions {
             self.drop_types.insert(module.join("::"));
         }
         let previous = self.current_owner.replace(self.qualified(&owner));
+        let previous_trait = std::mem::replace(
+            &mut self.current_trait,
+            item.trait_
+                .as_ref()
+                .map(|(_, path, _)| path.to_token_stream().to_string().replace(" :: ", "::")),
+        );
         let previous_inherent = std::mem::replace(&mut self.in_inherent, item.trait_.is_none());
         let previous_generics = std::mem::replace(
             &mut self.enclosing_generics,
@@ -297,6 +439,7 @@ impl<'ast> Visit<'ast> for Functions {
         });
         self.in_inherent = previous_inherent;
         self.enclosing_generics = previous_generics;
+        self.current_trait = previous_trait;
         self.current_owner = previous;
     }
 
@@ -308,9 +451,22 @@ impl<'ast> Visit<'ast> for Functions {
         let previous = self
             .current_owner
             .replace(self.qualified(&item.ident.to_string()));
+        self.traits.push(TraitDefinition {
+            associated_items: item.items.iter().filter_map(|member| match member {
+                syn::TraitItem::Type(ty) => Some(format!("type {}", ty.ident)),
+                syn::TraitItem::Const(c) => Some(format!("const {}", c.ident)),
+                _ => None,
+            }).collect(),
+            name_offset: item.ident.span().byte_range().start + self.offset,
+            name: self.qualified(&item.ident.to_string()),
+            range: item.span().byte_range().start + self.offset
+                ..item.span().byte_range().end + self.offset,
+        });
+        let previous_trait = self.current_trait.take();
         self.enter(item.ident.to_string(), |this| {
             syn::visit::visit_item_trait(this, item)
         });
+        self.current_trait = previous_trait;
         self.current_owner = previous;
         self.enclosing_generics = previous_generics;
     }
@@ -360,7 +516,7 @@ impl Functions {
         &mut self,
         (sig, attrs, range): (&syn::Signature, &[syn::Attribute], Range<usize>),
         block: Option<&Block>,
-        visibility:Option<&syn::Visibility>,
+        visibility: Option<&syn::Visibility>,
         free: bool,
     ) {
         let module = self.scope[..self.scope.len().saturating_sub(usize::from(!free))].to_vec();
@@ -374,10 +530,7 @@ impl Functions {
                     path.as_str()
                 }
             });
-            format!(
-                "self::{impl_path}::{}",
-                sig.ident,
-            )
+            format!("self::{impl_path}::{}", sig.ident,)
         };
         let call = syn::parse_str::<syn::ExprPath>(&item_path)
             .ok()
@@ -409,6 +562,7 @@ impl Functions {
                 .collect(),
             name_offset: sig.ident.span().byte_range().start + self.offset,
             owner: self.current_owner.clone(),
+            implementation_trait: self.current_trait.clone(),
             inherent: self.in_inherent,
             name,
             item_range: (range.start + self.offset)..(range.end + self.offset),
@@ -416,8 +570,13 @@ impl Functions {
             offset: self.offset,
             signature: SignatureSource::new(sig, attrs, range.start + self.offset, self.offset),
             entry_inputs: entry::parameters(&sig.inputs),
-            callable_scope:visibility.and_then(|vis|super::rust_modules::limit_scope(&module,&self.visibility_scope,vis)),
-            impl_type:self.in_inherent.then(||self.scope.last().cloned()).flatten(),
+            callable_scope: visibility.and_then(|vis| {
+                super::rust_modules::limit_scope(&module, &self.visibility_scope, vis)
+            }),
+            impl_type: self
+                .in_inherent
+                .then(|| self.scope.last().cloned())
+                .flatten(),
             module,
             call,
             free,
@@ -430,6 +589,10 @@ impl Function {
     pub fn inherent(&self) -> bool {
         self.inherent
     }
+
+    pub fn is_trait_declaration(&self) -> bool {
+        self.owner.is_some() && !self.inherent && self.implementation_trait.is_none()
+    }
     pub fn module_path(&self) -> &[String] {
         &self.module
     }
@@ -438,18 +601,24 @@ impl Function {
         self.call.as_ref().filter(|_| self.free || self.inherent)
     }
 
-    pub fn receiver_type(&self)->Option<&str>{self.impl_type.as_deref()}
+    pub fn receiver_type(&self) -> Option<&str> {
+        self.impl_type.as_deref()
+    }
 
-    pub fn visible_from(&self,caller:&Self)->bool{
-        self.callable_scope.as_ref().is_some_and(|scope|caller.module.starts_with(scope))
+    pub fn visible_from(&self, caller: &Self) -> bool {
+        self.callable_scope
+            .as_ref()
+            .is_some_and(|scope| caller.module.starts_with(scope))
     }
 
     pub fn call_from(&self, caller: &Self) -> Option<RustFunction> {
-        if !self.visible_from(caller){return None;}
+        if !self.visible_from(caller) {
+            return None;
+        }
         self.relative_call(caller)
     }
 
-    pub fn relative_call(&self,caller:&Self)->Option<RustFunction>{
+    pub fn relative_call(&self, caller: &Self) -> Option<RustFunction> {
         let mut call = self.call.clone()?;
         let name = call.path.strip_prefix("self::")?;
         call.path = relative_item_path(&caller.module, &self.module, name);
@@ -556,6 +725,6 @@ fn interior(brace: &Brace) -> Range<usize> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod tests;

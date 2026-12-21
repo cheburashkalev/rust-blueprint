@@ -1,14 +1,20 @@
 use super::{AddSymbol, Editor};
 use crate::{gpui_editor::dock::Pane, graph::NodeId, project::reverse::MemberKind};
-use anyhow::{bail, Context as _, Result};
-use gpui::{div, prelude::*, px, rgb, Context, Div, MouseButton, Stateful, Window};
+use anyhow::{Context as _, Result, bail};
+use gpui::{Context, Div, MouseButton, Stateful, Window, div, prelude::*, px, rgb};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::gpui_editor) enum ContextTarget {
     Function(usize),
     Local(NodeId),
-    Member { key: String, kind: AddSymbol },
-    Type { key: String, kind: crate::project::custom_types::TypeKind },
+    Member {
+        key: String,
+        kind: AddSymbol,
+    },
+    Type {
+        key: String,
+        kind: crate::project::custom_types::TypeKind,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -21,6 +27,8 @@ enum ContextAction {
     Rename,
     MakeNode(usize),
     BreakNode,
+    Delete,
+    ConfirmDelete,
 }
 
 impl Editor {
@@ -34,6 +42,7 @@ impl Editor {
         let row = row.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |editor, _, _, cx| {
+                editor.sidebar.confirm_delete_type = false;
                 editor.sidebar.outline_context = Some(right_target.clone());
                 editor.sidebar.outline_menu = None;
                 cx.stop_propagation();
@@ -85,7 +94,9 @@ impl Editor {
                 ]);
             }
             ContextTarget::Member { key: _, kind } => {
-                if kind == AddSymbol::Macro {
+                if kind == AddSymbol::Trait {
+                    actions.push(("Edit trait".into(), ContextAction::Open));
+                } else if kind == AddSymbol::Macro {
                     actions.push(("Edit macro".into(), ContextAction::Open));
                     actions.push(("Add macro node".into(), ContextAction::AddNode));
                 } else {
@@ -140,6 +151,25 @@ impl Editor {
             }
         }
 
+        if matches!(
+            target,
+            ContextTarget::Type { .. }
+                | ContextTarget::Member {
+                    kind: AddSymbol::Trait,
+                    ..
+                }
+        ) {
+            if self.sidebar.confirm_delete_type {
+                actions = vec![("Confirm delete".into(), ContextAction::ConfirmDelete)];
+            } else {
+                let label = if matches!(target, ContextTarget::Type { .. }) {
+                    "Delete type…"
+                } else {
+                    "Delete trait…"
+                };
+                actions.push((label.into(), ContextAction::Delete));
+            }
+        }
         let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
         let popup_bounds = bounds.clone();
         let outside_bounds = popup_bounds.clone();
@@ -200,6 +230,30 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         match action {
+            ContextAction::Delete => {
+                self.sidebar.confirm_delete_type = true;
+                self.sidebar.outline_context = Some(target.clone());
+                return Ok(());
+            }
+            ContextAction::ConfirmDelete => {
+                let doc = self.document.as_ref().context("Open a Rust file")?;
+                let removing_active = matches!(target, ContextTarget::Member {key, kind: AddSymbol::Trait}
+                    if doc.functions.items.get(self.function).is_some_and(|f|
+                        f.is_trait_declaration() && f.owner.as_deref() == Some(key.as_str())));
+                if removing_active && self.graph_needs_save() {
+                    bail!("Save the active method before deleting its trait");
+                }
+                let reopen = removing_active.then(|| doc.path.clone());
+                let source = remove_declaration(&doc.source, target)?;
+                self.save_outline_source(source)?;
+                if let Some(path) = reopen {
+                    self.install_document(crate::gpui_editor::document::Document::open(&path)?, None)?;
+                }
+                self.panel.outline = None;
+                self.panel.symbol_name = None;
+                self.sidebar.confirm_delete_type = false;
+                return Ok(());
+            }
             ContextAction::Open => return self.open_context_target(target, cx),
             ContextAction::AddNode => return self.add_context_node(target),
             ContextAction::Get => return self.add_context_variable(target, false),
@@ -271,6 +325,10 @@ impl Editor {
                 self.select_local(*id, true);
                 Ok(())
             }
+            ContextTarget::Member {
+                key,
+                kind: AddSymbol::Trait,
+            } => self.select_trait(key, cx),
             ContextTarget::Member { key, kind } => self.begin_member(key, *kind, cx),
             ContextTarget::Type { key, .. } => self.select_outline_type(key, cx),
         }
@@ -391,6 +449,15 @@ impl Editor {
                 .get(*index)
                 .map(|function| function.name_offset)
                 .context("Function no longer exists")?,
+            ContextTarget::Member {
+                key,
+                kind: AddSymbol::Trait,
+            } => parsed
+                .traits
+                .iter()
+                .find(|t| t.name == *key)
+                .map(|t| t.name_offset)
+                .context("Trait no longer exists")?,
             ContextTarget::Member { key, kind } => parsed
                 .members
                 .iter()
@@ -471,7 +538,9 @@ impl Editor {
         let mut node = crate::graph::Node::new(crate::graph::Kind::RustSyntax);
         node.syntax = Some(syntax);
         node.struct_type = definition.path_from(caller.module_path());
-        let id = self.graph.place(node, self.canvas_position(self.canvas_center()))?;
+        let id = self
+            .graph
+            .place(node, self.canvas_position(self.canvas_center()))?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();
@@ -497,14 +566,78 @@ impl Editor {
             .find(|ty| ty.name == *key)
             .context("Type no longer exists")?;
         let type_name = definition.path_from(caller.module_path());
-        let fields=crate::project::projections::resolve(&type_name,None,&document.functions,caller.module_path()).context("No accessible fields")?.projections();
+        let fields = crate::project::projections::resolve(
+            &type_name,
+            None,
+            &document.functions,
+            caller.module_path(),
+        )
+        .context("No accessible fields")?
+        .projections();
         let mut node = crate::graph::Node::break_struct(&type_name, fields);
         node.value.clone_from(&type_name);
-        let id = self.graph.place(node, self.canvas_position(self.canvas_center()))?;
+        let id = self
+            .graph
+            .place(node, self.canvas_position(self.canvas_center()))?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();
         self.reveal_pane(Pane::Blueprint);
         Ok(())
     }
+}
+
+fn remove_declaration(source: &str, target: &ContextTarget) -> Result<String> {
+    let parsed = super::Functions::parse(source)?;
+    let ranges: Vec<_> = match target {
+        ContextTarget::Type { key, kind } => parsed
+            .types
+            .iter()
+            .filter(|t| t.name == *key && t.kind() == *kind)
+            .map(|t| t.range.clone())
+            .collect(),
+        ContextTarget::Member {
+            key,
+            kind: AddSymbol::Trait,
+        } => parsed
+            .traits
+            .iter()
+            .filter(|t| t.name == *key)
+            .map(|t| t.range.clone())
+            .collect(),
+        _ => bail!("Select a type or trait"),
+    };
+    let [range] = ranges.as_slice() else {
+        bail!("Missing or ambiguous declaration")
+    };
+    let mut updated = source.to_owned();
+    updated.replace_range(range.clone(), "");
+    syn::parse_file(&updated)?;
+    Ok(updated)
+}
+
+#[test]
+fn delete_declaration_only_in_selected_module() -> Result<()> {
+    use crate::project::custom_types::TypeKind;
+    let source =
+        "type A = bool; mod api { #[allow(dead_code)] type A = u8; trait Task {} } fn main() {}";
+    let target = ContextTarget::Type {
+        key: "api::A".into(),
+        kind: TypeKind::Alias,
+    };
+    let updated = remove_declaration(source, &target)?;
+    assert_eq!(
+        updated,
+        source.replace("#[allow(dead_code)] type A = u8;", "")
+    );
+    assert!(remove_declaration(&updated, &target).is_err());
+    let target = ContextTarget::Member {
+        key: "api::Task".into(),
+        kind: AddSymbol::Trait,
+    };
+    assert_eq!(
+        remove_declaration(&updated, &target)?,
+        updated.replace("trait Task {}", "")
+    );
+    Ok(())
 }

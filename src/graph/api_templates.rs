@@ -18,6 +18,19 @@ impl Graph {
             .context("Missing route")?
             .http_handler = "health::health".into();
         let serve = graph.add(Kind::HttpAction(HttpAction::Serve), [800.0, 80.0])?;
+        graph.notes.insert(
+            create,
+            "Настройте адрес и порт сервера в Details. Порт 0 выбирает свободный порт.".into(),
+        );
+        graph.notes.insert(
+            route,
+            "Настройте метод, путь и обработчик в Details; новые маршруты добавляйте перед Serve."
+                .into(),
+        );
+        graph.notes.insert(
+            serve,
+            "Serve запускает сервер после настройки маршрутов.".into(),
+        );
         for (from, output, to, input) in [
             (NodeId(0), 0, create, 0),
             (create, 0, route, 0),
@@ -60,6 +73,14 @@ impl Graph {
             Kind::HttpAction(HttpAction::Respond(ResponseFormat::Json)),
             [800.0, 80.0],
         )?;
+        graph.notes.insert(
+            value,
+            "Измените значение ответа или задайте его нодой из меню действий.".into(),
+        );
+        graph.notes.insert(
+            object,
+            "Имена и типы JSON-полей настраиваются в Details.".into(),
+        );
         for (from, output, to, input) in [
             (NodeId(0), 0, response, 0),
             (value, 0, object, 0),

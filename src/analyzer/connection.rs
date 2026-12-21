@@ -25,7 +25,22 @@ impl Connection {
         stop: Arc<AtomicBool>,
         documents: &Documents,
     ) -> Result<Self> {
-        let mut command = Command::new("rust-analyzer");
+        Self::start_with_command(
+            Command::new("rust-analyzer"),
+            root,
+            detached,
+            stop,
+            documents,
+        )
+    }
+
+    fn start_with_command(
+        mut command: Command,
+        root: &Path,
+        detached: Option<&Path>,
+        stop: Arc<AtomicBool>,
+        documents: &Documents,
+    ) -> Result<Self> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -257,6 +272,29 @@ impl Drop for Connection {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn missing_analyzer_reports_how_to_install_it() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let missing = root.path().join("missing-rust-analyzer.exe");
+    let error = Connection::start_with_command(
+        Command::new(missing),
+        root.path(),
+        None,
+        Arc::new(AtomicBool::new(false)),
+        &Documents::default(),
+    )
+    .err()
+    .context("Starting a missing analyzer should fail")?;
+    anyhow::ensure!(
+        error
+            .to_string()
+            .contains("Install it with rustup component add rust-analyzer"),
+        "Unexpected error: {error}"
+    );
+    Ok(())
 }
 
 fn text_change(old: &str, new: &str) -> Value {

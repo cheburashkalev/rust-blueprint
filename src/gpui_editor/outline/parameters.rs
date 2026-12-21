@@ -1,6 +1,6 @@
 use super::{Draft, Editor, TextInput, action};
 use crate::gpui_editor::{input::Commit, inspector::Properties, picker::CONST_TYPES};
-use crate::project::custom_types::{TypeDefinition, parameter_name};
+use crate::project::custom_types::{TypeDefinition, bounds, parameter_name};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Entity, Window, div, prelude::*};
 use quote::ToTokens;
@@ -135,7 +135,7 @@ impl Draft {
             | Self::TypeName {
                 key, parameters, ..
             } => Some((key, parameters)),
-            Self::Member(_) => None,
+            Self::Trait { .. } | Self::Member(_) | Self::Bounds(_) => None,
         }
     }
 }
@@ -186,7 +186,6 @@ impl Editor {
         parameters: &[Entity<TextInput>],
         cx: &mut Context<Self>,
     ) {
-        let group = sheet.group("Type parameters");
         let Some(ty) = self
             .document
             .as_ref()
@@ -194,6 +193,7 @@ impl Editor {
         else {
             return;
         };
+        let group = sheet.group("Type parameters");
         for (index, (input, param)) in parameters.iter().zip(&ty.generics().params).enumerate() {
             let remove = action(("remove-type-parameter", index), "×").on_click(cx.listener(
                 move |e, _, _, cx| {
@@ -256,6 +256,16 @@ impl Editor {
                     .child(div().flex_1().min_w_0().child(input.clone()))
                     .child(remove),
             );
+            if let Some(doc) = &self.document {
+                for site in doc
+                    .functions
+                    .bound_sites
+                    .iter()
+                    .filter(|site| site.range.contains(&ty.name_offset))
+                {
+                    self.bound_rows(group, site, Some(&parameter_name(param)), Some(key), cx);
+                }
+            }
         }
         let add =
             action("add-type-parameter", "+ Add parameter").on_click(cx.listener(|e, _, w, cx| {
@@ -302,6 +312,199 @@ impl Editor {
             .find(|t| t.name == key)
             .context("Type no longer exists")?;
         Ok((ty, &doc.source))
+    }
+
+    pub(in crate::gpui_editor) fn declaration_bounds(
+        &self,
+        sheet: &mut Properties,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &self.document else { return };
+        for site in doc
+            .functions
+            .bound_sites
+            .iter()
+            .filter(|site| site.range.contains(&offset))
+        {
+            let group = sheet.group(&format!("Bounds - {}", site.label));
+            self.bound_rows(group, site, None, None, cx);
+        }
+    }
+
+    fn bound_rows(
+        &self,
+        group: &mut crate::gpui_editor::inspector::Group,
+        site: &bounds::Site,
+        filter: Option<&str>,
+        key: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = &self.document else { return };
+        let mut names = std::collections::BTreeSet::new();
+        names.insert("'static".to_owned());
+        for lt in site.generics.lifetimes() {
+            names.insert(lt.lifetime.to_string());
+        }
+        let lifetimes = names.clone();
+        names.insert("?Sized".into());
+        names.extend(doc.functions.traits.iter().map(|t| t.name.clone()));
+        names.extend(doc.functions.bound_imports.keys().cloned());
+        names.extend(
+            crate::project::custom_types::bounds::PRELUDE
+                .iter()
+                .map(|s| s.to_string()),
+        );
+        names.extend(
+            self.standard
+                .iter()
+                .flat_map(|lib| lib.types.iter())
+                .filter(|(_, d)| d.url.as_deref().is_some_and(|v| v.contains("/trait.")))
+                .chain(self.libs.indexed_traits())
+                .map(|(name, _)| name.clone()),
+        );
+        for (number, row) in site.groups.iter().enumerate() {
+            if let Some(f) = filter {
+                if f != row.name
+                    && (site
+                        .generics
+                        .params
+                        .iter()
+                        .any(|p| parameter_name(p) == row.name)
+                        || site
+                            .generics
+                            .params
+                            .first()
+                            .is_none_or(|p| parameter_name(p) != f))
+                {
+                    continue;
+                }
+            }
+            let title = if row.predicate {
+                format!("where {}", row.name)
+            } else {
+                format!("{} bounds", row.name)
+            };
+            let options = if row.lifetime { &lifetimes } else { &names };
+            for index in 0..=row.entries.len() {
+                let entry = row.entries.get(index);
+                let selected = entry.map(|_| index);
+                let id = format!("bound-{}-{number}-{index}", site.range.start);
+                let owner_key = key.map(str::to_owned);
+                let revision = doc.revision();
+                let identity = doc.identity.clone();
+                let edit = row.clone();
+                let commit = move |editor: &mut Self,
+                                   value: Option<&str>,
+                                   cx: &mut Context<Self>|
+                      -> Result<()> {
+                    let doc = editor.document.as_ref().context("Open a Rust file")?;
+                    ensure!(
+                        doc.identity == identity && doc.revision() == revision,
+                        "Declaration has changed"
+                    );
+                    if owner_key.is_some() {
+                        editor.change_parameters(cx, |source, _| {
+                            edit.edit(source, selected, value)
+                        })?;
+                    } else {
+                        let mut source = doc.source.clone();
+                        edit.edit(&mut source, selected, value)?;
+                        editor.write_outline_source(
+                            source,
+                            crate::gpui_editor::Document::save_type_parameters,
+                        )?;
+                        editor.panel.signature = None;
+                    }
+                    Ok(())
+                };
+                let apply = commit.clone();
+                let label = entry
+                    .and_then(|(_, r)| doc.source.get(r.clone()))
+                    .unwrap_or("+ Add bound");
+                let picker = self.picker(
+                    id.clone(),
+                    label,
+                    options
+                        .iter()
+                        .filter(|v| **v != row.name)
+                        .cloned()
+                        .collect(),
+                    crate::gpui_editor::picker::InputMode::Bound,
+                    cx,
+                    move |e, value, _, cx| {
+                        let result = apply(e, Some(value), cx);
+                        e.property_result(result, cx);
+                    },
+                );
+                let mut line = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(div().flex_1().min_w_0().child(picker));
+                if entry.is_some() {
+                    let commit = commit.clone();
+                    line = line.child(action(format!("{id}-remove"), "\u{d7}").on_click(
+                        cx.listener(move |e, _, _, cx| {
+                            let result = commit(e, None, cx);
+                            e.property_result(result, cx);
+                        }),
+                    ));
+                }
+                group.row(&title, line);
+                if let Some((bound, _)) = entry
+                    && let Ok(syn::TypeParamBound::Trait(t)) =
+                        syn::parse_str::<syn::TypeParamBound>(&bound.text)
+                    && let Some(segment) = t.path.segments.last()
+                {
+                    let definition = self.bound_definition(&t);
+                    if definition.is_none()
+                        && !names.iter().any(|n| {
+                            n.rsplit("::")
+                                .next()
+                                .is_some_and(|leaf| segment.ident == leaf)
+                        })
+                    {
+                        group.value(
+                            "Unresolved",
+                            format!("{} - check with Cargo", segment.ident),
+                        );
+                    }
+                    for (number, field) in bounds::argument_fields(&t, definition.as_ref())
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let edit = commit.clone();
+                        let original = t.clone();
+                        let current = field.current.clone();
+                        let name = field.label.clone();
+                        let context = key
+                            .map_or(crate::gpui_editor::picker::TypeScope::Function, |k| {
+                                crate::gpui_editor::picker::TypeScope::Owner(k.to_owned())
+                            });
+                        let scope = key
+                            .and_then(|k| doc.functions.types.iter().find(|ty| ty.name == k))
+                            .map_or(&[][..], |t| t.scope.as_slice());
+                        let control = self.rust_type_picker(
+                            format!("{id}-arg-{number}"),
+                            &current,
+                            None,
+                            scope,
+                            context,
+                            cx,
+                            move |e, value, _, cx| {
+                                let result = field
+                                    .apply(original.clone(), value)
+                                    .and_then(|text| edit(e, Some(&text), cx));
+                                e.property_result(result, cx);
+                            },
+                        );
+                        group.row(&format!("{}::{name}", segment.ident), control);
+                    }
+                }
+            }
+        }
     }
 
     fn change_parameters<T>(
@@ -449,6 +652,263 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::project::reverse::Functions;
+
+    fn compile_bound_source(source: &str) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("lib.rs"), source)?;
+        let output = std::process::Command::new("rustc")
+            .current_dir(dir.path())
+            .args([
+                "--edition=2024",
+                "--crate-type=lib",
+                "--emit=metadata",
+                "lib.rs",
+            ])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{source}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
+
+    fn bound_edit(
+        source: &mut String,
+        label: &str,
+        name: &str,
+        predicate: bool,
+        index: Option<usize>,
+        value: Option<&str>,
+    ) -> Result<()> {
+        let doc = Functions::parse(source)?;
+        let site = doc
+            .bound_sites
+            .iter()
+            .find(|s| s.label == label)
+            .context("site")?;
+        let group = site
+            .groups
+            .iter()
+            .find(|r| r.name == name && r.predicate == predicate)
+            .context("bound group")?;
+        group.edit(source, index, value)?;
+        if let Some(ty) = doc
+            .types
+            .iter()
+            .find(|t| site.range.contains(&t.name_offset))
+        {
+            ty.sync_method_impls(source)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn generic_bounds_update_impl_associated_type() -> Result<()> {
+        let mut source =
+            "struct Seq<T: Iterator<Item=u8>>(T); impl<U: Send + Iterator<Item=u8>> Seq<U> {}"
+                .to_owned();
+        bound_edit(
+            &mut source,
+            "Seq",
+            "T",
+            false,
+            Some(0),
+            Some("Iterator<Item=String>"),
+        )?;
+        assert!(
+            !source.contains("u8") && source.contains("Send"),
+            "{source}"
+        );
+        compile_bound_source(&source)
+    }
+
+    #[test]
+    fn generic_bounds_preserve_declaration_and_independent_impl_requirements() -> Result<()> {
+        let mut source = r#"/// Keep documentation.
+#[derive(Clone)]
+pub struct Matrix2<T, /* other */ U = usize> { values: Vec<T>, count: U }
+impl<V: Send, W> Matrix2<V,W> where W: Copy { fn read<X: Sync>(&self) {} }
+trait Marker {}
+impl<A, B> Marker for Matrix2<A,B> where B: Sync {}
+"#
+        .to_owned();
+        for bound in ["Default", "Clone"] {
+            bound_edit(&mut source, "Matrix2", "T", false, None, Some(bound))?;
+        }
+        assert!(
+            source.contains("Matrix2<T: Default + Clone, /* other */ U = usize>"),
+            "{source}"
+        );
+        assert!(source.contains("impl<V: Send + Default + Clone, W>"));
+        assert!(source.contains("where W: Copy { fn read<X: Sync>"));
+        assert!(source.starts_with("/// Keep documentation.\n#[derive(Clone)]"));
+        compile_bound_source(&source)?;
+        bound_edit(&mut source, "Matrix2", "U", true, None, Some("Sync"))?;
+        compile_bound_source(&source)?;
+        bound_edit(&mut source, "Matrix2", "U", true, Some(0), None)?;
+        bound_edit(&mut source, "Matrix2", "T", false, Some(1), Some("Sync"))?;
+        bound_edit(&mut source, "Matrix2", "T", false, Some(0), None)?;
+        assert!(source.contains("Matrix2<T: Sync, /* other */ U = usize>"));
+        compile_bound_source(&source)
+    }
+
+    #[test]
+    fn generic_bounds_methods_traits_aliases_impls_and_where_compile() -> Result<()> {
+        let mut s = r#"pub enum Message<'a, T, U> { A(&'a T), B(U) }
+trait Convert<F> { fn apply<X>(&self, x:X); }
+struct Wrapper<T>(T);
+impl<T> Wrapper<T> { fn map<U>(&self, x:U) {} }
+type Values<T> = Vec<T>;
+fn process<T,F>(t:T,f:F) where T: Send {}
+"#
+        .to_owned();
+        for (label, param, predicate, bound) in [
+            ("Message", "T", false, "'a"),
+            ("Message", "U", false, "AsRef<str>"),
+            ("trait Convert", "F", false, "for<'a> Fn(&'a str)"),
+            ("fn apply", "X", true, "Into<String>"),
+            ("impl Wrapper < T >", "T", false, "Clone"),
+            ("fn map", "U", false, "Iterator<Item = String>"),
+            ("Values", "T", false, "Clone"),
+            ("fn process", "T", true, "Sync"),
+            ("fn process", "T", true, "'static"),
+            ("fn process", "F", true, "for<'a> Fn(&'a str)"),
+        ] {
+            bound_edit(&mut s, label, param, predicate, None, Some(bound))?;
+        }
+        compile_bound_source(&s)?;
+        bound_edit(&mut s, "fn process", "F", true, Some(0), None)?;
+        compile_bound_source(&s)
+    }
+
+    #[test]
+    #[ignore = "native GPUI and Rust toolchain"]
+    fn generic_bounds_editor_history_reopen_and_member_lookup() -> Result<()> {
+        use crate::gpui_editor::{Document, run_window_test};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("lib.rs");
+        std::fs::write(
+            &path,
+            r#"pub struct Dimensions;
+pub struct Matrix2<T> { dimensions: Dimensions, values: Vec<T> }
+trait Produce<A> {type Output; fn produce(&self, a:A)->Self::Output;}
+fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) where I: Iterator<Item=String> {}
+"#,
+        )?;
+        if std::env::var_os("RUST_BLUEPRINT_TEST_BOUNDS_WINDOW").is_some() {
+            use crate::gpui_editor::{input, picker, shortcuts};
+            use gpui::AppContext;
+            let file = path.clone();
+            gpui_platform::application().run(move |cx| {
+                input::init(cx);
+                picker::init(cx);
+                shortcuts::bind(cx);
+                cx.open_window(
+                    gpui::WindowOptions {
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("Matrix2 bounds test".into()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    move |w, cx| {
+                        cx.new(|cx| {
+                            let mut e = Editor::new(w, cx);
+                            e.welcome = false;
+                            e.install_document(Document::open(&file).unwrap(), Some(1))
+                                .unwrap();
+                            e.select_outline_type("Matrix2", cx).unwrap();
+                            e
+                        })
+                    },
+                )
+                .detach_and_log_err(cx);
+                cx.on_window_closed(|cx, _| cx.quit()).detach();
+                cx.activate(true);
+            });
+            let saved = Document::open(&path)?;
+            ensure!(
+                saved.source.contains("Matrix2<T: Default + Clone>"),
+                "{}",
+                saved.source
+            );
+            return compile_bound_source(&saved.source);
+        }
+        let standard = crate::rust_nodes::standard::load()?;
+        run_window_test(
+            move |cx| {
+                cx.open_window(
+                    gpui::WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |w, cx| {
+                        cx.new(|cx| {
+                            let mut editor = Editor::new(w, cx);
+                            editor.standard = Some(standard);
+                            editor.welcome = false;
+                            editor
+                        })
+                    },
+                )
+            },
+            move |cx, handle| {
+                handle.update(cx, |e, _, cx| -> Result<()> {
+                    let doc = Document::open(&path)?;
+                    let index = doc
+                        .functions
+                        .items
+                        .iter()
+                        .position(|f| f.name.ends_with("use_bounds"))
+                        .context("function")?;
+                    e.install_document(doc, Some(index))?;
+                    e.select_outline_type("Matrix2", cx)?;
+                    for bound in ["Default", "Clone"] {
+                        let _form = e.outline_form(cx);
+                        e.change_parameters(cx, |source, ty| {
+                            bounds::groups(ty.generics(), ty.source_offset)[0].edit(
+                                source,
+                                None,
+                                Some(bound),
+                            )
+                        })?;
+                    }
+                    let saved = std::fs::read_to_string(&path)?;
+                    assert!(saved.contains("Matrix2<T: Default + Clone>"), "{saved}");
+                    assert!(!saved.contains("derive"));
+                    e.history(false);
+                    assert!(std::fs::read_to_string(&path)?.contains("Matrix2<T: Default>"));
+                    e.history(true);
+                    let reopened = Document::open(&path)?;
+                    assert_eq!(reopened.source, saved);
+                    assert_eq!(reopened.functions.bound_sites[0].groups[0].entries.len(), 2);
+                    compile_bound_source(&saved)?;
+                    let calls = e.bound_calls();
+                    for (name, output) in [
+                        ("T::default", "T"),
+                        ("T::clone", "T"),
+                        ("I::next", "Option<String>"),
+                        ("P::produce", "bool"),
+                    ] {
+                        let call = calls.iter().find(|c| c.path == name).with_context(|| {
+                            format!(
+                                "missing {name}: {:?}",
+                                calls.iter().map(|c| &c.path).collect::<Vec<_>>()
+                            )
+                        })?;
+                        assert_eq!(call.returns.split_whitespace().collect::<String>(), output);
+                        if name == "P::produce" {
+                            assert_eq!(call.parameters[1].rust_type, "u8");
+                        }
+                    }
+                    Ok(())
+                })??;
+                Ok(())
+            },
+        )
+    }
 
     #[test]
     fn changing_const_type_edits_only_its_type_and_matching_impls() -> Result<()> {

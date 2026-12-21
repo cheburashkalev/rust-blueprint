@@ -40,6 +40,7 @@ impl AddSymbol {
             Self::Static => "NEW_STATIC",
             Self::Type(TypeKind::Structure) => "NewStruct",
             Self::Type(TypeKind::Enum) => "NewEnum",
+            Self::Trait => "NewTrait",
             Self::Type(TypeKind::Alias) => "NewType",
             Self::Local => "new_var",
         }
@@ -51,7 +52,7 @@ impl AddSymbol {
             Self::Macro => ("!", 0xd6bb82),
             Self::Constant => ("C", 0xd6bb82),
             Self::Static => ("S", 0xd6bb82),
-            Self::Type(_) => ("T", 0xbda6e4),
+            Self::Trait | Self::Type(_) => ("T", 0xbda6e4),
             Self::Local => ("●", 0x82c9a0),
         }
     }
@@ -61,7 +62,7 @@ impl AddSymbol {
             Self::Function => "Functions",
             Self::Macro => "Macros",
             Self::Constant | Self::Static => "Constants & statics",
-            Self::Type(_) => "Types",
+            Self::Trait | Self::Type(_) => "Types",
             Self::Local => "Local variables",
         }
     }
@@ -177,6 +178,7 @@ fn create(
             AddSymbol::Macro => format!("macro_rules! {name} {{ () => {{ () }}; }}"),
             AddSymbol::Constant => format!("pub(crate) const {name}: bool = false;"),
             AddSymbol::Static => format!("pub(crate) static {name}: bool = false;"),
+            AddSymbol::Trait => format!("pub(crate) trait {name} {{}}"),
             AddSymbol::Type(kind) => {
                 let mut settings = TypeSettings::new(kind);
                 settings.name.clone_from(&name);
@@ -233,6 +235,7 @@ impl Editor {
                 self.install_document(Document::open(&doc.path)?, Some(index))?;
                 self.selected = None;
             }
+            AddSymbol::Trait => self.select_trait(&key, cx)?,
             AddSymbol::Type(_) => {
                 self.select_outline_type(&key, cx)?;
             }
@@ -305,7 +308,7 @@ impl Editor {
         self.panel.picker = None;
     }
 
-    fn commit_symbol_name(&mut self, cx: &mut Context<Self>) -> Result<()> {
+    pub(super) fn commit_symbol_name(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let Some(edit) = &self.panel.symbol_name else {
             return Ok(());
         };
@@ -342,6 +345,9 @@ impl Editor {
                 }) if *selected == original => {
                     selected.clone_from(&key);
                     settings.name = key.rsplit("::").next().unwrap_or(&key).to_owned();
+                }
+                Some(Draft::Trait { key: selected, .. }) if *selected == original => {
+                    selected.clone_from(&key)
                 }
                 Some(Draft::Member(fields)) if fields.key == original => fields.key = key.clone(),
                 _ => {}
@@ -452,4 +458,20 @@ mod tests {
         assert_eq!(method.entry_inputs[0].name, "self");
         Ok(())
     }
+}
+
+#[test]
+fn create_trait_in_module_and_edit_required_method() -> Result<()> {
+    use super::trait_editor::edit_required;
+    let source = "mod api { struct NewTrait; } fn main() {}";
+    let (source, key) = create(source, &["api".into()], None, AddSymbol::Trait)?;
+    assert_eq!(key, "api::NewTrait_1");
+    let source = edit_required(&source, &key, None)?;
+    let source = edit_required(&source, &key, Some(&["fn clear(&mut self);".into()]))?;
+    assert!(source.contains("fn clear(&mut self);"));
+    assert!(edit_required(&source, &key, Some(&["fn invalid(".into()])).is_err());
+    let source = "trait Api<T> { type Output; fn ready(&self) -> bool { true } fn run(&self); }";
+    let updated = edit_required(source, "Api", Some(&["fn run(&mut self)".into()]))?;
+    assert_eq!(updated, source.replace("run(&self)", "run(&mut self)"));
+    Ok(())
 }

@@ -399,3 +399,42 @@ fn bp095_preserve_opaque_macro_source_and_edit_neighbor() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn for_item_clears_mutable_vector_in_place() -> Result<()> {
+    use crate::graph::{Assignment, Operator};
+    let mut g = Graph::empty();
+    let scan = create(&mut g, Kind::Loop(LoopKind::For, false))?;
+    let node = g.nodes.get_mut(&scan).context("for")?;
+    node.value = "value".into();
+    node.set_default(1, Some("&mut self.values".into()))?;
+    let deref = create(&mut g, Kind::Operator(Operator::Dereference))?;
+    let assign = create(&mut g, Kind::RustAssign(Assignment::Set, true))?;
+    let default = create(&mut g, Kind::RustExpr)?;
+    g.nodes.get_mut(&default).unwrap().value = "T::default()".into();
+    connect(&mut g, NodeId(0), 0, scan)?;
+    connect(&mut g, scan, 2, deref)?;
+    for (node, slot) in [(deref, 2), (default, 1)] {
+        g.connect(Link {
+            from: Pin { node, slot: 0 },
+            to: Pin { node: assign, slot },
+        })?;
+    }
+    connect(&mut g, scan, 0, assign)?;
+    let body = compiler::generate_body(&g)?;
+    let source = format!(
+        r#"
+        struct Matrix<T> {{ values: Vec<T> }}
+        impl<T: Default> Matrix<T> {{ pub fn clear(&mut self) {{ {body} }} }}
+        fn main() {{
+            let mut m = Matrix {{ values: vec![String::from("a"), String::from("b")] }};
+            m.clear();
+            assert_eq!(m.values, ["", ""]);
+        }}
+    "#
+    );
+    run(&source)?;
+    connect(&mut g, scan, 1, assign)?;
+    assert!(compiler::generate_body(&g).is_err());
+    Ok(())
+}
