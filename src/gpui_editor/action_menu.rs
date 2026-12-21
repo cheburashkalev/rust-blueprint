@@ -189,7 +189,7 @@ fn matching_rows(
             }
         } else if terms.iter().all(|term| item.search.contains(term)) {
             matches.push((
-                item.score(query),
+                (!matches!((query, item.title.as_str()), ("or", "|| Logical OR") | ("and", "&& Logical AND")), item.score(query)),
                 &item.title,
                 &item.category,
                 &item.info.key,
@@ -1126,7 +1126,11 @@ impl Editor {
                     .child(if m.jobs.pending() {
                         "Searching…"
                     } else {
-                        "No matching actions"
+                        if self.settings.advanced_rust_nodes {
+                            "No matches. Try Workspace → Rebuild standard catalog."
+                        } else {
+                            "No matches. Enable Advanced Rust nodes in Workspace."
+                        }
                     }),
             );
         } else {

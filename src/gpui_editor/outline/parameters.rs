@@ -135,7 +135,7 @@ impl Draft {
             | Self::TypeName {
                 key, parameters, ..
             } => Some((key, parameters)),
-            Self::Trait { .. } | Self::Member(_) | Self::Bounds(_) => None,
+            Self::LocalAlias(_) | Self::Trait { .. } | Self::Member(_) | Self::Bounds(_) => None,
         }
     }
 }

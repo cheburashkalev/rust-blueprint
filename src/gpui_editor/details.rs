@@ -227,8 +227,13 @@ impl Editor {
             }))
         };
         for (index, arm) in node.match_arms.iter().enumerate() {
-            let input = self.field(Field::MatchPattern(index), arm.pattern.clone(), cx);
-            group.row(format!("Pattern {}", index + 1), input);
+            if self.graph.links.iter().any(|link| link.from.node == id
+                && link.from.slot > node.match_arms.len()) {
+                group.row(format!("Pattern {}", index + 1), label(format!("{} · disconnect data to edit", arm.pattern)));
+            } else {
+                let input = self.field(Field::MatchPattern(index), arm.pattern.clone(), cx);
+                group.row(format!("Pattern {}", index + 1), input);
+            }
             let mut controls = div().flex().gap_1();
             if index > 0 {
                 controls = controls.child(edit(
@@ -318,6 +323,16 @@ impl Editor {
         }
         let mut content = Properties::default();
         content.group("Node").value("Name", node.display_name());
+        if let Some(ty)=node.syntax.as_ref().and_then(super::outline::local_alias::cast_type){
+            let scope=self.document.as_ref().and_then(|d|d.functions.items.get(self.function)).map_or(&[][..],|f|f.module_path());
+            content.group("Cast").row("Target type",self.rust_type_picker(("cast-target",id.0),ty,None,scope,super::picker::TypeScope::Body,cx,move|e,value,_,cx|{
+                if let Some(s)=e.graph.nodes.get_mut(&id).and_then(|n|n.syntax.as_mut()){
+                    let result=super::outline::local_alias::set_cast(s,value);
+                    if result.is_ok(){e.changed();}
+                    e.property_result(result,cx);
+                }
+            }));
+        }
         if let Some(mode) = node.syntax.as_ref().and_then(|s| s.index_mode()) {
             use crate::graph::IndexMode;
             content.group("Index").row(

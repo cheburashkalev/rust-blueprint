@@ -525,6 +525,21 @@ fn cargo_job(
     trace_map: Option<TraceMap>,
     ctx: impl super::WakeUi,
 ) -> Result<RunJob> {
+    // Probe the actual build volume. Respect explicit Cargo overrides and avoid
+    // disabling incremental builds on volumes which support hard links.
+    if isolated_targets.is_none() && std::env::var_os("CARGO_INCREMENTAL").is_none()
+        && !command.get_envs().any(|(k, _)| k == "CARGO_INCREMENTAL")
+    {
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map_or_else(|| root.join("target"), |dir| root.join(dir));
+        let dir = if target.is_dir() { &target } else { &root };
+        if let Ok(probe) = tempfile::tempdir_in(dir)
+            && std::fs::write(probe.path().join("a"), []).is_ok()
+            && std::fs::hard_link(probe.path().join("a"), probe.path().join("b")).is_err()
+        {
+            command.env("CARGO_INCREMENTAL", "0");
+        }
+    }
     let testing = command
         .get_args()
         .next()

@@ -112,7 +112,6 @@ impl Editor {
         }
         browse = browse.child(pages);
         columns = columns.child(installed).child(browse);
-        panel = panel.child(columns);
         if let Some(name) = &self.libs.selected {
             panel = panel.child(div().mt_2().child(format!("Configure {name}")));
             panel = panel.child("Version requirement");
@@ -181,6 +180,6 @@ impl Editor {
                 panel = panel.child(controls);
             }
         }
-        panel
+        panel.child(columns)
     }
 }

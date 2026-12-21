@@ -1,5 +1,19 @@
 # Rust build artifacts
-/target/
+target/
+
+# Local session and research data
+/.openidea/
+/attachments/
+/capture/
+/docs/ue-comparison/
+/inbox/
+/investigation.cany/
+/$null
+/craft.json
+/feed.json
+/transcript.json
+/usage.json
+/tests/fixtures/bp00/discount/Cargo.lock
 
 # Local tool / editor data
 /.omo/

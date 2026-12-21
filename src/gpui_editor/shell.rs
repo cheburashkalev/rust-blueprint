@@ -21,6 +21,7 @@ pub(super) enum Command {
     ReloadDisk,
     SaveCopy,
     Run(bool),
+    RunDefault,
     Debug,
     DebugControl(project::DebugCommand),
     Trace,
@@ -229,6 +230,10 @@ impl Editor {
                 Command::ReloadDisk => self.reload_conflict()?,
                 Command::SaveCopy => self.copy_conflict()?,
                 Command::Run(check) => self.execute(check, cx),
+                Command::RunDefault => {
+                    self.active_cargo_configuration = None;
+                    self.execute(false, cx);
+                }
                 Command::Debug => self.execute_debug(cx),
                 Command::DebugControl(command) => self.send_debug_command(command),
                 Command::Trace => self.execute_trace(cx),
@@ -288,6 +293,15 @@ impl Editor {
                 Command::Arrange => {
                     layout::arrange(&mut self.graph);
                     self.fit();
+                    if self.zoom < 0.65 {
+                        self.zoom = 0.65;
+                        if let Some(node) = self.selected.and_then(|id| self.graph.nodes.get(&id))
+                            .or_else(|| self.graph.nodes.values().next()) {
+                            for axis in 0..2 {
+                                self.pan[axis] = self.bounds[axis] * 0.35 - node.position[axis] * self.zoom;
+                            }
+                        }
+                    }
                     self.changed();
                 }
                 Command::Undo(redo) => self.history(redo),
@@ -673,6 +687,10 @@ impl Editor {
                     true,
                 ))
             })
+            .when(!debug_session && self.job.is_none() && self.active_cargo_configuration.as_ref()
+                .is_some_and(|c| c.action == project::CargoAction::Test), |bar| {
+                bar.child(tool(cx, "run-default", "Run application", Command::RunDefault, false))
+            })
             .child(tool(cx, "debug", debug_label, debug_action, debug_session))
             .when(!debug_session, |bar| {
                 bar.child(tool(cx, "trace", "Trace", Command::Trace, false))
@@ -991,7 +1009,9 @@ impl Editor {
             div().size_full().child(content),
         )
         .size_full();
-        if pane == Pane::Problems {
+        if pane == Pane::Console {
+            area.track(&self.console_scroll).into_any_element()
+        } else if pane == Pane::Problems {
             area.track(&self.problem.scroll).into_any_element()
         } else if pane == Pane::Blueprint {
             area.track(&self.sidebar.outline_scroll)

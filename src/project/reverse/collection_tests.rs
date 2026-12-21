@@ -144,6 +144,26 @@ fn bp094_mutate_then_lookup_missing_key_index_and_duplicate() -> Result<()> {
 }
 
 #[test]
+fn result_output_is_scoped_to_its_arm() -> Result<()> {
+    let mut g = Graph::empty();
+    let id = template(&mut g, "Match Result", &[])?;
+    connect(&mut g, NodeId(0), 0, id)?;
+    let empty = main_source(&g, "")?;
+    assert!(empty.contains("Ok(_)") && empty.contains("Err(_)"));
+    for (arm, binding) in [(1, "value"), (2, "error")] {
+        let print = show(&mut g, id, arm, "")?;
+        let to = Pin { node: print, slot: 1 };
+        g.connect(Link { from: Pin { node: id, slot: arm + 2 }, to })?;
+        assert!(main_source(&g, "")?.contains(binding));
+        let mut invalid = g.clone();
+        if invalid.connect(Link { from: Pin { node: id, slot: 5 - arm }, to }).is_ok() {
+            assert!(main_source(&invalid, "").is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn bp094_match_both_variants_and_scoped_names() -> Result<()> {
     let mut g = Graph::empty();
     let mut prev = NodeId(0);

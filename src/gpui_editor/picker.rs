@@ -12,6 +12,8 @@ use std::{cell::Cell, rc::Rc};
 use types::{Argument, Menu, Row};
 
 pub(super) enum TypeScope {
+    LocalAlias,
+    Body,
     Function,
     Owner(String),
     Module,
@@ -701,14 +703,14 @@ impl Editor {
                     .into_iter()
                     .flat_map(|t| t.generics().params.iter())
                     .collect(),
-                TypeScope::Function => doc
+                TypeScope::Body | TypeScope::Function => doc
                     .functions
                     .items
                     .get(self.function)
                     .into_iter()
                     .flat_map(|f| &f.scoped_generics)
                     .collect(),
-                TypeScope::Module => vec![],
+                TypeScope::LocalAlias | TypeScope::Module => vec![],
             };
             for param in params {
                 if let syn::GenericParam::Lifetime(p) = param {
@@ -716,7 +718,7 @@ impl Editor {
                 }
             }
         }
-        let elided = matches!(&context, TypeScope::Function);
+        let elided = matches!(&context, TypeScope::Body | TypeScope::Function);
         let scope = scope.to_vec();
         let initial = base.to_owned();
         let picker = self.menu_picker(

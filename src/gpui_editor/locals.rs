@@ -345,7 +345,7 @@ impl Editor {
         if let Some(props) = &self.panel.local_properties {
             group.row(
                 "Variable type",
-                self.type_choices(props.ty.clone(), Some("Infer from value"), cx),
+                self.type_choices_in(props.ty.clone(), Some("Infer from value"), self.document.as_ref().and_then(|d|d.functions.items.get(self.function)).map_or(&[][..],|f|f.module_path()),super::picker::TypeScope::Body,cx),
             );
             group.row(
                 "Mutable",

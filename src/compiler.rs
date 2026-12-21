@@ -591,10 +591,15 @@ impl Flow<'_> {
                         "Enter only one pattern per match arm"
                     );
                     let body = destination(id, index + 1);
+                    let pattern = match (body, self.graph.nodes[&id].result_binding(index + 3)) {
+                        (None, Some("value")) => "Ok(_)",
+                        (None, Some("error")) => "Err(_)",
+                        _ => arm.pattern.as_str(),
+                    };
                     writeln!(
                         code,
                         "{indent}{}{separator}=> {}",
-                        arm.pattern,
+                        pattern,
                         if arm.block {
                             "{"
                         } else if body.is_none() {
@@ -756,6 +761,13 @@ impl Flow<'_> {
                                 let value = emitter
                                     .inline_or_connected(pin, (code, &indent))?
                                     .context("Missing return value")?;
+                                let value = if value.starts_with('(') && value.ends_with(')')
+                                    && matches!(syn::parse_str::<syn::Expr>(&value), Ok(syn::Expr::Paren(p)) if matches!(*p.expr, syn::Expr::Binary(_)))
+                                {
+                                    value[1..value.len()-1].to_owned()
+                                } else {
+                                    value
+                                };
                                 write!(code, "{indent}return ")?;
                                 emitter.record_input(pin, code.len(), &value);
                                 writeln!(code, "{value};")?;

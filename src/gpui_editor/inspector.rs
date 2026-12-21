@@ -170,6 +170,13 @@ pub(super) fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div>
 }
 
 impl Editor {
+    pub(super) fn reveal_inspector_group(&mut self, title: &str, cx: &mut Context<Self>) {
+        self.inspector_state.closed.remove(title);
+        let filter = self.inspector_state.filter.field("Search properties", cx);
+        if !filter.read(cx).value().is_empty() {
+            filter.update(cx, |field, cx| field.set_value("", cx));
+        }
+    }
     pub(super) fn reveal_inspector_member(&mut self, category: &str, title: &str) {
         self.inspector_state
             .closed

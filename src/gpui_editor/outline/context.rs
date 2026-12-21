@@ -19,6 +19,7 @@ pub(in crate::gpui_editor) enum ContextTarget {
 
 #[derive(Clone, Copy)]
 enum ContextAction {
+    AddConstant,
     Open,
     AddNode,
     Get,
@@ -109,6 +110,9 @@ impl Editor {
             }
             ContextTarget::Type { key, kind } => {
                 actions.push(("Edit type".into(), ContextAction::Open));
+                if matches!(kind,crate::project::custom_types::TypeKind::Structure|crate::project::custom_types::TypeKind::Enum){
+                    actions.push(("Add associated constant".into(),ContextAction::AddConstant));
+                }
                 if let Some(definition) = self
                     .document
                     .as_ref()
@@ -253,6 +257,10 @@ impl Editor {
                 self.panel.symbol_name = None;
                 self.sidebar.confirm_delete_type = false;
                 return Ok(());
+            }
+            ContextAction::AddConstant => {
+                let ContextTarget::Type{key,..}=target else {bail!("Select a type")};
+                return self.begin_impl_constant(key,None,cx);
             }
             ContextAction::Open => return self.open_context_target(target, cx),
             ContextAction::AddNode => return self.add_context_node(target),

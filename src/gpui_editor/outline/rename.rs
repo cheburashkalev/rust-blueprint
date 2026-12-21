@@ -69,7 +69,7 @@ impl Editor {
             }
         }
         let (kind, key) = match &self.panel.outline {
-            Some(Draft::Bounds(_)) => return None,
+            Some(Draft::LocalAlias(_) | Draft::Bounds(_)) => return None,
             Some(Draft::Member(fields)) => (fields.kind.into(), &fields.key),
             Some(Draft::Trait { key, .. }) => (AddSymbol::Trait, key),
             Some(Draft::Type { key, .. } | Draft::TypeName { key, .. }) => {

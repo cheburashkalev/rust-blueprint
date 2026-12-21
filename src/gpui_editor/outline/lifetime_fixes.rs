@@ -198,6 +198,7 @@ impl Editor {
             settings,
             parameters,
             rows: inputs,
+            ..
         }) = &self.panel.outline
         else {
             return vec![];

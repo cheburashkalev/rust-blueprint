@@ -252,7 +252,7 @@ impl Editor {
 
     pub(super) fn leave_document(&mut self) -> bool {
         if self.graph_needs_save() {
-            match MessageDialog::new()
+            match self.unsaved_dialog.clone()
                 .set_title("Unsaved graph")
                 .set_description("Save your changes before leaving this graph?")
                 .set_buttons(MessageButtons::YesNoCancel)
@@ -1742,7 +1742,10 @@ impl Editor {
                 dirty |= self.receive_trace_event(event);
             }
             match run_event {
-                Ok(RunEvent::Output(text)) => self.console.push_str(&text),
+                Ok(RunEvent::Output(text)) => {
+                    self.console.push_str(&text);
+                    self.console_scroll.scroll_to_bottom();
+                }
                 Ok(RunEvent::Problem(problem)) => {
                     if self.checks.accepts_results() && !self.problems.contains(&problem) {
                         self.problems.push(*problem);
@@ -1893,6 +1896,7 @@ impl Editor {
                         self.test_failures = failures;
                     }
                     self.console.push_str(&format!("\n{outcome}\n"));
+                    self.console_scroll.scroll_to_bottom();
                     if self.checks.accepts_results() {
                         self.status = outcome;
                         if !self.test_failures.is_empty() {

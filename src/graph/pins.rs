@@ -111,6 +111,20 @@ impl Node {
         })
     }
 
+    // Keep existing flow indices stable. Only expose unambiguous template bindings.
+    pub(crate) fn result_binding(&self, slot: usize) -> Option<&'static str> {
+        if !matches!(self.kind, Kind::RustMatch(_)) || self.match_arms.len() != 2 {
+            return None;
+        }
+        let first = self.match_arms[0].pattern.trim();
+        let second = self.match_arms[1].pattern.trim();
+        match (first, second, slot) {
+            ("Ok(value)", "Err(error)", 3) | ("Err(error)", "Ok(value)", 4) => Some("value"),
+            ("Ok(value)", "Err(error)", 4) | ("Err(error)", "Ok(value)", 3) => Some("error"),
+            _ => None,
+        }
+    }
+
     pub fn pin_count(&self, output: bool) -> usize {
         if self.kind == Kind::BreakStruct {
             return if output { self.struct_fields.len() } else { 1 };
@@ -128,7 +142,7 @@ impl Node {
             return self.kind.inputs().len() + syntax.inputs.len();
         }
         if output && matches!(self.kind, Kind::RustMatch(_)) {
-            return 1 + self.match_arms.len();
+            return 1 + self.match_arms.len() + if self.result_binding(3).is_some() { 2 } else { 0 };
         }
         if self.has_json_fields(output) {
             return self.json_fields.len()
@@ -211,6 +225,9 @@ impl Node {
             });
         }
         if output && matches!(self.kind, Kind::RustMatch(_)) && slot > 0 {
+            if let Some(name) = self.result_binding(slot) {
+                return Some((name, Signal::Value));
+            }
             return self
                 .match_arms
                 .get(slot - 1)

@@ -68,7 +68,8 @@ impl<'a> Values<'a> {
                 continue;
             }
             let node = self.graph.nodes.get(&id).context("Missing value node")?;
-            if node.entry_input(pin.slot).is_some()
+            if node.result_binding(pin.slot).is_some()
+                || node.entry_input(pin.slot).is_some()
                 || matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _))
                 || node.kind == Kind::Unit
                 || matches!(
@@ -169,6 +170,19 @@ impl<'a> Values<'a> {
             .nodes
             .get(&pin.node)
             .context("Missing value node")?;
+        if let Some(name) = node.result_binding(pin.slot) {
+            let mut current = self.statement;
+            while let Some(parent) = current.and_then(|id| self.inputs.get(&Pin { node: id, slot: 0 })) {
+                if parent.node == pin.node && parent.slot == pin.slot - 2 {
+                    return Ok(name.to_owned());
+                }
+                if self.graph.nodes.get(&parent.node).and_then(|n| n.result_binding(parent.slot + 2)) == Some(name) {
+                    anyhow::bail!("Nested Match Result hides {name}");
+                }
+                current = Some(parent.node);
+            }
+            anyhow::bail!("Match Result {name} is only available inside its own arm");
+        }
         if matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _)) {
             use syn::parse::Parser;
             let syn::Pat::Ident(binding) = syn::Pat::parse_single.parse_str(node.value.trim())?
@@ -350,7 +364,8 @@ impl<'a> Values<'a> {
             .nodes
             .get(&pin.node)
             .context("Missing value node")?;
-        if node.entry_input(pin.slot).is_some()
+        if node.result_binding(pin.slot).is_some()
+            || node.entry_input(pin.slot).is_some()
             || matches!(node.kind, Kind::Loop(crate::graph::LoopKind::For, _))
             || node.call_evaluation() == Some(CallEvaluation::OnExec)
             || matches!(node.kind, Kind::HttpAction(action) if action != HttpAction::MakeJson)

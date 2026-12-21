@@ -245,16 +245,16 @@ pub(super) fn catalog(
                         .collect()
                 })
                 .unwrap_or_default(),
-            TypeScope::Function => document
+            TypeScope::Body | TypeScope::Function => document
                 .functions
                 .items
                 .get(editor.function)
                 .map(|f| f.scoped_generics.iter().map(Argument::from_param).collect())
                 .unwrap_or_default(),
-            TypeScope::Module => Vec::new(),
+            TypeScope::Module | TypeScope::LocalAlias => Vec::new(),
         })
         .unwrap_or_default();
-    if matches!(context, TypeScope::Function) {
+    if matches!(context, TypeScope::Body | TypeScope::Function) {
         bindings.insert(0, Argument::Lifetime("'_".into()));
     }
     let mut add = |value: &str, group, hint: &str, parameters: Vec<Argument>| {
@@ -268,10 +268,15 @@ pub(super) fn catalog(
             });
         }
     };
+    if matches!(context, TypeScope::Body) {
+        for (_, name, target) in crate::gpui_editor::outline::local_alias::aliases(&editor.graph) {
+            add(&name, Some("Local types"), &target, vec![]);
+        }
+    }
     if let Some(label) = empty {
         add("", None, label, vec![]);
     }
-    if matches!(context, TypeScope::Function)
+    if matches!(context, TypeScope::Body | TypeScope::Function)
         && editor
             .document
             .as_ref()
@@ -313,7 +318,7 @@ pub(super) fn catalog(
     if let Some(doc) = &editor.document {
         let owner = match context {
             TypeScope::Owner(key) => Some(key.as_str()),
-            TypeScope::Function => doc
+            TypeScope::Body | TypeScope::LocalAlias | TypeScope::Function => doc
                 .functions
                 .items
                 .get(editor.function)
@@ -333,6 +338,20 @@ pub(super) fn catalog(
                     .iter()
                     .filter_map(|s| s.strip_prefix("type "))
                 {
+                    if let Some(def) = doc.functions.types.iter().find(|t| t.name == owner)
+                        && def.generics().params.is_empty()
+                    {
+                        let local = owner.rsplit("::").next().unwrap_or(owner);
+                        add(
+                            &format!("<{local} as {name}>::{assoc}"),
+                            Some("Associated types"),
+                            "Qualified associated type",
+                            vec![],
+                        );
+                    }
+                    if matches!(context, TypeScope::LocalAlias) {
+                        continue;
+                    }
                     let projection = format!("<Self as {name}>::{assoc}");
                     add(
                         &projection,
@@ -376,7 +395,7 @@ pub(super) fn catalog(
     );
     for p in &bindings {
         if let Argument::Type(name) = p {
-            if matches!(context, TypeScope::Function) {
+            if matches!(context, TypeScope::Body | TypeScope::Function) {
                 add(
                     &format!("std::slice::Iter<'_, {name}>"),
                     Some("Generic types"),

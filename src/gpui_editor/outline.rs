@@ -31,6 +31,8 @@ mod rename;
 mod trait_impls;
 mod trait_editor;
 mod impl_import;
+mod impl_constant;
+pub(super) mod local_alias;
 pub(super) use context::ContextTarget;
 use member::MemberFields;
 pub(super) use quick::InlineName;
@@ -56,23 +58,27 @@ pub(super) enum OutlineMenu {
     Values,
     View,
 }
-const SECTIONS: [&str; 5] = [
+const SECTIONS: [&str; 6] = [
     "Functions",
     "Macros",
     "Types",
     "Constants & statics",
     "Local variables",
+    "Local types",
 ];
 
 pub(super) enum Draft {
     Bounds(usize),
+    LocalAlias(local_alias::Fields),
     Trait { key: String, fields: trait_editor::Form },
     TypeName {
+        constant: Option<impl_constant::Fields>,
         key: String,
         kind: TypeKind,
         parameters: Vec<Entity<TextInput>>,
     },
     Type {
+        constant: Option<impl_constant::Fields>,
         key: String,
         settings: TypeSettings,
         parameters: Vec<Entity<TextInput>>,
@@ -325,6 +331,18 @@ impl Editor {
             );
         body = body.bg(rgb(0x191a1c)).child(toolbar);
         let mut function_rows = Vec::new();
+        let mut alias_rows = Vec::new();
+        if has_body {
+            for (id,name,ty) in local_alias::aliases(&self.graph) {
+                if !matches(&name) && !matches(&ty){continue}
+                let row=item(("local-type",id.0),"T",format!("{name} = {ty}"),0,false,0xbda6e4)
+                    .on_click(cx.listener(move|e,_,_,cx|{
+                        let result=e.begin_alias(Some(id),cx);
+                        e.property_result(result,cx);
+                    }));
+                alias_rows.push(row.into_any_element());
+            }
+        }
         let mut local_rows = Vec::new();
         let selected_local = self.selected_local();
         let mut type_rows = Vec::new();
@@ -491,8 +509,8 @@ impl Editor {
                 .enumerate()
                 .filter(|(_, implementation)| implementation.owner == definition.name)
                 .collect();
-            let constants = document.functions.impl_constants.iter().filter(|(owner, _, label)|
-                owner == &definition.name && (show_all_children || matches(label))).collect::<Vec<_>>();
+            let constants = document.functions.impl_constants.iter().filter(|c|
+                c.owner == definition.name && (show_all_children || matches(&c.name) || matches(&document.source[c.ty.clone()]))).collect::<Vec<_>>();
             let trait_implementation_matches =
                 trait_implementations.iter().any(|(_, implementation)| {
                     show_all_children
@@ -609,10 +627,20 @@ impl Editor {
                 }
             }
 
-            let inherent=constants.iter().filter(|(_,tr,_)|tr.is_none()).collect::<Vec<_>>();
-            if !inherent.is_empty(){
+            let inherent = constants.iter().filter(|c| c.trait_path.is_none()).collect::<Vec<_>>();
+            if !inherent.is_empty() {
                 type_rows.push(outline_group_header("Associated constants".into(),1));
-                for (_,_,label) in inherent {type_rows.push(outline_group_header(label.clone(),2));}
+                for (pos,c) in inherent.into_iter().enumerate() {
+                    let owner = definition.name.clone();
+                    let name = c.name.clone();
+                    let label = format!("const {name}: {}", &document.source[c.ty.clone()]);
+                    let row = item(gpui::SharedString::from(format!("impl-constant-{index}-{pos}")), "C", label, 2, false, 0xd6bb82)
+                        .on_click(cx.listener(move |e, _, _, cx| {
+                            let result = e.begin_impl_constant(&owner, Some(&name), cx);
+                            e.property_result(result,cx);
+                        }));
+                    type_rows.push(row.into_any_element());
+                }
             }
             let mut inherent_methods = Vec::new();
             let mut associated_functions = Vec::new();
@@ -696,8 +724,8 @@ impl Editor {
                     header.cursor_default()
                 };
                 type_rows.push(header.into_any_element());
-                for (_,_,label) in constants.iter().filter(|(_,tr,_)|tr.as_ref()==Some(&implementation.trait_path)){
-                    type_rows.push(outline_group_header(label.clone(),2));
+                for c in constants.iter().filter(|c|c.trait_path.as_ref()==Some(&implementation.trait_path)){
+                    type_rows.push(outline_group_header(format!("const {}: {}",c.name,&document.source[c.ty.clone()]),2));
                 }
 
                 for (method_index, function) in &implementation_methods {
@@ -969,7 +997,9 @@ impl Editor {
                 local_rows,
                 has_body.then_some(AddSymbol::Local),
             ),
+            ("Local types",alias_rows.len(),alias_rows,None),
         ] {
+            if title=="Local types" && !has_body {continue;}
             let searching = !query.is_empty();
             if (searching || self.sidebar.hide_empty) && count == 0 {
                 continue;
@@ -1031,7 +1061,7 @@ impl Editor {
                 .border_t_1()
                 .border_color(rgb(0x171819))
                 .child(disclosure);
-            if add.is_some() || matches!(title, "Types" | "Constants & statics") {
+            if add.is_some() || matches!(title, "Types" | "Constants & statics" | "Local types") {
                 let trigger = div()
                     .id(gpui::SharedString::from(format!("outline-add-{title}")))
                     .flex()
@@ -1070,7 +1100,12 @@ impl Editor {
                                 .size(px(7.)),
                             ),
                     );
-                header = if let Some(action) = add {
+                header = if title=="Local types" {
+                    header.child(trigger.on_click(cx.listener(|e,_,_,cx|{
+                        let result=e.begin_alias(None,cx);
+                        e.property_result(result,cx);
+                    })))
+                } else if let Some(action) = add {
                     header.child(
                         trigger
                             .on_click(cx.listener(move |e, _, w, cx| e.add_symbol(action, w, cx))),
@@ -1339,6 +1374,13 @@ impl Editor {
                     .on_click(cx.listener(move |e, _, w, cx| e.add_symbol(action, w, cx))),
             );
         }
+        if has_body && matches!(kind, OutlineMenu::Types | OutlineMenu::Add) {
+            menu=menu.child(menu_item(("add-local-alias",0),"Local type alias").on_click(cx.listener(|e,_,_,cx|{
+                e.sidebar.outline_menu=None;
+                let result=e.begin_alias(None,cx);
+                e.property_result(result,cx);
+            })));
+        }
         if matches!(kind, OutlineMenu::Types | OutlineMenu::Add) {
             menu = menu.child(menu_item(("paste-impl", 0), "Paste struct + impl").on_click(cx.listener(|editor, _, _, cx| {
                 editor.sidebar.outline_menu = None;
@@ -1395,6 +1437,7 @@ impl Editor {
             .collect();
         self.select_outline_properties();
         self.panel.outline = Some(Draft::Type {
+            constant: None,
             key,
             parameters,
             settings,
@@ -1415,6 +1458,7 @@ impl Editor {
                 let kind = ty.kind();
                 self.select_outline_properties();
                 self.panel.outline = Some(Draft::TypeName {
+                    constant: None,
                     key: key.to_owned(),
                     kind,
                     parameters,
@@ -1435,6 +1479,7 @@ impl Editor {
                 settings,
                 parameters,
                 rows,
+                constant,
             } => {
                 let title = match settings.body {
                     TypeBody::Enum { .. } => "Enum",
@@ -1638,15 +1683,23 @@ impl Editor {
                         })),
                     );
                 }
+                if !matches!(settings.body, TypeBody::Alias { .. }) {
+                    self.constants_section(&mut form, key, constant.as_ref(), cx);
+                }
             }
             Draft::TypeName {
+                constant,
                 key,
                 kind,
                 parameters,
             } => {
                 self.rename_property(form.group(kind.label()), "Name", key.clone());
                 self.parameter_group(&mut form, key, parameters, cx);
+                if *kind != TypeKind::Alias {
+                    self.constants_section(&mut form, key, constant.as_ref(), cx);
+                }
             }
+            Draft::LocalAlias(fields) => self.alias_form(&mut form,fields,cx),
             Draft::Trait { key, fields } => self.trait_form(&mut form, key, fields, cx),
             Draft::Bounds(offset) => self.declaration_bounds(&mut form,*offset,cx),
             Draft::Member(fields) => {
@@ -1660,7 +1713,7 @@ impl Editor {
         let draft = self.panel.outline.as_ref().context("Select a symbol")?;
         match draft {
             Draft::Trait { .. } => return self.commit_trait_form(false, cx),
-            Draft::TypeName { .. } | Draft::Bounds(_) => return Ok(()),
+            Draft::LocalAlias(_) | Draft::TypeName { .. } | Draft::Bounds(_) => return Ok(()),
             Draft::Type {
                 key,
                 settings,

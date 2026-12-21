@@ -20,6 +20,14 @@ use signature::SignatureSource;
 pub use symbols::{Member, MemberKind};
 use variadics::Variadics;
 
+pub struct ImplConstant {
+    pub owner: String,
+    pub trait_path: Option<String>,
+    pub name: String,
+    pub ty: Range<usize>,
+    pub value: Range<usize>,
+}
+
 #[derive(Default)]
 pub struct Functions {
     pub bound_imports: std::collections::BTreeMap<String,String>,
@@ -31,7 +39,7 @@ pub struct Functions {
     pub types: Vec<super::custom_types::TypeDefinition>,
     pub traits: Vec<TraitDefinition>,
     pub trait_implementations: Vec<TraitImplementation>,
-    pub impl_constants: Vec<(String, Option<String>, String)>,
+    pub impl_constants: Vec<ImplConstant>,
     pub method_targets: std::collections::BTreeMap<String, MethodTarget>,
     visibility_scope: Vec<String>,
     current_owner: Option<String>,
@@ -144,6 +152,10 @@ impl MethodTarget {
         self.position
     }
     pub fn insert(&self, source: &mut String, signature: &str, newline: &str) -> Result<()> {
+        self.insert_item(source, &format!("{signature} {{}}"), newline)
+    }
+
+    pub fn insert_item(&self, source: &mut String, declaration: &str, newline: &str) -> Result<()> {
         anyhow::ensure!(
             !self.ambiguous,
             "Multiple declarations of this type exist in this module"
@@ -162,7 +174,7 @@ impl MethodTarget {
         );
         source.insert_str(
             self.position,
-            &format!("{prefix}{signature} {{}}{newline}{indent}}}"),
+            &format!("{prefix}{declaration}{newline}{indent}}}"),
         );
         Ok(())
     }
@@ -377,11 +389,17 @@ impl<'ast> Visit<'ast> for Functions {
         };
         for member in &item.items {
             if let syn::ImplItem::Const(c) = member {
-                self.impl_constants.push((
-                    self.qualified(&owner),
-                    item.trait_.as_ref().map(|(_, path, _)|path.to_token_stream().to_string().replace(" :: ", "::")),
-                    format!("const {}: {}", c.ident, c.ty.to_token_stream().to_string().replace(" :: ", "::")),
-                ));
+                let range = |span: proc_macro2::Span| {
+                    let bytes = span.byte_range();
+                    bytes.start + self.offset..bytes.end + self.offset
+                };
+                self.impl_constants.push(ImplConstant {
+                    owner: self.qualified(&owner),
+                    trait_path: item.trait_.as_ref().map(|(_, path, _)| path.to_token_stream().to_string().replace(" :: ", "::")),
+                    name: c.ident.to_string(),
+                    ty: range(c.ty.span()),
+                    value: range(c.expr.span()),
+                });
             }
         }
         if let Some((_, path, _)) = &item.trait_ {

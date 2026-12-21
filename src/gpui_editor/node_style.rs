@@ -70,6 +70,7 @@ pub(super) fn card_width(node: &Node) -> f32 {
 
 pub(super) fn title(node: &Node) -> String {
     match node.kind {
+        Kind::RustAction(crate::graph::RustAction::Item) if node.value.trim_start().starts_with("type ") => node.value.split('=').next().unwrap_or("type").trim().to_owned(),
         Kind::Operator(op) => op.label().to_owned(),
         Kind::Add => "+   Add".into(),
         _ => node.display_name().into_owned(),
