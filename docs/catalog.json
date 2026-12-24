@@ -1,0 +1,2567 @@
+{
+  "schema": 1,
+  "commit": "3fefd633ac921f1573a88f9cd8fd51f29960e47b",
+  "groups": [
+    "Calls",
+    "Collections",
+    "Execution",
+    "Expressions",
+    "HTTP API",
+    "JSON::Arrays",
+    "JSON::Objects",
+    "JSON::Serialization",
+    "JSON::Values",
+    "Literals",
+    "Macros",
+    "Nightly Rust",
+    "Operators",
+    "Option & Result",
+    "Rust",
+    "Values"
+  ],
+  "nodes": [
+    {
+      "id": "node-execution-print",
+      "title": "Print",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "output log console вывод печать консоль вывод печать консоль"
+    },
+    {
+      "id": "node-execution-println",
+      "title": "println!",
+      "group": "Execution",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "print console format вывести печать форматирование вывод печать консоль"
+    },
+    {
+      "id": "node-execution-branch",
+      "title": "Branch",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 3,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "if condition split условие ветвление развилка если ветка условие если if"
+    },
+    {
+      "id": "node-execution-sequence",
+      "title": "Sequence",
+      "group": "Execution",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "then order steps порядок последовательность шаги последовательность поток"
+    },
+    {
+      "id": "node-execution-select",
+      "title": "Select",
+      "group": "Execution",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "if else lazy choice выбор выбрать условный выбор условие"
+    },
+    {
+      "id": "node-execution-evaluate",
+      "title": "Evaluate",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-execution-result",
+      "title": "Result",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-execution-return",
+      "title": "Return",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "exit вернуть возврат"
+    },
+    {
+      "id": "node-execution-break",
+      "title": "break",
+      "group": "Execution",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "stop прервать выход цикл"
+    },
+    {
+      "id": "node-execution-continue",
+      "title": "continue",
+      "group": "Execution",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "продолжить итерация"
+    },
+    {
+      "id": "node-literals-literal",
+      "title": "Literal",
+      "group": "Literals",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "literal литерал"
+    },
+    {
+      "id": "node-literals-integer",
+      "title": "Integer",
+      "group": "Literals",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "int i64 integer число целое целое число integer int"
+    },
+    {
+      "id": "node-literals-text",
+      "title": "Text",
+      "group": "Literals",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "str string строка текст строка текст string literal"
+    },
+    {
+      "id": "node-literals-boolean",
+      "title": "Boolean",
+      "group": "Literals",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "bool true false флаг логический булево истина ложь"
+    },
+    {
+      "id": "node-literals-unit",
+      "title": "Unit · ()",
+      "group": "Literals",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "unit пустой кортеж"
+    },
+    {
+      "id": "node-operators-add",
+      "title": "+ Add",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "sum plus addition сложить сумма сложение плюс"
+    },
+    {
+      "id": "node-operators-subtract",
+      "title": "- Subtract",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "minus difference вычесть разность минус вычитание"
+    },
+    {
+      "id": "node-operators-multiply",
+      "title": "* Multiply",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "product times умножить умножение произведение"
+    },
+    {
+      "id": "node-operators-divide",
+      "title": "/ Divide",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "division quotient делить разделить деление"
+    },
+    {
+      "id": "node-operators-remainder",
+      "title": "% Remainder",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "mod modulo остаток"
+    },
+    {
+      "id": "node-operators-equal",
+      "title": "== Equal",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "equals compare равно равенство"
+    },
+    {
+      "id": "node-operators-not-equal",
+      "title": "!= Not equal",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "unequal не равно неравенство"
+    },
+    {
+      "id": "node-operators-less-than",
+      "title": "< Less than",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "меньше"
+    },
+    {
+      "id": "node-operators-greater-than",
+      "title": "> Greater than",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "больше"
+    },
+    {
+      "id": "node-operators-less-or-equal",
+      "title": "<= Less or equal",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "не больше меньше равно"
+    },
+    {
+      "id": "node-operators-greater-or-equal",
+      "title": ">= Greater or equal",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "не меньше больше равно"
+    },
+    {
+      "id": "node-operators-logical-and",
+      "title": "&& Logical AND",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "and логическое и"
+    },
+    {
+      "id": "node-operators-logical-or",
+      "title": "|| Logical OR",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "or логическое или"
+    },
+    {
+      "id": "node-operators-not-complement",
+      "title": "! NOT / complement",
+      "group": "Operators",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "invert отрицание инверсия"
+    },
+    {
+      "id": "node-operators-bitwise-and",
+      "title": "& Bitwise AND",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-bitwise-or",
+      "title": "| Bitwise OR",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-bitwise-xor",
+      "title": "^ Bitwise XOR",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-shift-left",
+      "title": "<< Shift left",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-shift-right",
+      "title": ">> Shift right",
+      "group": "Operators",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-negate",
+      "title": "- Negate",
+      "group": "Operators",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-dereference",
+      "title": "* Dereference",
+      "group": "Operators",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-operators-await-await",
+      "title": "Await · .await",
+      "group": "Operators",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "async future ожидание дождаться"
+    },
+    {
+      "id": "node-operators-propagate-error",
+      "title": "Propagate error · ?",
+      "group": "Operators",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "try question propagation проброс ошибки"
+    },
+    {
+      "id": "node-collections-make-vec",
+      "title": "Make Vec",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Item 1",
+          "type": null
+        },
+        {
+          "name": "Item 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-make-hashmap",
+      "title": "Make HashMap",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Pair 1",
+          "type": null
+        },
+        {
+          "name": "Pair 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": "map dictionary словарь карта создать"
+    },
+    {
+      "id": "node-collections-make-hashset",
+      "title": "Make HashSet",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Item 1",
+          "type": null
+        },
+        {
+          "name": "Item 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": "set unique множество создать"
+    },
+    {
+      "id": "node-collections-vec-push",
+      "title": "Vec · Push",
+      "group": "Collections",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Vector",
+          "type": null
+        },
+        {
+          "name": "Item",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-vec-get",
+      "title": "Vec · Get",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Vector",
+          "type": null
+        },
+        {
+          "name": "Index",
+          "type": "usize"
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": "Option<&_>",
+      "variadic": false,
+      "hints": "safe index option безопасный индекс получить"
+    },
+    {
+      "id": "node-collections-hashmap-insert",
+      "title": "HashMap · Insert",
+      "group": "Collections",
+      "inputCount": 4,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Map",
+          "type": null
+        },
+        {
+          "name": "Key",
+          "type": null
+        },
+        {
+          "name": "Value",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-hashmap-get",
+      "title": "HashMap · Get",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Map",
+          "type": null
+        },
+        {
+          "name": "Key",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": "Option<&_>",
+      "variadic": false,
+      "hints": "lookup option ключ словарь найти получить"
+    },
+    {
+      "id": "node-collections-hashset-insert",
+      "title": "HashSet · Insert",
+      "group": "Collections",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Set",
+          "type": null
+        },
+        {
+          "name": "Item",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-hashset-contains",
+      "title": "HashSet · Contains",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Set",
+          "type": null
+        },
+        {
+          "name": "Item",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": "bool",
+      "variadic": false,
+      "hints": "membership множество содержит проверить"
+    },
+    {
+      "id": "node-collections-length",
+      "title": "Length",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Collection",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": "usize",
+      "variadic": false,
+      "hints": "len размер длина"
+    },
+    {
+      "id": "node-collections-is-empty",
+      "title": "Is Empty",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Collection",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": "bool",
+      "variadic": false,
+      "hints": "is_empty пустой пусто"
+    },
+    {
+      "id": "node-collections-iterate-by-reference",
+      "title": "Iterate by Reference",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Collection",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-iterate-by-value",
+      "title": "Iterate by Value",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Collection",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "into_iter move foreach цикл обход значение потребление"
+    },
+    {
+      "id": "node-collections-tuple",
+      "title": "Tuple",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        },
+        {
+          "name": "Arg 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": "кортеж кортеж пара"
+    },
+    {
+      "id": "node-collections-array",
+      "title": "Array",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        },
+        {
+          "name": "Arg 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": "массив массив"
+    },
+    {
+      "id": "node-collections-repeat-array",
+      "title": "Repeat array",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-index",
+      "title": "Index",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Collection",
+          "type": null
+        },
+        {
+          "name": "Index",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "индекс элемент"
+    },
+    {
+      "id": "node-collections-range",
+      "title": "Range",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "диапазон"
+    },
+    {
+      "id": "node-collections-inclusive-range",
+      "title": "Inclusive range",
+      "group": "Collections",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-range-from",
+      "title": "Range from",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-range-to",
+      "title": "Range to",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-inclusive-range-to",
+      "title": "Inclusive range to",
+      "group": "Collections",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-collections-full-range",
+      "title": "Full range",
+      "group": "Collections",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-some",
+      "title": "Some",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "option значение присутствует"
+    },
+    {
+      "id": "node-option-result-none",
+      "title": "None",
+      "group": "Option & Result",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "option отсутствует пусто"
+    },
+    {
+      "id": "node-option-result-ok",
+      "title": "Ok",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "result success успех результат"
+    },
+    {
+      "id": "node-option-result-err",
+      "title": "Err",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "result failure ошибка результат"
+    },
+    {
+      "id": "node-option-result-option-copied",
+      "title": "Option · Copied",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Option",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-option-cloned",
+      "title": "Option · Cloned",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Option",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-option-as-ref",
+      "title": "Option · As Ref",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Option",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-result-as-ref",
+      "title": "Result · As Ref",
+      "group": "Option & Result",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Result",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-option-value-or-default",
+      "title": "Option · Value or Default",
+      "group": "Option & Result",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Option",
+          "type": null
+        },
+        {
+          "name": "Default",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-result-value-or-default",
+      "title": "Result · Value or Default",
+      "group": "Option & Result",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Result",
+          "type": null
+        },
+        {
+          "name": "Default",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-option-result-match-option",
+      "title": "Match Option",
+      "group": "Option & Result",
+      "inputCount": 2,
+      "outputCount": 3,
+      "namedInputs": [],
+      "namedOutputs": [
+        "Then",
+        "Some(value)",
+        "None"
+      ],
+      "outputType": null,
+      "variadic": false,
+      "hints": "some none разобрать вариант наличие ветвление наличие some none"
+    },
+    {
+      "id": "node-option-result-match-result",
+      "title": "Match Result",
+      "group": "Option & Result",
+      "inputCount": 2,
+      "outputCount": 5,
+      "namedInputs": [],
+      "namedOutputs": [
+        "Then",
+        "Ok(value)",
+        "Err(error)",
+        "value",
+        "error"
+      ],
+      "outputType": null,
+      "variadic": false,
+      "hints": "ok err разобрать результат ошибка ветвление ошибка ok err"
+    },
+    {
+      "id": "node-values-rust-path",
+      "title": "Rust path",
+      "group": "Values",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-values-variable",
+      "title": "Variable",
+      "group": "Values",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "переменная"
+    },
+    {
+      "id": "node-values-field",
+      "title": "Field",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Receiver",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "поле структура"
+    },
+    {
+      "id": "node-values-build-struct",
+      "title": "Build struct",
+      "group": "Values",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "x",
+          "type": null
+        },
+        {
+          "name": "y",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "construct структура создать"
+    },
+    {
+      "id": "node-values-borrow",
+      "title": "Borrow",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "ссылка заимствование"
+    },
+    {
+      "id": "node-values-borrow-mutable",
+      "title": "Borrow mutable",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "изменяемая ссылка мутабельная"
+    },
+    {
+      "id": "node-values-raw-const-pointer",
+      "title": "Raw const pointer",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-values-raw-mutable-pointer",
+      "title": "Raw mutable pointer",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-values-cast",
+      "title": "Cast",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "приведение преобразование тип"
+    },
+    {
+      "id": "node-values-group",
+      "title": "Group",
+      "group": "Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-if-value",
+      "title": "If value",
+      "group": "Expressions",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Condition",
+          "type": null
+        },
+        {
+          "name": "True",
+          "type": null
+        },
+        {
+          "name": "False",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-match-value",
+      "title": "Match value",
+      "group": "Expressions",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Scrutinee",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        },
+        {
+          "name": "Value 3",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-match-pattern",
+      "title": "Match pattern",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-closure",
+      "title": "Closure",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Body",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-block-value",
+      "title": "Block value",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-async-block",
+      "title": "Async block",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-async-move-block",
+      "title": "Async move block",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-move-closure",
+      "title": "Move closure",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Body",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-placeholder",
+      "title": "Placeholder",
+      "group": "Expressions",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-const-block",
+      "title": "Const block",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-unsafe-block",
+      "title": "Unsafe block",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-assignment-value",
+      "title": "Assignment value",
+      "group": "Expressions",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-return-value",
+      "title": "Return value",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-break-value",
+      "title": "Break value",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-continue-value",
+      "title": "Continue value",
+      "group": "Expressions",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-loop-value",
+      "title": "Loop value",
+      "group": "Expressions",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-while-value",
+      "title": "While value",
+      "group": "Expressions",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-expressions-for-value",
+      "title": "For value",
+      "group": "Expressions",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        },
+        {
+          "name": "Value 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-calls-function-call-result",
+      "title": "Function call result",
+      "group": "Calls",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": ""
+    },
+    {
+      "id": "node-calls-method-result",
+      "title": "Method result",
+      "group": "Calls",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Receiver",
+          "type": null
+        },
+        {
+          "name": "Arg 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": ""
+    },
+    {
+      "id": "node-calls-call-callable",
+      "title": "Call callable",
+      "group": "Calls",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        },
+        {
+          "name": "Arg 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-macros-format",
+      "title": "format!",
+      "group": "Macros",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Format",
+          "type": null
+        },
+        {
+          "name": "Arg 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": ""
+    },
+    {
+      "id": "node-macros-vec",
+      "title": "vec!",
+      "group": "Macros",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        },
+        {
+          "name": "Arg 2",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": true,
+      "hints": ""
+    },
+    {
+      "id": "node-macros-macro-call",
+      "title": "Macro call",
+      "group": "Macros",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-macros-macro-statement",
+      "title": "Macro statement",
+      "group": "Macros",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Arg 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-rust-expression",
+      "title": "Rust expression",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-rust-block",
+      "title": "Rust block",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-let",
+      "title": "let",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "binding объявить переменную"
+    },
+    {
+      "id": "node-rust-let-else",
+      "title": "let … else",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-let-declaration",
+      "title": "let declaration",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-comment",
+      "title": "Comment",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-rust-item",
+      "title": "Rust item",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-empty-block",
+      "title": "Empty block",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-rust-statement",
+      "title": "Rust statement",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-if",
+      "title": "if",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 3,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-else-if",
+      "title": "else if",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-match",
+      "title": "match",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 3,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "switch case pattern guard варианты сопоставление выбор образец"
+    },
+    {
+      "id": "node-rust-rust-loop",
+      "title": "Rust loop",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-assign",
+      "title": "= Assign",
+      "group": "Rust",
+      "inputCount": 3,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-rust-while",
+      "title": "While",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "loop цикл пока цикл пока"
+    },
+    {
+      "id": "node-rust-for",
+      "title": "For",
+      "group": "Rust",
+      "inputCount": 2,
+      "outputCount": 3,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "foreach iterate цикл перебор цикл перебор"
+    },
+    {
+      "id": "node-rust-loop",
+      "title": "Loop",
+      "group": "Rust",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "infinite бесконечный цикл цикл"
+    },
+    {
+      "id": "node-http-api-create-server",
+      "title": "Create server",
+      "group": "HTTP API",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-http-api-add-route",
+      "title": "Add route",
+      "group": "HTTP API",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-http-api-start-server",
+      "title": "Start server",
+      "group": "HTTP API",
+      "inputCount": 2,
+      "outputCount": 0,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-http-api-read-json",
+      "title": "Read JSON",
+      "group": "HTTP API",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-http-api-make-json",
+      "title": "Make JSON",
+      "group": "HTTP API",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-http-api-return-http-response",
+      "title": "Return HTTP response",
+      "group": "HTTP API",
+      "inputCount": 2,
+      "outputCount": 0,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-new-json-object",
+      "title": "New JSON Object",
+      "group": "JSON::Objects",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "create object объект создать"
+    },
+    {
+      "id": "node-json-objects-get-field-names",
+      "title": "Get Field Names",
+      "group": "JSON::Objects",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "keys ключи имена полей"
+    },
+    {
+      "id": "node-json-objects-has-field",
+      "title": "Has Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-field",
+      "title": "Get Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-string-field",
+      "title": "Get String Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-integer-field",
+      "title": "Get Integer Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-number-field",
+      "title": "Get Number Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "числовое поле ключ json"
+    },
+    {
+      "id": "node-json-objects-get-boolean-field",
+      "title": "Get Boolean Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-array-field",
+      "title": "Get Array Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-get-object-field",
+      "title": "Get Object Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-objects-set-field",
+      "title": "Set Field",
+      "group": "JSON::Objects",
+      "inputCount": 3,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "записать поле"
+    },
+    {
+      "id": "node-json-objects-remove-field",
+      "title": "Remove Field",
+      "group": "JSON::Objects",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "удалить поле"
+    },
+    {
+      "id": "node-json-objects-merge-objects",
+      "title": "Merge Objects",
+      "group": "JSON::Objects",
+      "inputCount": 3,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-arrays-new-json-array",
+      "title": "New JSON Array",
+      "group": "JSON::Arrays",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "create array массив создать"
+    },
+    {
+      "id": "node-json-arrays-append-array-item",
+      "title": "Append Array Item",
+      "group": "JSON::Arrays",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-arrays-get-array-item",
+      "title": "Get Array Item",
+      "group": "JSON::Arrays",
+      "inputCount": 2,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-arrays-array-length",
+      "title": "Array Length",
+      "group": "JSON::Arrays",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-to-json-value",
+      "title": "To JSON Value",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-json-null",
+      "title": "JSON Null",
+      "group": "JSON::Values",
+      "inputCount": 0,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-is-json-null",
+      "title": "Is JSON Null",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-json-value-type",
+      "title": "JSON Value Type",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-string",
+      "title": "As String",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-integer",
+      "title": "As Integer",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-number",
+      "title": "As Number",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-boolean",
+      "title": "As Boolean",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-array",
+      "title": "As Array",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-values-as-object",
+      "title": "As Object",
+      "group": "JSON::Values",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-json-serialization-decode-json",
+      "title": "Decode JSON",
+      "group": "JSON::Serialization",
+      "inputCount": 1,
+      "outputCount": 2,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "parse deserialize разобрать десериализация парсинг разобрать parse json"
+    },
+    {
+      "id": "node-json-serialization-encode-json",
+      "title": "Encode JSON",
+      "group": "JSON::Serialization",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": "serialize stringify сериализация запись сериализация json"
+    },
+    {
+      "id": "node-json-serialization-encode-json-pretty",
+      "title": "Encode JSON (pretty)",
+      "group": "JSON::Serialization",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-nightly-rust-try-block",
+      "title": "Try block",
+      "group": "Nightly Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    },
+    {
+      "id": "node-nightly-rust-yield",
+      "title": "Yield",
+      "group": "Nightly Rust",
+      "inputCount": 1,
+      "outputCount": 1,
+      "namedInputs": [
+        {
+          "name": "Value 1",
+          "type": null
+        }
+      ],
+      "namedOutputs": [],
+      "outputType": null,
+      "variadic": false,
+      "hints": ""
+    }
+  ],
+  "types": [
+    {
+      "name": "bool",
+      "display": "bool",
+      "group": "Простые значения",
+      "description": "Истина или ложь"
+    },
+    {
+      "name": "u8",
+      "display": "u8",
+      "group": "Целые числа",
+      "description": "Беззнаковое число, 8 бит"
+    },
+    {
+      "name": "i32",
+      "display": "i32",
+      "group": "Целые числа",
+      "description": "Знаковое число, 32 бита"
+    },
+    {
+      "name": "i64",
+      "display": "i64",
+      "group": "Целые числа",
+      "description": "Знаковое число, 64 бита"
+    },
+    {
+      "name": "f32",
+      "display": "f32",
+      "group": "Простые значения",
+      "description": "Число с плавающей точкой, 32 бита"
+    },
+    {
+      "name": "f64",
+      "display": "f64",
+      "group": "Простые значения",
+      "description": "Число с плавающей точкой, 64 бита"
+    },
+    {
+      "name": "String",
+      "display": "String",
+      "group": "Строки и символы",
+      "description": "Владеющая строка UTF-8"
+    },
+    {
+      "name": "&str",
+      "display": "&str",
+      "group": "Строки и символы",
+      "description": "Заимствованный текст UTF-8"
+    },
+    {
+      "name": "char",
+      "display": "char",
+      "group": "Строки и символы",
+      "description": "Скаляр Unicode"
+    },
+    {
+      "name": "()",
+      "display": "()",
+      "group": "Простые значения",
+      "description": "Единичный тип, или пустой кортеж"
+    },
+    {
+      "name": "i8",
+      "display": "i8",
+      "group": "Целые числа",
+      "description": "Знаковое число, 8 бит"
+    },
+    {
+      "name": "i16",
+      "display": "i16",
+      "group": "Целые числа",
+      "description": "Знаковое число, 16 бит"
+    },
+    {
+      "name": "i128",
+      "display": "i128",
+      "group": "Целые числа",
+      "description": "Знаковое число, 128 бит"
+    },
+    {
+      "name": "u16",
+      "display": "u16",
+      "group": "Целые числа",
+      "description": "Беззнаковое число, 16 бит"
+    },
+    {
+      "name": "u32",
+      "display": "u32",
+      "group": "Целые числа",
+      "description": "Беззнаковое число, 32 бита"
+    },
+    {
+      "name": "u64",
+      "display": "u64",
+      "group": "Целые числа",
+      "description": "Беззнаковое число, 64 бита"
+    },
+    {
+      "name": "u128",
+      "display": "u128",
+      "group": "Целые числа",
+      "description": "Беззнаковое число, 128 бит"
+    },
+    {
+      "name": "usize",
+      "display": "usize",
+      "group": "Целые числа",
+      "description": "Беззнаковое число размера указателя"
+    },
+    {
+      "name": "isize",
+      "display": "isize",
+      "group": "Целые числа",
+      "description": "Знаковое число размера указателя"
+    },
+    {
+      "name": "Vec<String>",
+      "display": "Vec<String>",
+      "group": "Коллекции и обобщения",
+      "description": "Динамический массив строк"
+    },
+    {
+      "name": "serde_json::Value",
+      "display": "serde_json::Value",
+      "group": "По условию",
+      "description": "Значение JSON; появляется при использовании JSON или соответствующей зависимости"
+    },
+    {
+      "name": "std::slice::Iter",
+      "display": "std::slice::Iter<'a, T>",
+      "group": "Коллекции и обобщения",
+      "description": "Итератор по ссылкам на элементы среза"
+    },
+    {
+      "name": "Vec",
+      "display": "Vec<T>",
+      "group": "Коллекции и обобщения",
+      "description": "Динамический массив"
+    },
+    {
+      "name": "Option",
+      "display": "Option<T>",
+      "group": "Коллекции и обобщения",
+      "description": "Значение или отсутствие"
+    },
+    {
+      "name": "Result",
+      "display": "Result<T, E>",
+      "group": "Коллекции и обобщения",
+      "description": "Успех или ошибка"
+    }
+  ]
+}

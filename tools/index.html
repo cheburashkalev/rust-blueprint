@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Справочник Rust Blueprint: встроенные ноды, типы Rust и рабочие процессы визуальной IDE.">
+<meta name="theme-color" content="#141820"><title>Rust Blueprint · Справочник IDE</title>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css"><script src="./app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#catalog">Перейти к каталогу</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="#top"><img src="./favicon.svg" alt="" width="30" height="30"> <span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="#catalog">Ноды</a><a href="#types">Типы</a><a href="#workflows">Руководства</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main id="top" class="wrap">
+<section class="hero" aria-labelledby="title">
+<div><p class="eyebrow"><span></span> Визуальная IDE для Rust</p><h1 id="title">Ноды, типы<br>и работа в IDE<span>.</span></h1><p class="intro">Найдите ноду, проверьте её порты и разберитесь, как из графа получается Rust. От первого <code>Print</code> до запуска и отладки Cargo-проекта.</p><div class="actions"><a href="#catalog" class="primary">Открыть каталог <span aria-hidden="true">↓</span></a><a href="#getting-started" class="secondary">Быстрый старт</a></div></div>
+<div class="drawing" aria-hidden="true">
+<div class="drawing-tag"><span></span> GRAPH / main</div>
+<svg viewBox="0 0 460 232" xmlns="http://www.w3.org/2000/svg" role="presentation">
+<g fill="none" stroke-width="2.6"><path stroke="#d6dfeb" d="M138 59C185 59 159 95 206 95 M314 95C354 95 334 53 373 53"/><path stroke="#8bddb4" d="M157 170C202 170 160 121 206 121"/><path stroke="#d6dfeb" d="M314 124C352 124 335 171 373 171" opacity=".7"/></g>
+<g fill="#202737" stroke="#393f54"><rect x="19" y="33" width="119" height="50" rx="10"/><rect x="48" y="144" width="109" height="50" rx="10"/><rect x="206" y="66" width="108" height="80" rx="10"/><rect x="373" y="30" width="73" height="46" rx="10"/><rect x="373" y="148" width="73" height="46" rx="10"/></g>
+<g fill="#ecf0f6" font-size="14" font-family="system-ui, sans-serif" font-weight="600"><text x="34" y="63">Start</text><text x="62" y="175">Boolean</text><text x="226" y="94">Branch</text><text x="389" y="58">Print</text><text x="388" y="176">Return</text></g>
+<g fill="#9eacc1" font-size="10" font-family="monospace"><text x="226" y="124">Condition</text><text x="268" y="108">true</text><text x="269" y="137">false</text></g>
+<g stroke="#202737" stroke-width="2"><circle cx="138" cy="59" r="6" fill="#d6dfeb"/><circle cx="206" cy="95" r="6" fill="#d6dfeb"/><circle cx="157" cy="170" r="6" fill="#8bddb4"/><circle cx="206" cy="121" r="6" fill="#8bddb4"/><circle cx="314" cy="95" r="6" fill="#d6dfeb"/><circle cx="314" cy="124" r="6" fill="#d6dfeb"/><circle cx="373" cy="53" r="6" fill="#d6dfeb"/><circle cx="373" cy="171" r="6" fill="#d6dfeb"/></g></svg>
+<p>Белые связи задают порядок исполнения. Цветные передают значения.</p></div>
+</section>
+<section id="catalog" aria-labelledby="catalog-title">
+<div class="section-head"><p class="eyebrow">01 / Каталог</p><h2 id="catalog-title">Встроенные ноды</h2><p>{{NODE_COUNT}} статических нод из {{GROUP_COUNT}} групп. <a href="#dynamic">Что появляется из проекта и библиотек?</a></p></div>
+<div id="controls" class="filters" hidden><label>Поиск по нодам<input id="search" type="search" placeholder="Например: JSON, цикл, Tuple" autocomplete="off"></label><label>Группа<select id="group"><option value="">Все группы</option>{{OPTIONS}}</select></label><button id="reset" type="button">Сбросить</button></div>
+<p id="results" class="caption" aria-live="polite"></p>
+<p class="caption">Счётчики показывают порты новой ноды, включая связи исполнения. Имена и типы перечислены там, где доступны в шаблоне. В графе они зависят от связей и настроек.</p>
+<div class="nodes" id="nodes">{{NODES}}</div>
+</section>
+<section id="types" aria-labelledby="types-title">
+<div class="section-head"><p class="eyebrow">02 / Система типов</p><h2 id="types-title">Типы в меню IDE</h2><p>{{TYPE_COUNT}} встроенных пунктов выбора. Это не список всех типов Rust. Окончательную проверку типов, заимствований и ограничений выполняет компилятор Rust.</p></div>
+<div class="type-board">{{TYPES}}</div>
+<aside id="dynamic" class="note"><h3>Что генерируется на лету</h3><p><b>Project:</b> Start и Return зависят от сигнатуры; Get/Set, вызовы и макросы появляются из проекта, Make/Break и поля — из доступных объявлений. Не всякий тип можно собрать универсальным конструктором.</p><p><b>Libraries:</b> функции, методы и типы зависят от зависимостей и индексации Rustdoc. <b>Advanced Rust nodes</b> открывает стандартную библиотеку, расширенные формы и категорию Nightly Rust. Нестабильный Rust потребует подходящего toolchain и feature gate.</p><p><b>Контекст типа:</b> ссылки, параметры, ассоциированные типы и члены зависят от функции и типа пина. Можно ввести Rust-тип вручную; в IDE можно начать меню прямо от провода. В статический итог эти результаты не входят.</p></aside>
+</section>
+<section id="workflows" aria-labelledby="workflows-title">
+<div class="section-head"><p class="eyebrow">03 / Работа с проектом</p><h2 id="workflows-title">От графа до запуска</h2><p>С чего начать и куда идти, когда граф подрос.</p></div>
+<div class="guides">
+<article id="getting-started"><span class="tag">Начало</span><h3>Первый проект за три шага</h3><ol><li>На Windows установите Rust с Cargo и Visual Studio Build Tools с поддержкой C++. Из каталога репозитория запустите <code>cargo run --release --locked</code>.</li><li>Выберите <b>Создать проект → Application</b> или откройте <code>Cargo.toml</code> проекта Rust Blueprint. Есть также шаблоны <b>Library</b> и <b>HTTP API</b>.</li><li>Откройте <code>main</code>, нажмите <kbd>F5</kbd> и проверьте вывод в Console. <kbd>Ctrl+Shift+B</kbd> запускает проверку Cargo.</li></ol></article>
+<article><span class="tag">Граф</span><h3>Добавить и соединить ноды</h3><p>На пустом полотне щёлкните правой кнопкой или нажмите <b>+ Node</b>. Начните вводить название. Потяните провод в пустое место и оставьте <b>Context Sensitive</b> включённым, чтобы IDE предложила подходящий вход.</p><p><a href="#node-execution-branch">Branch</a> переключает поток по условию; <a href="#node-execution-select">Select</a> выбирает значение без отдельной цепочки исполнения.</p></article>
+<article><span class="tag">Типы</span><h3>Структуры, перечисления и сигнатуры</h3><p>В <b>Project → + Add</b> создайте тип, функцию или макрос. В <b>Details</b> задайте параметры, возвращаемый тип и ограничения. Параметры функции появляются как выходы Start. Для изменяемого локального значения включите <b>Mutable</b>, затем ищите Set по его имени.</p></article>
+<article><span class="tag">Время выполнения</span><h3>Run, Stop, Trace и Debug</h3><p><b>Run</b> запускает выбранную цель, <b>Stop</b> завершает её. <b>Trace</b> строит отдельную инструментированную сборку и показывает события графа. <b>Debug</b> использует CodeLLDB и исходные точки останова; наличие адаптера следует проверить отдельно.</p><p>В версии публичного каталога не рассчитывайте на интерактивный ввод через встроенную Console.</p></article>
+<article><span class="tag">Редактор</span><h3>Поиск, диагностика и исходник</h3><p><kbd>Ctrl+F</kbd> ищет в текущем графе, <kbd>Ctrl+Shift+F</kbd> — в проекте. <b>Problems</b> показывает ошибки Cargo, <b>Source</b> привязывает Rust-выражения к нодам. При импорте не все макросы превращаются в редактируемые подграфы: сверяйтесь с исходником и Cargo.</p></article>
+<article><span class="tag">Файлы</span><h3>Сохранить данные и раскладку</h3><p><kbd>Ctrl+S</kbd> сохраняет Rust и раскладку. При переносе проекта сохраните и папки <code>.rust-blueprint</code>. Если файл изменился снаружи, сначала сравните правки или сохраните копию. При прерванном сохранении не удаляйте <code>.json.pending</code> до повторного открытия.</p></article>
+</div>
+<div class="section-head examples-head"><p class="eyebrow">Практика</p><h3>Попробовать на графе</h3></div>
+<div class="guides">
+<article><h3>Собрать пару из текста и числа</h3><p>Добавьте <a href="#node-literals-text">Text</a> и <a href="#node-literals-integer">Integer</a>, соедините их с двумя входами <a href="#node-collections-tuple">Tuple</a>. Чтобы добавить значение, откройте меню ноды → <b>Add argument</b>.</p></article>
+<article><h3>Выбрать значение из вектора</h3><p>Добавьте <a href="#node-collections-make-vec">Make Vec</a>, затем подайте вектор в <a href="#node-collections-vec-get">Vec · Get</a>. Индекс имеет тип <code>usize</code>, результат — <code>Option&lt;&amp;T&gt;</code>. Разберите его через <a href="#node-option-result-match-option">Match Option</a>.</p></article>
+<article><h3>Достать число из JSON</h3><p>Текст → <a href="#node-json-serialization-decode-json">Decode JSON</a> → <a href="#node-json-objects-get-number-field">Get Number Field</a>. В Details задайте имя поля. <code>Success</code> подайте в <a href="#node-execution-branch">Branch</a>, чтобы отдельно обработать ошибку.</p></article>
+<article><h3>Поднять HTTP API</h3><p>В шаблоне HTTP API главное полотно связывает <a href="#node-http-api-create-server">Create server</a>, <a href="#node-http-api-add-route">Add route</a> и <a href="#node-http-api-start-server">Start server</a>. Нажмите Run, проверьте <code>curl.exe http://127.0.0.1:3000/health</code>, затем нажмите Stop.</p></article>
+</div>
+</section>
+<section id="about" class="note"><h2>О версии справочника</h2><p>Снимок публичной ревизии <a href="{{REV_URL}}"><code>{{SHORT}}</code></a>. Сайт не включает незапушенные возможности, установочные файлы или исходники IDE.</p><p><a href="{{SOURCE}}/NODE-CATALOG.md">Исходный справочник</a> · <a href="{{SOURCE}}/docs/bp18/gestures.md">Жесты и клавиши</a> · <a href="{{SOURCE}}/docs/bp18/import-support.md">Ограничения импорта</a> · <a href="{{SOURCE}}/docs/bp18/recovery.md">Восстановление</a> · <a href="./catalog.json">Скачать каталог JSON</a></p></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · справочник IDE</span><a href="#top">Наверх ↑</a></footer>
+</body></html>
