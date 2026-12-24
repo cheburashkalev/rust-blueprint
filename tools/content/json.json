@@ -1,0 +1,1011 @@
+{
+  "New JSON Object": {
+    "what": "Создаёт пустой JSON-объект для последующей записи полей.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Свежесозданное значение {}."
+      }
+    ],
+    "steps": [
+      "Добавьте New JSON Object; соедините New JSON Object.JSON → Set Field.Object.",
+      "Подключите Start к Print.Exec, а New JSON Object.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "Print выведет {}.",
+    "warning": "Без входных портов. Следующие ноды возвращают новую копию, а не изменяют этот объект.",
+    "related": [
+      "Set Field"
+    ]
+  },
+  "New JSON Array": {
+    "what": "Создаёт пустой JSON-массив для последовательного добавления элементов.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Свежесозданное значение []."
+      }
+    ],
+    "steps": [
+      "Добавьте New JSON Array; соедините New JSON Array.JSON → Append Array Item.Array.",
+      "Подключите Start к Print.Exec, а New JSON Array.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "Print выведет [].",
+    "warning": "Без входных портов. Это JSON-массив, не вектор Rust.",
+    "related": [
+      "Append Array Item"
+    ]
+  },
+  "JSON Null": {
+    "what": "Создаёт явное JSON-значение null.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Свежесозданное значение null."
+      }
+    ],
+    "steps": [
+      "Добавьте JSON Null; соедините JSON Null.JSON → Is JSON Null.JSON.",
+      "Подключите Start к Print.Exec, а JSON Null.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "Print выведет null.",
+    "warning": "Без входных портов. Null не означает отсутствие ключа и не равен строке \"null\".",
+    "related": [
+      "Is JSON Null"
+    ]
+  },
+  "Get String Field": {
+    "what": "Читает ключ объекта и извлекает значение формы String.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "String",
+        "type": "String",
+        "meaning": "Извлечённое значение. При ошибке: Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":\"чай\"} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get String Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get String Field.Field name.",
+      "Подключите Start к Print.Exec, а Get String Field.String → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get String Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход String: \"чай\"; Success: true.",
+    "warning": "Не игнорируйте Success. Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку.",
+    "related": [
+      "As String",
+      "Get Field"
+    ]
+  },
+  "As String": {
+    "what": "Извлекает значение формы String из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "String",
+        "type": "String",
+        "meaning": "Извлечённое значение. При ошибке: Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите \"чай\" в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As String.JSON.",
+      "Подключите Start к Print.Exec, а As String.String → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As String.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход String: \"чай\"; Success: true.",
+    "warning": "Не игнорируйте Success. Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку.",
+    "related": [
+      "Get String Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Integer Field": {
+    "what": "Читает ключ объекта и извлекает значение формы Integer.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Integer",
+        "type": "i64",
+        "meaning": "Извлечённое значение. При ошибке: 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":7} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Integer Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get Integer Field.Field name.",
+      "Подключите Start к Print.Exec, а Get Integer Field.Integer → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get Integer Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Integer: 7; Success: true.",
+    "warning": "Не игнорируйте Success. 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят.",
+    "related": [
+      "As Integer",
+      "Get Field"
+    ]
+  },
+  "As Integer": {
+    "what": "Извлекает значение формы Integer из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Integer",
+        "type": "i64",
+        "meaning": "Извлечённое значение. При ошибке: 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите 7 в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Integer.JSON.",
+      "Подключите Start к Print.Exec, а As Integer.Integer → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Integer.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Integer: 7; Success: true.",
+    "warning": "Не игнорируйте Success. 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят.",
+    "related": [
+      "Get Integer Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Number Field": {
+    "what": "Читает ключ объекта и извлекает значение формы Number.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Number",
+        "type": "f64",
+        "meaning": "Извлечённое значение. При ошибке: 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":1.75} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Number Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get Number Field.Field name.",
+      "Подключите Start к Print.Exec, а Get Number Field.Number → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get Number Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Number: 1.75; Success: true.",
+    "warning": "Не игнорируйте Success. 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.",
+    "related": [
+      "As Number",
+      "Get Field"
+    ]
+  },
+  "As Number": {
+    "what": "Извлекает значение формы Number из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Number",
+        "type": "f64",
+        "meaning": "Извлечённое значение. При ошибке: 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите 1.75 в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Number.JSON.",
+      "Подключите Start к Print.Exec, а As Number.Number → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Number.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Number: 1.75; Success: true.",
+    "warning": "Не игнорируйте Success. 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.",
+    "related": [
+      "Get Number Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Boolean Field": {
+    "what": "Читает ключ объекта и извлекает значение формы Boolean.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Boolean",
+        "type": "bool",
+        "meaning": "Извлечённое значение. При ошибке: false. Принимаются только JSON true/false, не 1 и не \"true\"."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":true} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Boolean Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get Boolean Field.Field name.",
+      "Подключите Start к Print.Exec, а Get Boolean Field.Boolean → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get Boolean Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Boolean: true; Success: true.",
+    "warning": "Не игнорируйте Success. false. Принимаются только JSON true/false, не 1 и не \"true\".",
+    "related": [
+      "As Boolean",
+      "Get Field"
+    ]
+  },
+  "As Boolean": {
+    "what": "Извлекает значение формы Boolean из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Boolean",
+        "type": "bool",
+        "meaning": "Извлечённое значение. При ошибке: false. Принимаются только JSON true/false, не 1 и не \"true\"."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите true в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Boolean.JSON.",
+      "Подключите Start к Print.Exec, а As Boolean.Boolean → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Boolean.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход Boolean: true; Success: true.",
+    "warning": "Не игнорируйте Success. false. Принимаются только JSON true/false, не 1 и не \"true\".",
+    "related": [
+      "Get Boolean Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Array Field": {
+    "what": "Читает ключ объекта и извлекает значение формы Array.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Извлечённое значение. При ошибке: null. Массив копируется; одиночное значение не превращается в массив."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":[1,2]} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Array Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get Array Field.Field name.",
+      "Подключите Start к Print.Exec, а Get Array Field.JSON → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get Array Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход JSON: [1,2]; Success: true.",
+    "warning": "Не игнорируйте Success. null. Массив копируется; одиночное значение не превращается в массив.",
+    "related": [
+      "As Array",
+      "Get Field"
+    ]
+  },
+  "As Array": {
+    "what": "Извлекает значение формы Array из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Извлечённое значение. При ошибке: null. Массив копируется; одиночное значение не превращается в массив."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите [1,2] в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Array.JSON.",
+      "Подключите Start к Print.Exec, а As Array.JSON → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Array.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход JSON: [1,2]; Success: true.",
+    "warning": "Не игнорируйте Success. null. Массив копируется; одиночное значение не превращается в массив.",
+    "related": [
+      "Get Array Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Object Field": {
+    "what": "Читает ключ объекта и извлекает значение формы Object.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Извлечённое значение. При ошибке: null. Объект копируется; массив не превращается в объект."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы и наличии ключа."
+      }
+    ],
+    "steps": [
+      "Введите {\"item\":{\"x\":1}} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Object Field.Object.",
+      "В Details → Field name (when unconnected) задайте item или соедините Text.text со значением item → Get Object Field.Field name.",
+      "Подключите Start к Print.Exec, а Get Object Field.JSON → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Get Object Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход JSON: {\"x\":1}; Success: true.",
+    "warning": "Не игнорируйте Success. null. Объект копируется; массив не превращается в объект.",
+    "related": [
+      "As Object",
+      "Get Field"
+    ]
+  },
+  "As Object": {
+    "what": "Извлекает значение формы Object из целого JSON, не выбирая ключ.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое JSON-значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Извлечённое значение. При ошибке: null. Объект копируется; массив не превращается в объект."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при совпадении формы."
+      }
+    ],
+    "steps": [
+      "Введите {\"x\":1} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Object.JSON.",
+      "Подключите Start к Print.Exec, а As Object.JSON → Print.Value. Запустите граф.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Object.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Выход JSON: {\"x\":1}; Success: true.",
+    "warning": "Не игнорируйте Success. null. Объект копируется; массив не превращается в объект.",
+    "related": [
+      "Get Object Field",
+      "Decode JSON"
+    ]
+  },
+  "Get Field": {
+    "what": "Читает ключ как JSON без проверки формы.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Копия значения; null при отсутствии."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true, если ключ найден, даже если значение null."
+      }
+    ],
+    "steps": [
+      "Введите {\"note\":null} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Field.Object.",
+      "Установите Field name (when unconnected) в note через Details.",
+      "Подключите Start к Branch.Exec, а Get Field.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "JSON = null, Success = true. Для отсутствующего ключа — null и false.",
+    "warning": "Проверяйте Success: сравнение JSON с null не отличает пропущенный ключ.",
+    "related": [
+      "Has Field",
+      "Get String Field"
+    ]
+  },
+  "Has Field": {
+    "what": "Проверяет, существует ли ключ в объекте.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Result",
+        "type": "bool",
+        "meaning": "true при наличии ключа; false для отсутствующего ключа или значения, которое не является объектом."
+      }
+    ],
+    "steps": [
+      "Введите {\"flag\":false} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Has Field.Object.",
+      "В Details задайте Field name (when unconnected) = flag.",
+      "Подключите Start к Print.Exec, а Has Field.Result → Print.Value. Запустите граф."
+    ],
+    "result": "Result = true: false хранится по существующему ключу.",
+    "warning": "Нода не проверяет содержимое; объект с flag:null тоже даст true.",
+    "related": [
+      "Get Field",
+      "Is JSON Null"
+    ]
+  },
+  "Get Field Names": {
+    "what": "Собирает имена ключей объекта в JSON-массив строк.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Массив имён ключей; null при неподходящей форме."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true, если вход — объект, даже пустой."
+      }
+    ],
+    "steps": [
+      "Введите {\"city\":\"Novi Sad\"} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Field Names.Object.",
+      "Подключите Start к Print.Exec, а Get Field Names.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "JSON = [\"city\"], Success = true.",
+    "warning": "Не рассчитывайте на порядок полей при нескольких ключах.",
+    "related": [
+      "Array Length",
+      "Has Field"
+    ]
+  },
+  "To JSON Value": {
+    "what": "Преобразует Rust-значение в JSON через serde_json::json!.",
+    "ins": [
+      {
+        "name": "Value",
+        "type": "T: serde::Serialize",
+        "meaning": "Rust-значение, преобразуемое в JSON."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "JSON-представление входного Rust-значения."
+      }
+    ],
+    "steps": [
+      "Задайте Text значение true без кавычек и подключите Text.text → To JSON Value.Value.",
+      "Подключите Start к Print.Exec, а To JSON Value.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "Получится JSON-строка \"true\" с кавычками, а не JSON-булево true.",
+    "warning": "Это сериализация, не разбор текста; для разбора используйте Decode JSON.",
+    "related": [
+      "Decode JSON",
+      "Encode JSON"
+    ]
+  },
+  "Set Field": {
+    "what": "Записывает или заменяет поле, возвращая новый объект.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      },
+      {
+        "name": "Value",
+        "type": "T: serde::Serialize",
+        "meaning": "Rust-значение, преобразуемое в JSON."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Обновлённая копия; null, если вход не объект."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true для корректного объекта, включая замену существующего ключа."
+      }
+    ],
+    "steps": [
+      "Соедините New JSON Object.JSON → Set Field.Object; в Details задайте ключ score.",
+      "Задайте Integer = 7 и подключите его выход → Set Field.Value.",
+      "Подключите Start к Print.Exec, а Set Field.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "{\"score\":7}; Success = true.",
+    "warning": "Исходный объект не меняется; на следующий шаг передавайте выход Set Field.JSON.",
+    "related": [
+      "New JSON Object",
+      "Remove Field",
+      "Get Field"
+    ]
+  },
+  "Remove Field": {
+    "what": "Удаляет поле из копии объекта.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Field name",
+        "type": "&str / String",
+        "meaning": "Имя ключа, с учётом регистра.",
+        "default": "Значение Details → Field name; провод имеет приоритет."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Копия после удаления; при отсутствии ключа возвращается неизменённая копия. Необъект даёт null."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true только если ключ действительно удалён."
+      }
+    ],
+    "steps": [
+      "Введите {\"a\":1,\"b\":2} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Remove Field.Object.",
+      "В Details задайте Field name (when unconnected) = b.",
+      "Подключите Start к Print.Exec, а Remove Field.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "{\"a\":1}; Success = true.",
+    "warning": "Success = false для отсутствующего ключа не означает потерю остальных полей.",
+    "related": [
+      "Set Field",
+      "Has Field"
+    ]
+  },
+  "Merge Objects": {
+    "what": "Объединяет верхнеуровневые поля двух объектов.",
+    "ins": [
+      {
+        "name": "Object",
+        "type": "serde_json::Value",
+        "meaning": "Объект, в котором выполняется операция."
+      },
+      {
+        "name": "Other",
+        "type": "serde_json::Value",
+        "meaning": "Второй объект, из которого добавляются поля."
+      },
+      {
+        "name": "Overwrite",
+        "type": "bool",
+        "meaning": "Заменять ли одноимённые значения в первом объекте.",
+        "default": "true"
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Новая копия объединения; null, если хотя бы один вход не объект."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true, если оба входа — объекты."
+      }
+    ],
+    "steps": [
+      "Введите {\"x\":1} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Merge Objects.Object.",
+      "Введите {\"x\":2,\"y\":3} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Merge Objects.Other.",
+      "Соедините Boolean = false → Merge Objects.Overwrite.",
+      "Подключите Start к Print.Exec, а Merge Objects.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "{\"x\":1,\"y\":3}; Success = true.",
+    "warning": "Объединение неглубокое: при Overwrite=true вложенный объект заменяется целиком.",
+    "related": [
+      "Set Field",
+      "New JSON Object"
+    ]
+  },
+  "Append Array Item": {
+    "what": "Добавляет значение в конец копии JSON-массива.",
+    "ins": [
+      {
+        "name": "Array",
+        "type": "serde_json::Value",
+        "meaning": "Исходный JSON-массив."
+      },
+      {
+        "name": "Item",
+        "type": "T: serde::Serialize",
+        "meaning": "Rust-значение, преобразуемое в JSON."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Новый массив; null, если Array не массив."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true, если Array был массивом."
+      }
+    ],
+    "steps": [
+      "Введите [1] в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Append Array Item.Array.",
+      "Соедините Boolean = true → Append Array Item.Item.",
+      "Подключите Start к Print.Exec, а Append Array Item.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "[1,true]; Success = true.",
+    "warning": "Исходный массив не меняется; используйте выход JSON для следующего добавления.",
+    "related": [
+      "New JSON Array",
+      "Get Array Item",
+      "Array Length"
+    ]
+  },
+  "Get Array Item": {
+    "what": "Читает элемент массива по индексу с нуля.",
+    "ins": [
+      {
+        "name": "Array",
+        "type": "serde_json::Value",
+        "meaning": "Исходный JSON-массив."
+      },
+      {
+        "name": "Index",
+        "type": "i64",
+        "meaning": "Индекс элемента; отрицательные значения и выход за пределы не допускаются."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Копия элемента или null при ошибке."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true при наличии элемента, даже если сам элемент null."
+      }
+    ],
+    "steps": [
+      "Введите [null,true] в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Get Array Item.Array.",
+      "Соедините Integer = 1 → Get Array Item.Index.",
+      "Подключите Start к Print.Exec, а Get Array Item.JSON → Print.Value. Запустите граф."
+    ],
+    "result": "JSON = true, Success = true. При индексе 2 Success = false.",
+    "warning": "Индекс 1 — второй элемент. Чтобы отличить реальный null от ошибки, проверяйте Success.",
+    "related": [
+      "Array Length",
+      "Append Array Item"
+    ]
+  },
+  "Array Length": {
+    "what": "Считает количество элементов верхнего уровня.",
+    "ins": [
+      {
+        "name": "Array",
+        "type": "serde_json::Value",
+        "meaning": "Исходный JSON-массив."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Count",
+        "type": "i64",
+        "meaning": "Количество элементов; 0 в случае ошибки."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true для любого массива, в том числе пустого."
+      }
+    ],
+    "steps": [
+      "Введите [null,[1,2]] в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Array Length.Array.",
+      "Подключите Start к Print.Exec, а Array Length.Count → Print.Value. Запустите граф."
+    ],
+    "result": "Count = 2; Success = true. Вложенные элементы не прибавляются.",
+    "warning": "Ноль бывает и у пустого массива, и при ошибке. Различайте их через Success.",
+    "related": [
+      "Get Array Item",
+      "As Array"
+    ]
+  },
+  "Is JSON Null": {
+    "what": "Проверяет, является ли значение именно JSON null.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Проверяемое значение."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Result",
+        "type": "bool",
+        "meaning": "true только для JSON null."
+      }
+    ],
+    "steps": [
+      "Введите \"null\" в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Is JSON Null.JSON.",
+      "Подключите Start к Print.Exec, а Is JSON Null.Result → Print.Value. Запустите граф."
+    ],
+    "result": "false: на входе строка. С JSON Null.JSON получится true.",
+    "warning": "Если JSON получен из Decode JSON или Get Field, их Success нужно проверять отдельно.",
+    "related": [
+      "JSON Null",
+      "JSON Value Type"
+    ]
+  },
+  "JSON Value Type": {
+    "what": "Возвращает имя разновидности JSON-значения.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Значение, разновидность которого определяется."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Text",
+        "type": "&'static str",
+        "meaning": "Одна из строк: null, boolean, number, string, array, object."
+      }
+    ],
+    "steps": [
+      "Введите 7 в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → JSON Value Type.JSON.",
+      "Подключите Start к Print.Exec, а JSON Value Type.Text → Print.Value. Запустите граф."
+    ],
+    "result": "number. Число 7.5 также даст number.",
+    "warning": "Это категория JSON, не имя Rust-типа. Чтобы достать целое, используйте As Integer.",
+    "related": [
+      "As Integer",
+      "Is JSON Null"
+    ]
+  },
+  "Decode JSON": {
+    "what": "Разбирает строку JSON через serde_json.",
+    "ins": [
+      {
+        "name": "Text",
+        "type": "&str / String",
+        "meaning": "Строка с документом JSON."
+      }
+    ],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Разобранное значение; null при синтаксической ошибке."
+      },
+      {
+        "name": "Success",
+        "type": "bool",
+        "meaning": "true, если строка корректна, даже для JSON null."
+      }
+    ],
+    "steps": [
+      "Задайте Text = [1,true] и соедините Text.text → Decode JSON.Text.",
+      "Соедините Decode JSON.JSON → Array Length.Array и подключите Array Length.Count → Print.Value с исполнением через Start.",
+      "Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Decode JSON.Success → Branch.Condition, чтобы отделить ошибку."
+    ],
+    "result": "Count = 2 и Decode JSON.Success = true.",
+    "warning": "Одинарные кавычки, комментарии или лишняя запятая дадут Success = false.",
+    "related": [
+      "Encode JSON",
+      "Array Length"
+    ]
+  },
+  "Encode JSON": {
+    "what": "Сериализует JSON в компактный текст без оформительских пробелов.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Значение для сериализации."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Text",
+        "type": "String",
+        "meaning": "Готовая текстовая строка JSON."
+      }
+    ],
+    "steps": [
+      "Введите {\"ok\":true} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Encode JSON.JSON.",
+      "Подключите Start к Print.Exec, а Encode JSON.Text → Print.Value. Запустите граф."
+    ],
+    "result": "Print выведет {\"ok\":true} в одну строку.",
+    "warning": "Это сериализация значения, а не чтение. Чтобы читать JSON-текст, используйте Decode JSON.",
+    "related": [
+      "Encode JSON (pretty)",
+      "Decode JSON"
+    ]
+  },
+  "Encode JSON (pretty)": {
+    "what": "Сериализует JSON в форматированный текст с отступами.",
+    "ins": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Значение для сериализации."
+      }
+    ],
+    "outs": [
+      {
+        "name": "Text",
+        "type": "String",
+        "meaning": "Готовая текстовая строка JSON."
+      }
+    ],
+    "steps": [
+      "Введите {\"ok\":true} в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → Encode JSON (pretty).JSON.",
+      "Подключите Start к Print.Exec, а Encode JSON (pretty).Text → Print.Value. Запустите граф."
+    ],
+    "result": "Print выведет три строки: {, затем поле \"ok\": true с отступом, затем }.",
+    "warning": "Строка содержит переводы строк. Для протокола «одна запись на строку» используйте компактный вариант.",
+    "related": [
+      "Encode JSON",
+      "Decode JSON"
+    ]
+  }
+}

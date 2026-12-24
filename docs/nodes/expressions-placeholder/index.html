@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Вставляет _ как выражение Rust; полезно только в допустимой позиционной форме."><meta name="theme-color" content="#141820">
+<title>Placeholder · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>Expressions</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / Expressions</p><h1 id="title">Placeholder</h1><p class="intro">Вставляет _ как выражение Rust; полезно только в допустимой позиционной форме.</p><p class="caption">Где найти: в меню нод введите <kbd>Placeholder</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">Expressions</span><strong>Placeholder</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><p class="draw-none">Нет входов</p></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>value</b><small>Не производит самостоятельного значения</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><p class="muted">У новой ноды нет входных портов.</p></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>value</b> <code>Не производит самостоятельного значения</code></dt><dd>Синтаксическое подчёркивание для отбрасывания, не отдельное вычисленное значение.</dd></div></dl></article></div>
+</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Подайте value в Value 1 ноды Assignment value, её Value 2 соедините с Integer 7.</li><li>Используйте присваивание в исполняемом контексте, например через Evaluate.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Получается _ = 7, значение отброшено.</p>
+<aside><strong>На что обратить внимание</strong><br>В обычной позиции данных, например Print(_), это ошибка компиляции.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/expressions-assignment-value/">Assignment value</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/node_templates.json">источник для 3fefd63</a></span><a href="../../#node-expressions-placeholder">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

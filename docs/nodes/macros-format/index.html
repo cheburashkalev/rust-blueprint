@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Формирует String по строковому литералу формата."><meta name="theme-color" content="#141820">
+<title>format! · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>Macros</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / Macros</p><h1 id="title">format!</h1><p class="intro">Формирует String по строковому литералу формата.</p><p class="caption">Где найти: в меню нод введите <kbd>format!</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">Macros</span><strong>Macro · format!</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Format</b><small>Строковый литерал</small></span></li><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Arg 1</b><small>Display для {}</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>value</b><small>String</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Format</b> <code>Строковый литерал</code></dt><dd>Шаблон с обозначениями аргументов, например n={}</dd></div><div class="pin-item"><dt><b>Arg 1</b> <code>Display для {}</code></dt><dd>Аргумент для первой подстановки шаблона</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>value</b> <code>String</code></dt><dd>Результат: String. Выводится n=7.</dd></div></dl></article></div>
+<ul class="node-settings"><li>В новой ноде показан начальный набор аргументов. Аргументы можно добавлять и удалять через меню ноды.</li></ul></section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Подайте текст n={} в Format и Integer 7 в Arg 1.</li><li>Подключите value к Print и выполните его.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>В Console появится строка n=7, сформированная из шаблона и аргумента.</p>
+<aside><strong>На что обратить внимание</strong><br>Format должен быть литералом, а число и формат аргументов должны совпадать с шаблоном. Пункты Add argument/Remove argument меняют число аргументов; Format остаётся отдельным входом.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/execution-println/">println!</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/node_templates.json">источник для 3fefd63</a></span><a href="../../#node-macros-format">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

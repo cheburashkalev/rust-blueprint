@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="{{INFO}}"><meta name="theme-color" content="#141820">
+<title>{{TITLE}} · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>{{GROUP}}</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / {{GROUP}}</p><h1 id="title">{{TITLE}}</h1><p class="intro">{{INFO}}</p><p class="caption">Где найти: в меню нод введите <kbd>{{TITLE}}</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+{{DRAW}}
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3>{{INPUTS}}</article><article class="port-panel"><h3>Выходы</h3>{{OUTPUTS}}</article></div>
+{{EXTRA}}</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol>{{STEPS}}</ol><p class="expect"><strong>Что должно получиться</strong><br>{{RESULT}}</p>
+<aside><strong>На что обратить внимание</strong><br>{{WARNING}}</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды">{{RELATED}}</nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="{{SOURCE}}">источник для {{SHORT}}</a></span><a href="../../#{{ID}}">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Связывает HTTP-метод и путь с выбранной функцией-обработчиком."><meta name="theme-color" content="#141820">
+<title>Add route · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>HTTP API</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / HTTP API</p><h1 id="title">Add route</h1><p class="intro">Связывает HTTP-метод и путь с выбранной функцией-обработчиком.</p><p class="caption">Где найти: в меню нод введите <kbd>Add route</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">HTTP API</span><strong>Add route</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>Exec</b><small>Exec</small></span></li><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Server</b><small>Router</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>Then</b><small>Exec</small></span></li><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Server</b><small>Router</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Exec</b> <code>Exec</code></dt><dd>Запускает операцию по белой цепочке</dd></div><div class="pin-item"><dt><b>Server</b> <code>Router</code></dt><dd>Маршрутизатор HTTP со всеми уже настроенными маршрутами</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Then</b> <code>Exec</code></dt><dd>Продолжение после выполнения</dd></div><div class="pin-item"><dt><b>Server</b> <code>Router</code></dt><dd>Маршрутизатор HTTP со всеми уже настроенными маршрутами</dd></div></dl></article></div>
+<ul class="node-settings"><li>Исходное содержимое поля ноды: <code>/health</code>. Это настройка ноды, не отдельный пин.</li></ul></section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Соедините Then и Server предыдущей серверной ноды с Exec и Server этой ноды.</li><li>В Details задайте GET, /health и health::health; соедините оба выхода с соответствующими входами Start server.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>При обращении GET /health сервер вызовет health::health.</p>
+<aside><strong>На что обратить внимание</strong><br>Путь шаблона — /health. Для следующего маршрута используйте обновлённый Server, а не старую ветку маршрутизатора.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/http-api-create-server/">Create server</a><a href="../../nodes/http-api-start-server/">Start server</a><a href="../../nodes/http-api-return-http-response/">Return HTTP response</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/api_nodes.rs">источник для 3fefd63</a></span><a href="../../#node-http-api-add-route">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

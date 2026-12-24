@@ -1,0 +1,4602 @@
+{
+  "commit": "3fefd633ac921f1573a88f9cd8fd51f29960e47b",
+  "nodes": [
+    {
+      "editorTitle": "New JSON Object",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "title": "New JSON Object",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Field Names",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Field Names",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Has Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Result",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Has Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get String Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "String",
+          "name": "String",
+          "signal": "Text"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get String Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Integer Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "i64",
+          "name": "Integer",
+          "signal": "Int"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Integer Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Number Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "f64",
+          "name": "Number",
+          "signal": "Float"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Number Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Boolean Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Boolean",
+          "signal": "Bool"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Boolean Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Array Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Array Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Object Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Object Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Set Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Set Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Remove Field",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": "field",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Field name",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Remove Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Merge Objects",
+      "group": "JSON::Objects",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Object",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Other",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Overwrite",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Merge Objects",
+      "variadic": false
+    },
+    {
+      "editorTitle": "New JSON Array",
+      "group": "JSON::Arrays",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "title": "New JSON Array",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Append Array Item",
+      "group": "JSON::Arrays",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Array",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Append Array Item",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Get Array Item",
+      "group": "JSON::Arrays",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Array",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "i64",
+          "name": "Index",
+          "signal": "Int"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Get Array Item",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Array Length",
+      "group": "JSON::Arrays",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "Array",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "i64",
+          "name": "Count",
+          "signal": "Int"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Array Length",
+      "variadic": false
+    },
+    {
+      "editorTitle": "To JSON Value",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "title": "To JSON Value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "JSON Null",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "title": "JSON Null",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Is JSON Null",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Result",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Is JSON Null",
+      "variadic": false
+    },
+    {
+      "editorTitle": "JSON Value Type",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "&str",
+          "name": "Text",
+          "signal": "Text"
+        }
+      ],
+      "title": "JSON Value Type",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As String",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "String",
+          "name": "String",
+          "signal": "Text"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As String",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As Integer",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "i64",
+          "name": "Integer",
+          "signal": "Int"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As Integer",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As Number",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "f64",
+          "name": "Number",
+          "signal": "Float"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As Number",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As Boolean",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Boolean",
+          "signal": "Bool"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As Boolean",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As Array",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As Array",
+      "variadic": false
+    },
+    {
+      "editorTitle": "As Object",
+      "group": "JSON::Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "As Object",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Decode JSON",
+      "group": "JSON::Serialization",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Text",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Success",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Decode JSON",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Encode JSON",
+      "group": "JSON::Serialization",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "String",
+          "name": "Text",
+          "signal": "Text"
+        }
+      ],
+      "title": "Encode JSON",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Encode JSON (pretty)",
+      "group": "JSON::Serialization",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "String",
+          "name": "Text",
+          "signal": "Text"
+        }
+      ],
+      "title": "Encode JSON (pretty)",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Print",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Print",
+      "variadic": false
+    },
+    {
+      "editorTitle": "println!",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "println!",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Branch",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Condition",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "True",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "False",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Branch",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Sequence",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then 0",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then 1",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Sequence",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Select",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Condition",
+          "signal": "Bool"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "True",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "False",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Select",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Evaluate",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Evaluate",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Result",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Result",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Return",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": "return",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Return",
+      "variadic": false
+    },
+    {
+      "editorTitle": "break",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": "break",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "break",
+      "variadic": false
+    },
+    {
+      "editorTitle": "continue",
+      "group": "EXECUTION",
+      "httpStatus": null,
+      "initialValue": "continue;",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "continue",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Literal",
+      "group": "LITERALS",
+      "httpStatus": null,
+      "initialValue": "\"Hello, Rust!\"",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "&'static str",
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Literal",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Integer",
+      "group": "LITERALS",
+      "httpStatus": null,
+      "initialValue": "0",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "i64",
+          "name": "i64",
+          "signal": "Int"
+        }
+      ],
+      "title": "Integer",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Text",
+      "group": "LITERALS",
+      "httpStatus": null,
+      "initialValue": "Hello, Rust!",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "&str",
+          "name": "text",
+          "signal": "Text"
+        }
+      ],
+      "title": "Text",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Boolean",
+      "group": "LITERALS",
+      "httpStatus": null,
+      "initialValue": "true",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Boolean",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Unit · ()",
+      "group": "LITERALS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "()",
+          "name": "()",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Unit · ()",
+      "variadic": false
+    },
+    {
+      "editorTitle": "+ Add",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "+ Add",
+      "variadic": false
+    },
+    {
+      "editorTitle": "- Subtract",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "- Subtract",
+      "variadic": false
+    },
+    {
+      "editorTitle": "* Multiply",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "* Multiply",
+      "variadic": false
+    },
+    {
+      "editorTitle": "/ Divide",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "/ Divide",
+      "variadic": false
+    },
+    {
+      "editorTitle": "% Remainder",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "% Remainder",
+      "variadic": false
+    },
+    {
+      "editorTitle": "== Equal",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "== Equal",
+      "variadic": false
+    },
+    {
+      "editorTitle": "!= Not equal",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "!= Not equal",
+      "variadic": false
+    },
+    {
+      "editorTitle": "< Less than",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "< Less than",
+      "variadic": false
+    },
+    {
+      "editorTitle": "> Greater than",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "> Greater than",
+      "variadic": false
+    },
+    {
+      "editorTitle": "<= Less or equal",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "<= Less or equal",
+      "variadic": false
+    },
+    {
+      "editorTitle": ">= Greater or equal",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": ">= Greater or equal",
+      "variadic": false
+    },
+    {
+      "editorTitle": "&& Logical AND",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Left",
+          "signal": "Bool"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Right",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "&& Logical AND",
+      "variadic": false
+    },
+    {
+      "editorTitle": "|| Logical OR",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Left",
+          "signal": "Bool"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Right",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "|| Logical OR",
+      "variadic": false
+    },
+    {
+      "editorTitle": "! NOT / complement",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Operand",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "! NOT / complement",
+      "variadic": false
+    },
+    {
+      "editorTitle": "& Bitwise AND",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "& Bitwise AND",
+      "variadic": false
+    },
+    {
+      "editorTitle": "| Bitwise OR",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "| Bitwise OR",
+      "variadic": false
+    },
+    {
+      "editorTitle": "^ Bitwise XOR",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "^ Bitwise XOR",
+      "variadic": false
+    },
+    {
+      "editorTitle": "<< Shift left",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "<< Shift left",
+      "variadic": false
+    },
+    {
+      "editorTitle": ">> Shift right",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Left",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Right",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": ">> Shift right",
+      "variadic": false
+    },
+    {
+      "editorTitle": "- Negate",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Operand",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "- Negate",
+      "variadic": false
+    },
+    {
+      "editorTitle": "* Dereference",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Operand",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "* Dereference",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Await · .await",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Future",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Await · .await",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Propagate error · ?",
+      "group": "OPERATORS",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result / Option",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Propagate error · ?",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Some",
+      "group": "OPTION & RESULT",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Some",
+      "variadic": false
+    },
+    {
+      "editorTitle": "None",
+      "group": "OPTION & RESULT",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Rust"
+        }
+      ],
+      "title": "None",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Ok",
+      "group": "OPTION & RESULT",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Ok",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Err",
+      "group": "OPTION & RESULT",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "error",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Err",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust expression",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "42_i64",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "input",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Rust expression",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust block",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "println!(\"Hello, Rust!\");",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "input",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Rust block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "let",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "let",
+      "variadic": false
+    },
+    {
+      "editorTitle": "let … else",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Else",
+          "signal": "Flow"
+        }
+      ],
+      "title": "let … else",
+      "variadic": false
+    },
+    {
+      "editorTitle": "let declaration",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "let declaration",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Comment",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "// Comment",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Comment",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust item",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "const VALUE: usize = 0;",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Rust item",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Empty block",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Empty block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust statement",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Rust statement",
+      "variadic": false
+    },
+    {
+      "editorTitle": "if",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "true",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Condition",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "True",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "False",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "if",
+      "variadic": false
+    },
+    {
+      "editorTitle": "else if",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "true",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Condition",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "True",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "False",
+          "signal": "Flow"
+        }
+      ],
+      "title": "else if",
+      "variadic": false
+    },
+    {
+      "editorTitle": "match",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "0_i64",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Scrutinee",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "0",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "_",
+          "signal": "Flow"
+        }
+      ],
+      "title": "match",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust loop",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "loop",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Rust loop",
+      "variadic": false
+    },
+    {
+      "editorTitle": "= Assign",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Target",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "= Assign",
+      "variadic": false
+    },
+    {
+      "editorTitle": "While",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "Condition",
+          "signal": "Bool"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "While",
+      "variadic": false
+    },
+    {
+      "editorTitle": "For",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": "item",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Iterable",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item",
+          "signal": "Value"
+        }
+      ],
+      "title": "For",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Loop",
+      "group": "RUST",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Loop",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Create server",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Server",
+          "signal": "Router"
+        }
+      ],
+      "title": "Create server",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Add route",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": "/health",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Server",
+          "signal": "Router"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Server",
+          "signal": "Router"
+        }
+      ],
+      "title": "Add route",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Start server",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": "127.0.0.1:3000",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Server",
+          "signal": "Router"
+        }
+      ],
+      "outputs": [],
+      "title": "Start server",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Read JSON",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "name": "Body",
+          "signal": "Text"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Read JSON",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Make JSON",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "serde_json::Value",
+          "name": "JSON",
+          "signal": "Json"
+        }
+      ],
+      "title": "Make JSON",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Return HTTP response",
+      "group": "HTTP API",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [],
+      "title": "Return HTTP response",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Make Vec",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Make Vec",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Make HashMap",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Pair 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Pair 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Make HashMap",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Make HashSet",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Make HashSet",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Vec · Push",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Vector",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Vec · Push",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Vec · Get",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Vector",
+          "signal": "Rust"
+        },
+        {
+          "default": null,
+          "engineType": "usize",
+          "name": "Index",
+          "signal": "Rust"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "Option<&_>",
+          "name": "Option<&_>",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Vec · Get",
+      "variadic": false
+    },
+    {
+      "editorTitle": "HashMap · Insert",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Map",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Key",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "HashMap · Insert",
+      "variadic": false
+    },
+    {
+      "editorTitle": "HashMap · Get",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Map",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Key",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "Option<&_>",
+          "name": "Option<&_>",
+          "signal": "Rust"
+        }
+      ],
+      "title": "HashMap · Get",
+      "variadic": false
+    },
+    {
+      "editorTitle": "HashSet · Insert",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Set",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "HashSet · Insert",
+      "variadic": false
+    },
+    {
+      "editorTitle": "HashSet · Contains",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Set",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Item",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "HashSet · Contains",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Length",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Collection",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "usize",
+          "name": "usize",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Length",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Is Empty",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Collection",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": "bool",
+          "name": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "title": "Is Empty",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Iterate by Reference",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Collection",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Iterate by Reference",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Iterate by Value",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Collection",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Iterate by Value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Option · Copied",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Option · Copied",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Option · Cloned",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Option · Cloned",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Option · As Ref",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Option · As Ref",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Result · As Ref",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Result · As Ref",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Option · Value or Default",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Option",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Default",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Option · Value or Default",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Result · Value or Default",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Default",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Result · Value or Default",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Tuple",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Tuple",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Array",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Array",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Array",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Repeat array",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Index",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Collection",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Index",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Index",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Range",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Inclusive range",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Range from",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Range to",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Inclusive range to",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Range",
+      "group": "Collections",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Full range",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Rust path",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": "std::f64::consts::PI",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Rust path",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Variable",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": "value",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Variable",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Field · field",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Receiver",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Field",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Build · Point",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "x",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "y",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Build struct",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Borrow",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Borrow",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Borrow",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Borrow mutable",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Borrow",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Raw const pointer",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Borrow",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Raw mutable pointer",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Cast",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Cast",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Group",
+      "group": "Values",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Group",
+      "variadic": false
+    },
+    {
+      "editorTitle": "If value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Condition",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "True",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "False",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "If value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Match value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Scrutinee",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 3",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Match value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Match pattern",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Match pattern",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Closure",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Closure",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Block value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Block value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Async block",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Async block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Async block",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Async move block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Closure",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Body",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Move closure",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Placeholder",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Placeholder",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Try block",
+      "group": "Nightly Rust",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Try block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Yield",
+      "group": "Nightly Rust",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Yield",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Const block",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Const block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Unsafe block",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Unsafe block",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Assignment",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Assignment value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Return value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Return value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Break value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Break value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Continue",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Continue value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Loop value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Loop value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Loop value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "While value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Loop value",
+      "group": "Expressions",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Value 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "For value",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Macro · format!",
+      "group": "Macros",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Format",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "format!",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Macro · vec!",
+      "group": "Macros",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "vec!",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Macro · example!",
+      "group": "Macros",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Macro call",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Result · example",
+      "group": "Calls",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Function call result",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Result · method",
+      "group": "Calls",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Receiver",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Method result",
+      "variadic": true
+    },
+    {
+      "editorTitle": "Function result",
+      "group": "Calls",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 2",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Result",
+          "signal": "Rust"
+        }
+      ],
+      "title": "Call callable",
+      "variadic": false
+    },
+    {
+      "editorTitle": "Macro · example!",
+      "group": "Macros",
+      "httpStatus": null,
+      "initialValue": null,
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Arg 1",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Macro statement",
+      "variadic": false
+    },
+    {
+      "editorTitle": "match",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": "None::<i64>",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Scrutinee",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Some(value)",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "None",
+          "signal": "Flow"
+        }
+      ],
+      "title": "Match Option",
+      "variadic": false
+    },
+    {
+      "editorTitle": "match",
+      "group": "Option & Result",
+      "httpStatus": null,
+      "initialValue": "Ok::<i64, String>(0)",
+      "inputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Exec",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Scrutinee",
+          "signal": "Value"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Then",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Ok(value)",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "Err(error)",
+          "signal": "Flow"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "value",
+          "signal": "Value"
+        },
+        {
+          "default": null,
+          "engineType": null,
+          "name": "error",
+          "signal": "Value"
+        }
+      ],
+      "title": "Match Result",
+      "variadic": false
+    }
+  ]
+}

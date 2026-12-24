@@ -29,7 +29,6 @@
     const target = document.getElementById(location.hash.slice(1));
     if (!target?.classList.contains('node')) return;
     if (target.hidden) { search.value = ''; group.value = ''; filter(); }
-    target.open = true;
     requestAnimationFrame(() => target.scrollIntoView({block:'start'}));
   }
   search.addEventListener('input', () => filter());

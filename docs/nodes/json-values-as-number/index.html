@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Извлекает значение формы Number из целого JSON, не выбирая ключ."><meta name="theme-color" content="#141820">
+<title>As Number · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>JSON::Values</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / JSON::Values</p><h1 id="title">As Number</h1><p class="intro">Извлекает значение формы Number из целого JSON, не выбирая ключ.</p><p class="caption">Где найти: в меню нод введите <kbd>As Number</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">JSON::Values</span><strong>As Number</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin json"><i class="socket" aria-hidden="true"></i><span><b>JSON</b><small>serde_json::Value</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin float"><i class="socket" aria-hidden="true"></i><span><b>Number</b><small>f64</small></span></li><li class="draw-pin bool"><i class="socket" aria-hidden="true"></i><span><b>Success</b><small>bool</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>JSON</b> <code>serde_json::Value</code></dt><dd>Проверяемое JSON-значение.</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Number</b> <code>f64</code></dt><dd>Извлечённое значение. При ошибке: 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.</dd></div><div class="pin-item"><dt><b>Success</b> <code>bool</code></dt><dd>true при совпадении формы.</dd></div></dl></article></div>
+</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Введите 1.75 в Text; соедините text → Decode JSON.Text, затем Decode JSON.JSON → As Number.JSON.</li><li>Подключите Start к Print.Exec, а As Number.Number → Print.Value. Запустите граф.</li><li>Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а As Number.Success → Branch.Condition, чтобы отделить ошибку.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Выход Number: 1.75; Success: true.</p>
+<aside><strong>На что обратить внимание</strong><br>Не игнорируйте Success. 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/json-objects-get-number-field/">Get Number Field</a><a href="../../nodes/json-serialization-decode-json/">Decode JSON</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/json_ops.rs">источник для 3fefd63</a></span><a href="../../#node-json-values-as-number">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

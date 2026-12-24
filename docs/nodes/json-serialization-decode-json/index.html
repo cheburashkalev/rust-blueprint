@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Разбирает строку JSON через serde_json."><meta name="theme-color" content="#141820">
+<title>Decode JSON · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>JSON::Serialization</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / JSON::Serialization</p><h1 id="title">Decode JSON</h1><p class="intro">Разбирает строку JSON через serde_json.</p><p class="caption">Где найти: в меню нод введите <kbd>Decode JSON</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">JSON::Serialization</span><strong>Decode JSON</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin text"><i class="socket" aria-hidden="true"></i><span><b>Text</b><small>&amp;str / String</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin json"><i class="socket" aria-hidden="true"></i><span><b>JSON</b><small>serde_json::Value</small></span></li><li class="draw-pin bool"><i class="socket" aria-hidden="true"></i><span><b>Success</b><small>bool</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Text</b> <code>&amp;str / String</code></dt><dd>Строка с документом JSON.</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>JSON</b> <code>serde_json::Value</code></dt><dd>Разобранное значение; null при синтаксической ошибке.</dd></div><div class="pin-item"><dt><b>Success</b> <code>bool</code></dt><dd>true, если строка корректна, даже для JSON null.</dd></div></dl></article></div>
+</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Задайте Text = [1,true] и соедините Text.text → Decode JSON.Text.</li><li>Соедините Decode JSON.JSON → Array Length.Array и подключите Array Length.Count → Print.Value с исполнением через Start.</li><li>Для отдельной проверки ошибки замените связь Start → Print.Exec на Start → Branch.Exec, а Decode JSON.Success → Branch.Condition, чтобы отделить ошибку.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Count = 2 и Decode JSON.Success = true.</p>
+<aside><strong>На что обратить внимание</strong><br>Одинарные кавычки, комментарии или лишняя запятая дадут Success = false.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/json-serialization-encode-json/">Encode JSON</a><a href="../../nodes/json-arrays-array-length/">Array Length</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/json_ops.rs">источник для 3fefd63</a></span><a href="../../#node-json-serialization-decode-json">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

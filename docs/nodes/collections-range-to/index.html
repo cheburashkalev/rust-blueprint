@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Создаёт Rust-диапазон ..2, не создавая коллекцию элементов."><meta name="theme-color" content="#141820">
+<title>Range to · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>Collections</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / Collections</p><h1 id="title">Range to</h1><p class="intro">Создаёт Rust-диапазон ..2, не создавая коллекцию элементов.</p><p class="caption">Где найти: в меню нод введите <kbd>Range to</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">Collections</span><strong>Range</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Value 1</b><small>usize при срезе</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>value</b><small>std::ops::RangeTo&lt;T&gt;</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Value 1</b> <code>usize при срезе</code></dt><dd>Исключённая верхняя граница</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>value</b> <code>std::ops::RangeTo&lt;T&gt;</code></dt><dd>Значение диапазона с указанными границами</dd></div></dl></article></div>
+</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Соедините Literal 2_usize с Value 1.</li><li>Объявите функцию fn cut(r: std::ops::RangeTo&lt;usize&gt;) -&gt; Vec&lt;i32&gt; { [0,1,2,3][r].to_vec() }. Добавьте вызов cut в режиме Value и подключите value к r; выход вызова верните через Return.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Срез [0,1,2,3][..2] содержит [0,1].</p>
+<aside><strong>На что обратить внимание</strong><br>Не подключайте этот результат к числовому Index: визуальная нода Index ожидает usize. Диапазон без нижней границы сам по себе не подходит для For.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/collections-range/">Range</a><a href="../../nodes/collections-inclusive-range/">Inclusive range</a><a href="../../nodes/collections-index/">Index</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/node_templates.json">источник для 3fefd63</a></span><a href="../../#node-collections-range-to">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Разбирает Option как оператор Rust match: выполняется только подходящее плечо, затем может продолжиться общий поток."><meta name="theme-color" content="#141820">
+<title>Match Option · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>Option &amp; Result</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / Option &amp; Result</p><h1 id="title">Match Option</h1><p class="intro">Разбирает Option как оператор Rust match: выполняется только подходящее плечо, затем может продолжиться общий поток.</p><p class="caption">Где найти: в меню нод введите <kbd>Match Option</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">Option &amp; Result</span><strong>match</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>Exec</b><small>Exec</small></span></li><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Scrutinee</b><small>Option&lt;T&gt;</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>Then</b><small>Exec</small></span></li><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>Some(value)</b><small>Exec</small></span></li><li class="draw-pin exec"><i class="socket" aria-hidden="true"></i><span><b>None</b><small>Exec</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Exec</b> <code>Exec</code></dt><dd>Запускает разбор контейнера.</dd></div><div class="pin-item"><dt><b>Scrutinee</b> <code>Option&lt;T&gt;</code></dt><dd>Контейнер; провод заменяет выражение по умолчанию.<span class="small-detail">Без провода: <code>None::&lt;i64&gt;</code></span></dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Then</b> <code>Exec</code></dt><dd>Продолжение после завершения выбранного плеча, если оно не вышло досрочно.</dd></div><div class="pin-item"><dt><b>Some(value)</b> <code>Exec</code></dt><dd>Запускается для присутствующего или успешного значения.</dd></div><div class="pin-item"><dt><b>None</b> <code>Exec</code></dt><dd>Запускается для отсутствующего значения или ошибки.</dd></div></dl></article></div>
+<ul class="node-settings"><li>Исходное содержимое поля ноды: <code>None::&lt;i64&gt;</code>. Это настройка ноды, не отдельный пин.</li></ul></section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Соедините Start с Exec. Подключите Integer 7 к value ноды Some; её Option — к Scrutinee.</li><li>Соедините выходы Some(value) и None с Exec двух разных Print, а Value задайте разными Text, например «есть» и «нет».</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Будет напечатано «есть». При None печатается «нет»; через Then можно продолжить общую цепочку.</p>
+<aside><strong>На что обратить внимание</strong><br>Ветки должны покрывать все варианты. У данной ревизии Some(value) — имя Exec-плеча, а не отдельный порт значения.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/option-result-option-value-or-default/">Option · Value or Default</a><a href="../../nodes/rust-match/">match</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/templates.rs">источник для 3fefd63</a></span><a href="../../#node-option-result-match-option">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

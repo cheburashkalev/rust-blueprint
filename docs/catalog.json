@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "commit": "3fefd633ac921f1573a88f9cd8fd51f29960e47b",
   "groups": [
     "Calls",
@@ -24,2392 +24,5647 @@
       "id": "node-execution-print",
       "title": "Print",
       "group": "Execution",
+      "href": "nodes/execution-print/",
+      "what": "Печатает значение с переводом строки, как println!(\"{}\", value).",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "output log console вывод печать консоль вывод печать консоль"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "T: Display",
+          "meaning": "Что вывести через формат {}",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-println",
       "title": "println!",
       "group": "Execution",
+      "href": "nodes/execution-println/",
+      "what": "Вызывает макрос форматированного вывода Rust. Свежий узел без аргументов печатает пустую строку.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "print console format вывести печать форматирование вывод печать консоль"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-branch",
       "title": "Branch",
       "group": "Execution",
+      "href": "nodes/execution-branch/",
+      "what": "Исполняет ровно одну ветку по условию, затем переходит к общему продолжению.",
       "inputCount": 2,
       "outputCount": 3,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "if condition split условие ветвление развилка если ветка условие если if"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Condition",
+          "type": "bool",
+          "meaning": "Условие: true или false",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "True",
+          "type": "Exec",
+          "meaning": "Запускает только эту ветку, когда Condition равен true.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "False",
+          "type": "Exec",
+          "meaning": "Запускает только эту ветку, когда Condition равен false.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-sequence",
       "title": "Sequence",
       "group": "Execution",
+      "href": "nodes/execution-sequence/",
+      "what": "Исполняет подключённые цепочки по возрастанию номера, не параллельно.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "then order steps порядок последовательность шаги последовательность поток"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then 0",
+          "type": "Exec",
+          "meaning": "Начинает первую цепочку исполнения.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then 1",
+          "type": "Exec",
+          "meaning": "Начинает вторую цепочку после первой.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-select",
       "title": "Select",
       "group": "Execution",
+      "href": "nodes/execution-select/",
+      "what": "Возвращает значение одной из двух ветвей, как выражение if/else.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "if else lazy choice выбор выбрать условный выбор условие"
+      "ins": [
+        {
+          "name": "Condition",
+          "type": "bool",
+          "meaning": "Условие: true или false",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        },
+        {
+          "name": "True",
+          "type": "T",
+          "meaning": "Значение при true",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "False",
+          "type": "T",
+          "meaning": "Значение при false",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Value",
+          "type": "T",
+          "meaning": "Выбранное значение единого для ветвей типа",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-execution-evaluate",
       "title": "Evaluate",
       "group": "Execution",
+      "href": "nodes/execution-evaluate/",
+      "what": "Вычисляет выражение как оператор с точкой с запятой. Результат отбрасывается.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "Тип Rust-выражения",
+          "meaning": "Выражение для исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-result",
       "title": "Result",
       "group": "Execution",
+      "href": "nodes/execution-result/",
+      "what": "Вставляет выражение без точки с запятой; в конце блока оно становится возвращаемым значением.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "Тип Rust-выражения",
+          "meaning": "Выражение для хвоста блока",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-return",
       "title": "Return",
       "group": "Execution",
+      "href": "nodes/execution-return/",
+      "what": "Создаёт ранний выход return из текущей функции.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "exit вернуть возврат"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "Тип возврата функции",
+          "meaning": "Возвращаемое значение; необязательно для ()",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Структурное продолжение; return не вернёт туда управление",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-break",
       "title": "break",
       "group": "Execution",
+      "href": "nodes/execution-break/",
+      "what": "Завершает ближайший цикл или внешний цикл с заданной меткой.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "stop прервать выход цикл"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "T, только loop со значением",
+          "meaning": "Необязательное значение разрыва",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Структурная связь; в этом проходе после break не исполняется",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-execution-continue",
       "title": "continue",
       "group": "Execution",
+      "href": "nodes/execution-continue/",
+      "what": "Пропускает остаток тела текущей итерации.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "продолжить итерация"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Структурная связь; в этой итерации после continue не исполняется",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-literals-literal",
       "title": "Literal",
       "group": "Literals",
+      "href": "nodes/literals-literal/",
+      "what": "Rust-литерал, а не произвольное выражение; нода не требует входных соединений.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "literal литерал"
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "Тип литерала Rust",
+          "meaning": "Rust-литерал, а не произвольное выражение",
+          "default": "\"Hello, Rust!\"",
+          "engineType": "&'static str",
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-literals-integer",
       "title": "Integer",
       "group": "Literals",
+      "href": "nodes/literals-integer/",
+      "what": "Знаковое целое; нода не требует входных соединений.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "int i64 integer число целое целое число integer int"
+      "ins": [],
+      "outs": [
+        {
+          "name": "i64",
+          "type": "i64",
+          "meaning": "Целое значение, которое выводится в виде i64 по умолчанию.",
+          "default": "0",
+          "engineType": "i64",
+          "signal": "Int"
+        }
+      ]
     },
     {
       "id": "node-literals-text",
       "title": "Text",
       "group": "Literals",
+      "href": "nodes/literals-text/",
+      "what": "Строковый литерал UTF-8; нода не требует входных соединений.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "str string строка текст строка текст string literal"
+      "ins": [],
+      "outs": [
+        {
+          "name": "text",
+          "type": "&str",
+          "meaning": "Строковый литерал UTF-8",
+          "default": "Hello, Rust!",
+          "engineType": "&str",
+          "signal": "Text"
+        }
+      ]
     },
     {
       "id": "node-literals-boolean",
       "title": "Boolean",
       "group": "Literals",
+      "href": "nodes/literals-boolean/",
+      "what": "Логический литерал; нода не требует входных соединений.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "bool true false флаг логический булево истина ложь"
+      "ins": [],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Логический литерал",
+          "default": "true",
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-literals-unit",
       "title": "Unit · ()",
       "group": "Literals",
+      "href": "nodes/literals-unit/",
+      "what": "Единственное значение единичного типа без данных; нода не требует входных соединений.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "unit пустой кортеж"
+      "ins": [],
+      "outs": [
+        {
+          "name": "()",
+          "type": "()",
+          "meaning": "Единственное значение единичного типа без данных",
+          "default": "()",
+          "engineType": "()",
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-add",
       "title": "+ Add",
       "group": "Operators",
+      "href": "nodes/operators-add/",
+      "what": "Складывает два числа; для перегруженных типов вызывает Add::add.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "sum plus addition сложить сумма сложение плюс"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left + Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left + Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Числа одного типа T → T; пользовательские типы: L: Add<R>, выход L::Output.",
+          "meaning": "Результат операции. Числа одного типа T → T; пользовательские типы: L: Add<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-subtract",
       "title": "- Subtract",
       "group": "Operators",
+      "href": "nodes/operators-subtract/",
+      "what": "Вычитает правое значение из левого.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "minus difference вычесть разность минус вычитание"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left - Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left - Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Числа одного типа T → T; для перегрузки L: Sub<R>, выход L::Output.",
+          "meaning": "Результат операции. Числа одного типа T → T; для перегрузки L: Sub<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-multiply",
       "title": "* Multiply",
       "group": "Operators",
+      "href": "nodes/operators-multiply/",
+      "what": "Умножает два числа или вызывает реализацию Mul.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "product times умножить умножение произведение"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left * Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left * Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Числа одного типа T → T; для перегрузки L: Mul<R>, выход L::Output.",
+          "meaning": "Результат операции. Числа одного типа T → T; для перегрузки L: Mul<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-divide",
       "title": "/ Divide",
       "group": "Operators",
+      "href": "nodes/operators-divide/",
+      "what": "Делит Left на Right. Для целых дробная часть отбрасывается по направлению к нулю.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "division quotient делить разделить деление"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left / Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left / Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Числа одного типа T → T; для перегрузки L: Div<R>, выход L::Output.",
+          "meaning": "Результат операции. Числа одного типа T → T; для перегрузки L: Div<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-remainder",
       "title": "% Remainder",
       "group": "Operators",
+      "href": "nodes/operators-remainder/",
+      "what": "Вычисляет остаток от деления, а не евклидов модуль.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "mod modulo остаток"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left % Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left % Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Числа одного типа T → T; для перегрузки L: Rem<R>, выход L::Output.",
+          "meaning": "Результат операции. Числа одного типа T → T; для перегрузки L: Rem<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-equal",
       "title": "== Equal",
       "group": "Operators",
+      "href": "nodes/operators-equal/",
+      "what": "Сравнивает два значения на равенство.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "equals compare равно равенство"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left == Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left == Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialEq<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-not-equal",
       "title": "!= Not equal",
       "group": "Operators",
+      "href": "nodes/operators-not-equal/",
+      "what": "Сравнивает два значения на неравенство.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "unequal не равно неравенство"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left != Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left != Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialEq<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-less-than",
       "title": "< Less than",
       "group": "Operators",
+      "href": "nodes/operators-less-than/",
+      "what": "Проверяет, меньше ли левое значение правого.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "меньше"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left < Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left < Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialOrd<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-greater-than",
       "title": "> Greater than",
       "group": "Operators",
+      "href": "nodes/operators-greater-than/",
+      "what": "Проверяет, больше ли левое значение правого.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "больше"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left > Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left > Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialOrd<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-less-or-equal",
       "title": "<= Less or equal",
       "group": "Operators",
+      "href": "nodes/operators-less-or-equal/",
+      "what": "Проверяет, меньше ли левое значение правого или равно ему.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "не больше меньше равно"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left <= Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left <= Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialOrd<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-greater-or-equal",
       "title": ">= Greater or equal",
       "group": "Operators",
+      "href": "nodes/operators-greater-or-equal/",
+      "what": "Проверяет, больше ли левое значение правого или равно ему.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "не меньше больше равно"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left >= Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Второе значение в выражении `Left >= Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. L: PartialOrd<R> → bool.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-logical-and",
       "title": "&& Logical AND",
       "group": "Operators",
+      "href": "nodes/operators-logical-and/",
+      "what": "Даёт true только при двух истинных условиях; правое встроенное выражение не вычисляется при false слева.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "and логическое и"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "bool",
+          "meaning": "Первое значение в выражении `Left && Right`.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        },
+        {
+          "name": "Right",
+          "type": "bool",
+          "meaning": "Второе значение в выражении `Left && Right`.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. bool",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-logical-or",
       "title": "|| Logical OR",
       "group": "Operators",
+      "href": "nodes/operators-logical-or/",
+      "what": "Даёт true при хотя бы одном истинном условии; правое встроенное выражение не вычисляется при true слева.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "or логическое или"
+      "ins": [
+        {
+          "name": "Left",
+          "type": "bool",
+          "meaning": "Первое значение в выражении `Left || Right`.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        },
+        {
+          "name": "Right",
+          "type": "bool",
+          "meaning": "Второе значение в выражении `Left || Right`.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Результат проверки. bool",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-operators-not-complement",
       "title": "! NOT / complement",
       "group": "Operators",
+      "href": "nodes/operators-not-complement/",
+      "what": "Инвертирует bool либо все биты целого.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "invert отрицание инверсия"
+      "ins": [
+        {
+          "name": "Operand",
+          "type": "bool, целое T или T: Not",
+          "meaning": "Операнд для ! NOT / complement.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "bool / T / T::Output",
+          "meaning": "Инверсия в том же встроенном типе либо результат реализации Not.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-bitwise-and",
       "title": "& Bitwise AND",
       "group": "Operators",
+      "href": "nodes/operators-bitwise-and/",
+      "what": "Оставляет биты, выставленные в обоих операндах.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left & Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Битовая маска",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Целые одного типа T → T; для перегрузки L: BitAnd<R>, выход L::Output.",
+          "meaning": "Результат операции. Целые одного типа T → T; для перегрузки L: BitAnd<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-bitwise-or",
       "title": "| Bitwise OR",
       "group": "Operators",
+      "href": "nodes/operators-bitwise-or/",
+      "what": "Выставляет биты, выставленные хотя бы в одном операнде.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left | Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Биты для добавления",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Целые одного типа T → T; для перегрузки L: BitOr<R>, выход L::Output.",
+          "meaning": "Результат операции. Целые одного типа T → T; для перегрузки L: BitOr<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-bitwise-xor",
       "title": "^ Bitwise XOR",
       "group": "Operators",
+      "href": "nodes/operators-bitwise-xor/",
+      "what": "Оставляет только различающиеся биты.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Left",
+          "type": "L · Rust-тип левого операнда",
+          "meaning": "Первое значение в выражении `Left ^ Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "R · совместимый Rust-тип согласно правилу выхода",
+          "meaning": "Биты для переключения",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Целые одного типа T → T; для перегрузки L: BitXor<R>, выход L::Output.",
+          "meaning": "Результат операции. Целые одного типа T → T; для перегрузки L: BitXor<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-shift-left",
       "title": "<< Shift left",
       "group": "Operators",
+      "href": "nodes/operators-shift-left/",
+      "what": "Сдвигает биты Left влево на Right позиций, освобождая справа нули.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Left",
+          "type": "Целое L или тип с перегрузкой",
+          "meaning": "Первое значение в выражении `Left << Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "Целочисленный счётчик или R перегрузки",
+          "meaning": "Число сдвигаемых позиций",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shl<R>, выход L::Output.",
+          "meaning": "Результат операции. Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shl<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-shift-right",
       "title": ">> Shift right",
       "group": "Operators",
+      "href": "nodes/operators-shift-right/",
+      "what": "Сдвигает биты Left вправо на Right позиций. У знаковых целых слева повторяется знаковый бит.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Left",
+          "type": "Целое L или тип с перегрузкой",
+          "meaning": "Первое значение в выражении `Left >> Right`.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Right",
+          "type": "Целочисленный счётчик или R перегрузки",
+          "meaning": "Число сдвигаемых позиций",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shr<R>, выход L::Output.",
+          "meaning": "Результат операции. Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shr<R>, выход L::Output.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-negate",
       "title": "- Negate",
       "group": "Operators",
+      "href": "nodes/operators-negate/",
+      "what": "Унарный минус: вычисляет отрицание операнда, не вычитая его из второго числа.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Operand",
+          "type": "Знаковое целое, f32/f64 или T: Neg",
+          "meaning": "Операнд для - Negate.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Тот же примитивный тип или T::Output",
+          "meaning": "Значение с противоположным знаком.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-dereference",
       "title": "* Dereference",
       "group": "Operators",
+      "href": "nodes/operators-dereference/",
+      "what": "Разыменовывает ссылку или указателеподобный тип.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Operand",
+          "type": "&T, &mut T, T: Deref или сырой указатель",
+          "meaning": "Операнд для * Dereference.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "T; для Deref — T::Target",
+          "meaning": "Место, на которое указывает операнд; при чтении применяются правила копирования и перемещения.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-await-await",
       "title": "Await · .await",
       "group": "Operators",
+      "href": "nodes/operators-await-await/",
+      "what": "Ожидает готовности значения из асинхронного вычисления.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "async future ожидание дождаться"
+      "ins": [
+        {
+          "name": "Future",
+          "type": "F: IntoFuture",
+          "meaning": "Операнд для Await · .await.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "F::Output",
+          "meaning": "Значение завершившегося Future, не сам Future.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-operators-propagate-error",
       "title": "Propagate error · ?",
       "group": "Operators",
+      "href": "nodes/operators-propagate-error/",
+      "what": "Вынимает полезное значение, а при Err/None сразу завершает текущую функцию или другой подходящий контекст.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "try question propagation проброс ошибки"
+      "ins": [
+        {
+          "name": "Result / Option",
+          "type": "Result<T,E> или Option<T>",
+          "meaning": "Операнд для Propagate error · ?.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "T",
+          "meaning": "Полезное значение из Ok(T) или Some(T); отдельного Exec-выхода ошибки нет.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-make-vec",
       "title": "Make Vec",
       "group": "Collections",
+      "href": "nodes/collections-make-vec/",
+      "what": "Собирает владеющий динамический массив из аргументов одного типа.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Item 1",
-          "type": null
+          "type": "T",
+          "meaning": "Первый элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Item 2",
-          "type": null
+          "type": "T",
+          "meaning": "Второй элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Vec<T>",
+          "meaning": "Вектор в порядке входов",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-make-hashmap",
       "title": "Make HashMap",
       "group": "Collections",
+      "href": "nodes/collections-make-hashmap/",
+      "what": "Строит таблицу ключ → значение из кортежей-пар.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Pair 1",
-          "type": null
+          "type": "(K, V)",
+          "meaning": "Первая пара",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Pair 2",
-          "type": null
+          "type": "(K, V)",
+          "meaning": "Вторая пара",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": "map dictionary словарь карта создать"
+      "outs": [
+        {
+          "name": "value",
+          "type": "HashMap<K,V>",
+          "meaning": "Владеющая таблица",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-make-hashset",
       "title": "Make HashSet",
       "group": "Collections",
+      "href": "nodes/collections-make-hashset/",
+      "what": "Строит множество уникальных значений одного типа.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Item 1",
-          "type": null
+          "type": "T",
+          "meaning": "Первый элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Item 2",
-          "type": null
+          "type": "T",
+          "meaning": "Второй элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": "set unique множество создать"
+      "outs": [
+        {
+          "name": "value",
+          "type": "HashSet<T>",
+          "meaning": "Множество без повторов",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-vec-push",
       "title": "Vec · Push",
       "group": "Collections",
+      "href": "nodes/collections-vec-push/",
+      "what": "Добавляет элемент в конец существующего вектора.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
         {
           "name": "Vector",
-          "type": null
+          "type": "Vec<T> или &mut Vec<T>",
+          "meaning": "Изменяемый вектор",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Item",
-          "type": null
+          "type": "T",
+          "meaning": "Добавляемое значение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-collections-vec-get",
       "title": "Vec · Get",
       "group": "Collections",
+      "href": "nodes/collections-vec-get/",
+      "what": "Безопасно читает элемент по индексу без перемещения вектора.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Vector",
-          "type": null
+          "type": "Vec<T> или ссылка",
+          "meaning": "Читаемый вектор",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
         },
         {
           "name": "Index",
-          "type": "usize"
+          "type": "usize",
+          "meaning": "Индекс с нуля",
+          "default": null,
+          "engineType": "usize",
+          "signal": "Rust"
         }
       ],
-      "namedOutputs": [],
-      "outputType": "Option<&_>",
-      "variadic": false,
-      "hints": "safe index option безопасный индекс получить"
+      "outs": [
+        {
+          "name": "Option<&_>",
+          "type": "Option<&_>",
+          "meaning": "Option<&T>: ссылка или None",
+          "default": null,
+          "engineType": "Option<&_>",
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-hashmap-insert",
       "title": "HashMap · Insert",
       "group": "Collections",
+      "href": "nodes/collections-hashmap-insert/",
+      "what": "Добавляет пару или заменяет значение существующего ключа.",
       "inputCount": 4,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
         {
           "name": "Map",
-          "type": null
+          "type": "HashMap<K,V> или &mut HashMap<K,V>",
+          "meaning": "Изменяемая таблица",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Key",
-          "type": null
+          "type": "K",
+          "meaning": "Ключ; Eq + Hash",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value",
-          "type": null
+          "type": "V",
+          "meaning": "Новое значение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-collections-hashmap-get",
       "title": "HashMap · Get",
       "group": "Collections",
+      "href": "nodes/collections-hashmap-get/",
+      "what": "Ищет ключ, возвращая заимствованное значение без удаления пары.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Map",
-          "type": null
+          "type": "HashMap<K,V> или ссылка",
+          "meaning": "Таблица поиска",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Key",
-          "type": null
+          "type": "Q",
+          "meaning": "Значение ключа: K: Borrow<Q>, Q: Eq + Hash",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": "Option<&_>",
-      "variadic": false,
-      "hints": "lookup option ключ словарь найти получить"
+      "outs": [
+        {
+          "name": "Option<&_>",
+          "type": "Option<&_>",
+          "meaning": "Option<&V>: ссылка для найденного ключа или None",
+          "default": null,
+          "engineType": "Option<&_>",
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-hashset-insert",
       "title": "HashSet · Insert",
       "group": "Collections",
+      "href": "nodes/collections-hashset-insert/",
+      "what": "Помещает значение во множество, сохраняя уникальность.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
         {
           "name": "Set",
-          "type": null
+          "type": "HashSet<T> или &mut HashSet<T>",
+          "meaning": "Изменяемое множество",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Item",
-          "type": null
+          "type": "T",
+          "meaning": "Элемент; Eq + Hash",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-collections-hashset-contains",
       "title": "HashSet · Contains",
       "group": "Collections",
+      "href": "nodes/collections-hashset-contains/",
+      "what": "Проверяет наличие элемента без удаления или передачи владения множеством.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Set",
-          "type": null
+          "type": "HashSet<T> или ссылка",
+          "meaning": "Проверяемое множество",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Item",
-          "type": null
+          "type": "Q",
+          "meaning": "Искомое значение; T: Borrow<Q>, Q: Eq + Hash",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": "bool",
-      "variadic": false,
-      "hints": "membership множество содержит проверить"
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Найдено ли значение",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-collections-length",
       "title": "Length",
       "group": "Collections",
+      "href": "nodes/collections-length/",
+      "what": "Вызывает len() без перемещения коллекции.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Collection",
-          "type": null
+          "type": "Тип с методом len()",
+          "meaning": "Значение для проверки",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": "usize",
-      "variadic": false,
-      "hints": "len размер длина"
+      "outs": [
+        {
+          "name": "usize",
+          "type": "usize",
+          "meaning": "Количество элементов",
+          "default": null,
+          "engineType": "usize",
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-is-empty",
       "title": "Is Empty",
       "group": "Collections",
+      "href": "nodes/collections-is-empty/",
+      "what": "Вызывает is_empty() без перемещения коллекции.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Collection",
-          "type": null
+          "type": "Тип с методом is_empty()",
+          "meaning": "Значение для проверки",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": "bool",
-      "variadic": false,
-      "hints": "is_empty пустой пусто"
+      "outs": [
+        {
+          "name": "bool",
+          "type": "bool",
+          "meaning": "Пустая ли коллекция",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-collections-iterate-by-reference",
       "title": "Iterate by Reference",
       "group": "Collections",
+      "href": "nodes/collections-iterate-by-reference/",
+      "what": "Вызывает .iter() и получает итератор по заимствованным элементам.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Collection",
-          "type": null
+          "type": "Тип с методом iter()",
+          "meaning": "Исходная коллекция",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Iterator<Item=&T> для Vec<T>; (&K,&V) для HashMap",
+          "meaning": "Итератор, используемый в For",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-iterate-by-value",
       "title": "Iterate by Value",
       "group": "Collections",
+      "href": "nodes/collections-iterate-by-value/",
+      "what": "Вызывает .into_iter(); для владеющей коллекции передаёт владение её элементами.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Collection",
-          "type": null
+          "type": "C: IntoIterator",
+          "meaning": "Исходная коллекция",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "into_iter move foreach цикл обход значение потребление"
+      "outs": [
+        {
+          "name": "value",
+          "type": "C::IntoIter; Item=T у Vec<T>, (K,V) у HashMap<K,V>",
+          "meaning": "Итератор, используемый в For",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-tuple",
       "title": "Tuple",
       "group": "Collections",
+      "href": "nodes/collections-tuple/",
+      "what": "Собирает кортеж из значений, типы которых могут различаться.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "A",
+          "meaning": "Первое поле",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 2",
-          "type": null
+          "type": "B",
+          "meaning": "Второе поле",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": "кортеж кортеж пара"
+      "outs": [
+        {
+          "name": "value",
+          "type": "(A, B)",
+          "meaning": "Кортеж с полями по позициям",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-array",
       "title": "Array",
       "group": "Collections",
+      "href": "nodes/collections-array/",
+      "what": "Собирает массив фиксированной длины с одинаковым типом элементов.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "T",
+          "meaning": "Первый элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 2",
-          "type": null
+          "type": "T",
+          "meaning": "Второй элемент",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": "массив массив"
+      "outs": [
+        {
+          "name": "value",
+          "type": "[T; N]",
+          "meaning": "Размер N равен количеству аргументов",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-repeat-array",
       "title": "Repeat array",
       "group": "Collections",
+      "href": "nodes/collections-repeat-array/",
+      "what": "Формирует массив из повторов одного выражения.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Элемент для повторения",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "const usize",
+          "meaning": "Размер, вычисляемый при компиляции",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "[T; N]",
+          "meaning": "Новый массив размера N",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-index",
       "title": "Index",
       "group": "Collections",
+      "href": "nodes/collections-index/",
+      "what": "Читает элемент по индексу или получает ссылку в выбранном режиме.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Collection",
-          "type": null
+          "type": "Vec<T>, [T; N], [T] или их ссылки",
+          "meaning": "Индексируемая коллекция",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Index",
-          "type": null
+          "type": "usize",
+          "meaning": "Индекс с нуля",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "индекс элемент"
+      "outs": [
+        {
+          "name": "value",
+          "type": "T / &T / &mut T",
+          "meaning": "Тип зависит от режима Value, Shared или Mutable",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-range",
       "title": "Range",
       "group": "Collections",
+      "href": "nodes/collections-range/",
+      "what": "Создаёт Rust-диапазон 2..5, не создавая коллекцию элементов.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Начало включено",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "T",
+          "meaning": "Конец исключён",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "диапазон"
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::Range<T>",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-inclusive-range",
       "title": "Inclusive range",
       "group": "Collections",
+      "href": "nodes/collections-inclusive-range/",
+      "what": "Создаёт Rust-диапазон 2..=5, не создавая коллекцию элементов.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Начало включено",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "T",
+          "meaning": "Конец включён",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::RangeInclusive<T>",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-range-from",
       "title": "Range from",
       "group": "Collections",
+      "href": "nodes/collections-range-from/",
+      "what": "Создаёт Rust-диапазон 2.., не создавая коллекцию элементов.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "usize при срезе",
+          "meaning": "Первая граница",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::RangeFrom<T>",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-range-to",
       "title": "Range to",
       "group": "Collections",
+      "href": "nodes/collections-range-to/",
+      "what": "Создаёт Rust-диапазон ..2, не создавая коллекцию элементов.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "usize при срезе",
+          "meaning": "Исключённая верхняя граница",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::RangeTo<T>",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-inclusive-range-to",
       "title": "Inclusive range to",
       "group": "Collections",
+      "href": "nodes/collections-inclusive-range-to/",
+      "what": "Создаёт Rust-диапазон ..=2, не создавая коллекцию элементов.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "usize при срезе",
+          "meaning": "Включённая верхняя граница",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::RangeToInclusive<T>",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-collections-full-range",
       "title": "Full range",
       "group": "Collections",
+      "href": "nodes/collections-full-range/",
+      "what": "Создаёт Rust-диапазон .., не создавая коллекцию элементов.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "std::ops::RangeFull",
+          "meaning": "Значение диапазона с указанными границами",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-some",
       "title": "Some",
       "group": "Option & Result",
+      "href": "nodes/option-result-some/",
+      "what": "Создаёт присутствующее значение Option.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "option значение присутствует"
+      "ins": [
+        {
+          "name": "value",
+          "type": "T",
+          "meaning": "Значение, помещаемое внутрь Some.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Option",
+          "type": "Option<T>",
+          "meaning": "Контейнер с только что созданным вариантом.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-none",
       "title": "None",
       "group": "Option & Result",
+      "href": "nodes/option-result-none/",
+      "what": "Создаёт отсутствующее значение, не требуя входных портов.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "option отсутствует пусто"
+      "ins": [],
+      "outs": [
+        {
+          "name": "Option",
+          "type": "Option<T>",
+          "meaning": "Контейнер с только что созданным вариантом.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-ok",
       "title": "Ok",
       "group": "Option & Result",
+      "href": "nodes/option-result-ok/",
+      "what": "Создаёт успешный вариант Result.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "result success успех результат"
+      "ins": [
+        {
+          "name": "value",
+          "type": "T",
+          "meaning": "Значение, помещаемое внутрь Ok.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Result<T, E>",
+          "meaning": "Контейнер с только что созданным вариантом.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-err",
       "title": "Err",
       "group": "Option & Result",
+      "href": "nodes/option-result-err/",
+      "what": "Создаёт ошибочный вариант Result.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "result failure ошибка результат"
+      "ins": [
+        {
+          "name": "error",
+          "type": "E",
+          "meaning": "Значение ошибки, помещаемое внутрь Err.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Result<T, E>",
+          "meaning": "Контейнер с только что созданным вариантом.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-option-copied",
       "title": "Option · Copied",
       "group": "Option & Result",
+      "href": "nodes/option-result-option-copied/",
+      "what": "Копирует вложенное значение через ссылку; None остаётся None.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Option",
-          "type": null
+          "type": "Option<&T>, T: Copy",
+          "meaning": "Вариант Some с общей ссылкой на Copy-значение либо None.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Option<T>",
+          "meaning": "Новый контейнер с тем же вариантом; тип содержимого меняется.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-option-cloned",
       "title": "Option · Cloned",
       "group": "Option & Result",
+      "href": "nodes/option-result-option-cloned/",
+      "what": "Клонирует значение по ссылке; None остаётся None.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Option",
-          "type": null
+          "type": "Option<&T>, T: Clone",
+          "meaning": "Контейнер для операции. ",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Option<T>",
+          "meaning": "Новый контейнер с тем же вариантом; тип содержимого меняется.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-option-as-ref",
       "title": "Option · As Ref",
       "group": "Option & Result",
+      "href": "nodes/option-result-option-as-ref/",
+      "what": "Заимствует внутреннее значение Option, не забирая исходный контейнер.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Option",
-          "type": null
+          "type": "Option<T>",
+          "meaning": "Контейнер для операции. ",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Option<&T>",
+          "meaning": "Новый контейнер с тем же вариантом; тип содержимого меняется.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-result-as-ref",
       "title": "Result · As Ref",
       "group": "Option & Result",
+      "href": "nodes/option-result-result-as-ref/",
+      "what": "Заимствует полезное значение или ошибку, сохраняя исходный контейнер.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Result",
-          "type": null
+          "type": "Result<T,E>",
+          "meaning": "Контейнер для операции. ",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Result<&T,&E>",
+          "meaning": "Новый контейнер с тем же вариантом; тип содержимого меняется.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-option-value-or-default",
       "title": "Option · Value or Default",
       "group": "Option & Result",
+      "href": "nodes/option-result-option-value-or-default/",
+      "what": "Возвращает содержимое Some; в случае None вычисляет запасное выражение.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Option",
-          "type": null
+          "type": "Option<T>",
+          "meaning": "Контейнер для проверки.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Default",
-          "type": null
+          "type": "T",
+          "meaning": "Запасное значение; должно иметь тот же тип, что полезная нагрузка.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T",
+          "meaning": "Извлечённое либо запасное значение.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-result-value-or-default",
       "title": "Result · Value or Default",
       "group": "Option & Result",
+      "href": "nodes/option-result-result-value-or-default/",
+      "what": "Возвращает содержимое Ok; в случае Err вычисляет запасное выражение.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Result",
-          "type": null
+          "type": "Result<T,E>",
+          "meaning": "Контейнер для проверки.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Default",
-          "type": null
+          "type": "T",
+          "meaning": "Запасное значение; должно иметь тот же тип, что полезная нагрузка.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T",
+          "meaning": "Извлечённое либо запасное значение.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-option-result-match-option",
       "title": "Match Option",
       "group": "Option & Result",
+      "href": "nodes/option-result-match-option/",
+      "what": "Разбирает Option как оператор Rust match: выполняется только подходящее плечо, затем может продолжиться общий поток.",
       "inputCount": 2,
       "outputCount": 3,
-      "namedInputs": [],
-      "namedOutputs": [
-        "Then",
-        "Some(value)",
-        "None"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает разбор контейнера.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Scrutinee",
+          "type": "Option<T>",
+          "meaning": "Контейнер; провод заменяет выражение по умолчанию.",
+          "default": "None::<i64>",
+          "engineType": null,
+          "signal": "Value"
+        }
       ],
-      "outputType": null,
-      "variadic": false,
-      "hints": "some none разобрать вариант наличие ветвление наличие some none"
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после завершения выбранного плеча, если оно не вышло досрочно.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Some(value)",
+          "type": "Exec",
+          "meaning": "Запускается для присутствующего или успешного значения.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "None",
+          "type": "Exec",
+          "meaning": "Запускается для отсутствующего значения или ошибки.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-option-result-match-result",
       "title": "Match Result",
       "group": "Option & Result",
+      "href": "nodes/option-result-match-result/",
+      "what": "Разбирает Result как оператор Rust match: выполняется только подходящее плечо, затем может продолжиться общий поток.",
       "inputCount": 2,
       "outputCount": 5,
-      "namedInputs": [],
-      "namedOutputs": [
-        "Then",
-        "Ok(value)",
-        "Err(error)",
-        "value",
-        "error"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает разбор контейнера.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Scrutinee",
+          "type": "Result<T,E>",
+          "meaning": "Контейнер; провод заменяет выражение по умолчанию.",
+          "default": "Ok::<i64, String>(0)",
+          "engineType": null,
+          "signal": "Value"
+        }
       ],
-      "outputType": null,
-      "variadic": false,
-      "hints": "ok err разобрать результат ошибка ветвление ошибка ok err"
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после завершения выбранного плеча, если оно не вышло досрочно.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Ok(value)",
+          "type": "Exec",
+          "meaning": "Запускается для присутствующего или успешного значения.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Err(error)",
+          "type": "Exec",
+          "meaning": "Запускается для отсутствующего значения или ошибки.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "value",
+          "type": "T",
+          "meaning": "Полезная нагрузка, доступна только в Ok(value).",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "error",
+          "type": "E",
+          "meaning": "Ошибка, доступна только в Err(error).",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ]
     },
     {
       "id": "node-values-rust-path",
       "title": "Rust path",
       "group": "Values",
+      "href": "nodes/values-rust-path/",
+      "what": "Читает значение по пути Rust; шаблон указывает на std::f64::consts::PI.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "f64 для PI; тип объявления для другого пути",
+          "meaning": "Результат: f64 для PI; тип объявления для другого пути. Print выводит число π.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-variable",
       "title": "Variable",
       "group": "Values",
+      "href": "nodes/values-variable/",
+      "what": "Читает привязку из текущей области; начальное имя value.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "переменная"
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "Тип привязки, например i64",
+          "meaning": "Результат: Тип привязки, например i64. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-field",
       "title": "Field",
       "group": "Values",
+      "href": "nodes/values-field/",
+      "what": "Проекция поля значения: (receiver).field.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Receiver",
-          "type": null
+          "type": "Структура с доступным полем field",
+          "meaning": "Значение структуры с доступным полем field",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "поле структура"
+      "outs": [
+        {
+          "name": "value",
+          "type": "Тип поля field из объявления (например, i64)",
+          "meaning": "Результат: Тип поля объявления, например i64. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-build-struct",
       "title": "Build struct",
       "group": "Values",
+      "href": "nodes/values-build-struct/",
+      "what": "Собирает литерал Point { x, y }.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "x",
-          "type": null
+          "type": "Тип Point::x",
+          "meaning": "Значение для поля x",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "y",
-          "type": null
+          "type": "Тип Point::y",
+          "meaning": "Значение для поля y",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "construct структура создать"
+      "outs": [
+        {
+          "name": "value",
+          "type": "Point",
+          "meaning": "Результат: Point. Field выдаёт 2_i64.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-borrow",
       "title": "Borrow",
       "group": "Values",
+      "href": "nodes/values-borrow/",
+      "what": "Создаёт общую ссылку &(значение).",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Значение или место для общего заимствования",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "ссылка заимствование"
+      "outs": [
+        {
+          "name": "value",
+          "type": "&T; T — тип Value 1",
+          "meaning": "Результат: &T; T — тип Value 1. Функция выдаёт 7, n остаётся у владельца.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-borrow-mutable",
       "title": "Borrow mutable",
       "group": "Values",
+      "href": "nodes/values-borrow-mutable/",
+      "what": "Создаёт исключительную изменяемую ссылку &mut T.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Место, доступное для записи и исключительного заимствования",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "изменяемая ссылка мутабельная"
+      "outs": [
+        {
+          "name": "value",
+          "type": "&mut T; T — тип Value 1",
+          "meaning": "Результат: &mut T; T — тип Value 1. После вызова n равно 8.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-raw-const-pointer",
       "title": "Raw const pointer",
       "group": "Values",
+      "href": "nodes/values-raw-const-pointer/",
+      "what": "Получает сырой указатель на место без создания обычной ссылки.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Место в памяти, адрес которого нужен",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "*const T",
+          "meaning": "Результат: *const T. Проверка возвращает false.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-raw-mutable-pointer",
       "title": "Raw mutable pointer",
       "group": "Values",
+      "href": "nodes/values-raw-mutable-pointer/",
+      "what": "Получает изменяемый сырой указатель на место без обычной ссылки.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Записываемое место в памяти, адрес которого нужен",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "*mut T",
+          "meaning": "Результат: *mut T. Проверка возвращает false.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-cast",
       "title": "Cast",
       "group": "Values",
+      "href": "nodes/values-cast/",
+      "what": "Выполняет приведение Rust as; шаблон приводит к i64.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "Числовое T в примере",
+          "meaning": "Операнд Rust as; исходный и целевой типы должны разрешать такое приведение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "приведение преобразование тип"
+      "outs": [
+        {
+          "name": "value",
+          "type": "i64 в шаблоне; выбранный целевой тип",
+          "meaning": "Результат: i64 в шаблоне; выбранный целевой тип. Выводится 3.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-values-group",
       "title": "Group",
       "group": "Values",
+      "href": "nodes/values-group/",
+      "what": "Заключает выражение в скобки без изменения значения.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Выражение, чьи приоритет и границы нужно отметить скобками",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T, тот же тип что Value 1",
+          "meaning": "Результат: T, тот же тип что Value 1. Выход * Multiply равен 20.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-if-value",
       "title": "If value",
       "group": "Expressions",
+      "href": "nodes/expressions-if-value/",
+      "what": "Выбирает значение одной ветки if/else.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Condition",
-          "type": null
+          "type": "bool",
+          "meaning": "Логическое условие, выбирающее вычисляемое плечо.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "True",
-          "type": null
+          "type": "T",
+          "meaning": "Значение при true",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "False",
-          "type": null
+          "type": "T",
+          "meaning": "Выражение блока или else if после else; результат при false.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T, общий тип True и False",
+          "meaning": "Результат: T, общий тип True и False. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-match-value",
       "title": "Match value",
       "group": "Expressions",
+      "href": "nodes/expressions-match-value/",
+      "what": "Возвращает значение выбранного плеча match; шаблон покрывает true и false.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Scrutinee",
-          "type": null
+          "type": "bool в шаблоне",
+          "meaning": "Значение, сопоставляемое с образцами",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "T",
+          "meaning": "Результат образца true",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 3",
-          "type": null
+          "type": "T",
+          "meaning": "Результат образца false",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T, общий тип обеих ветвей",
+          "meaning": "Результат: T, общий тип обеих ветвей. Выводится 9.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-match-pattern",
       "title": "Match pattern",
       "group": "Expressions",
+      "href": "nodes/expressions-match-pattern/",
+      "what": "Создаёт условное выражение let Some(item) = значение для Rust let-условия.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "Option<T> в шаблоне",
+          "meaning": "Значение для сопоставления с Some(item)",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Условная форма let; не самостоятельное bool-значение",
+          "meaning": "Условный шаблон; связывает item только в успешном плече.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-closure",
       "title": "Closure",
       "group": "Expressions",
+      "href": "nodes/expressions-closure/",
+      "what": "Создаёт замыкание с параметром item и телом.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Body",
-          "type": null
+          "type": "T",
+          "meaning": "Выражение тела; параметр item здесь доступен",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Анонимный тип, реализующий соответствующие Fn/FnMut/FnOnce",
+          "meaning": "Результат: Анонимный тип, реализующий соответствующие Fn/FnMut/FnOnce. Вызов возвращает 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-block-value",
       "title": "Block value",
       "group": "Expressions",
+      "href": "nodes/expressions-block-value/",
+      "what": "Заворачивает выражение в блок и сохраняет его значение как хвост блока.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Хвост блока без точки с запятой",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T последнего выражения; () без хвоста",
+          "meaning": "Результат: T последнего выражения; () без хвоста. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-async-block",
       "title": "Async block",
       "group": "Expressions",
+      "href": "nodes/expressions-async-block/",
+      "what": "Создаёт Future из тела async-блока.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Выражение, которое вычислит future",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "impl Future<Output=T>",
+          "meaning": "Результат: impl Future<Output=T>. После ожидания получаем 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-async-move-block",
       "title": "Async move block",
       "group": "Expressions",
+      "href": "nodes/expressions-async-move-block/",
+      "what": "Создаёт future, захватывая использованные внешние значения по значению.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Выражение тела с захватами по значению",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "impl Future<Output=T>",
+          "meaning": "Результат: impl Future<Output=T>. Для строки abc ожидание возвращает 3_usize.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-move-closure",
       "title": "Move closure",
       "group": "Expressions",
+      "href": "nodes/expressions-move-closure/",
+      "what": "Создаёт замыкание, захватывающее использованные внешние значения по значению.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Body",
-          "type": null
+          "type": "T",
+          "meaning": "Тело замыкания с параметром item и захватами по значению",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Анонимный тип замыкания; Fn/FnMut/FnOnce по поведению тела",
+          "meaning": "Результат: Анонимный тип замыкания; Fn/FnMut/FnOnce по поведению тела. Вызов возвращает 5_usize.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-placeholder",
       "title": "Placeholder",
       "group": "Expressions",
+      "href": "nodes/expressions-placeholder/",
+      "what": "Вставляет _ как выражение Rust; полезно только в допустимой позиционной форме.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "Не производит самостоятельного значения",
+          "meaning": "Синтаксическое подчёркивание для отбрасывания, не отдельное вычисленное значение.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-const-block",
       "title": "Const block",
       "group": "Expressions",
+      "href": "nodes/expressions-const-block/",
+      "what": "Вычисляет хвост inline const-блока на этапе компиляции.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Константно вычислимое выражение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T константного выражения",
+          "meaning": "Результат: T константного выражения. Выводится 5.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-unsafe-block",
       "title": "Unsafe block",
       "group": "Expressions",
+      "href": "nodes/expressions-unsafe-block/",
+      "what": "Открывает область unsafe и возвращает последнее выражение блока.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Хвостовое выражение в контексте unsafe.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T хвостового выражения",
+          "meaning": "Результат: T хвостового выражения. Выводится 7; Rust может предупредить о лишнем unsafe.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-assignment-value",
       "title": "Assignment value",
       "group": "Expressions",
+      "href": "nodes/expressions-assignment-value/",
+      "what": "Присваивает справа налево в позиции выражения.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Записываемое место либо допустимая форма отбрасывания",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "T",
+          "meaning": "Значение для записи",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "()",
+          "meaning": "Результат: (). После присваивания n равно 7; результат присваивания равен ().",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-return-value",
       "title": "Return value",
       "group": "Expressions",
+      "href": "nodes/expressions-return-value/",
+      "what": "Досрочно возвращает значение из текущей функции или тела замыкания.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Результат окружающей функции или замыкания",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "! (никогда не возвращает управление потребителю)",
+          "meaning": "Завершение функции или замыкания с переданным значением.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-break-value",
       "title": "Break value",
       "group": "Expressions",
+      "href": "nodes/expressions-break-value/",
+      "what": "Прерывает loop и передаёт ему значение.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Значение выходящего loop",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "! на уровне выражения break",
+          "meaning": "Досрочный переход из цикла с переданным значением.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-continue-value",
       "title": "Continue value",
       "group": "Expressions",
+      "href": "nodes/expressions-continue-value/",
+      "what": "Переходит к следующей итерации ближайшего цикла.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "value",
+          "type": "! (передаёт управление циклу)",
+          "meaning": "Передача управления следующей итерации.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-loop-value",
       "title": "Loop value",
       "group": "Expressions",
+      "href": "nodes/expressions-loop-value/",
+      "what": "Создаёт loop, который может вернуть значение из break.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "Выражение тела",
+          "meaning": "Повторяемое тело; break T завершает цикл с T",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "T всех выходов break либо ! без выхода",
+          "meaning": "Результат: T всех выходов break либо ! без выхода. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-while-value",
       "title": "While value",
       "group": "Expressions",
+      "href": "nodes/expressions-while-value/",
+      "what": "Создаёт while-выражение с условием и телом.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "bool",
+          "meaning": "Условие проверки перед каждой итерацией",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "Выражение тела",
+          "meaning": "Исполняется, только когда условие истинно",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "()",
+          "meaning": "Результат: (). Цикл не выполняет тело; последующий Print выполняется сразу.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-expressions-for-value",
       "title": "For value",
       "group": "Expressions",
+      "href": "nodes/expressions-for-value/",
+      "what": "Создаёт for item in iterable с телом.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "impl IntoIterator",
+          "meaning": "Источник элементов для переменной item",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Value 2",
-          "type": null
+          "type": "Выражение тела",
+          "meaning": "Выполняется для каждого item",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "()",
+          "meaning": "Результат: (). Пустое тело выполняется дважды; следующая нода получает управление после цикла.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-calls-function-call-result",
       "title": "Function call result",
       "group": "Calls",
+      "href": "nodes/calls-function-call-result/",
+      "what": "Вызывает функцию по имени как выражение.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "Тип параметра функции",
+          "meaning": "Первый аргумент указанной функции",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Возвращаемый тип конкретной функции",
+          "meaning": "Результат: Возвращаемый тип конкретной функции. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-calls-method-result",
       "title": "Method result",
       "group": "Calls",
+      "href": "nodes/calls-method-result/",
+      "what": "Вызывает метод на значении-получателе.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Receiver",
-          "type": null
+          "type": "Self/&Self/&mut Self",
+          "meaning": "Получатель, совместимый с объявлением метода",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 1",
-          "type": null
+          "type": "Тип параметра метода",
+          "meaning": "Первый аргумент после получателя",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Возвращаемый тип выбранного метода",
+          "meaning": "Результат: Возвращаемый тип выбранного метода. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-calls-call-callable",
       "title": "Call callable",
       "group": "Calls",
+      "href": "nodes/calls-call-callable/",
+      "what": "Вызывает значение, которое само можно вызвать: функцию или замыкание.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "FnOnce(A) -> R или совместимый вызываемый тип",
+          "meaning": "Функция или замыкание для вызова",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 2",
-          "type": null
+          "type": "A",
+          "meaning": "Аргумент, согласованный с сигнатурой",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Result",
+          "type": "Тип результата callable(аргумент)",
+          "meaning": "Результат: Тип результата callable(аргумент). Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-macros-format",
       "title": "format!",
       "group": "Macros",
+      "href": "nodes/macros-format/",
+      "what": "Формирует String по строковому литералу формата.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Format",
-          "type": null
+          "type": "Строковый литерал",
+          "meaning": "Шаблон с обозначениями аргументов, например n={}",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 1",
-          "type": null
+          "type": "Display для {}",
+          "meaning": "Аргумент для первой подстановки шаблона",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "String",
+          "meaning": "Результат: String. Выводится n=7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-macros-vec",
       "title": "vec!",
       "group": "Macros",
+      "href": "nodes/macros-vec/",
+      "what": "Создаёт Vec из набора элементов.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "T",
+          "meaning": "Первый элемент массива",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         },
         {
           "name": "Arg 2",
-          "type": null
+          "type": "T",
+          "meaning": "Второй элемент того же типа",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": true,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Vec<T> с общим типом элементов",
+          "meaning": "Результат: Vec<T> с общим типом элементов. Результат равен Some(&2_i64).",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-macros-macro-call",
       "title": "Macro call",
       "group": "Macros",
+      "href": "nodes/macros-macro-call/",
+      "what": "Подставляет результат вызова макроса в выражение.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Arg 1",
-          "type": null
+          "type": "Токены по правилам макроса",
+          "meaning": "Токены первого аргумента, в примере выражение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Определён расширением макроса",
+          "meaning": "Результат: Определён расширением макроса. Выводится 7.",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-macros-macro-statement",
       "title": "Macro statement",
       "group": "Macros",
+      "href": "nodes/macros-macro-statement/",
+      "what": "Выполняет вызов макроса как оператор в цепочке исполнения.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Следующее действие текущей цепочки исполнения.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
         {
           "name": "Arg 1",
-          "type": null
+          "type": "Токены по правилам макроса",
+          "meaning": "Вход первого аргумента раскрытия",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения макроса.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-rust-expression",
       "title": "Rust expression",
       "group": "Rust",
+      "href": "nodes/rust-rust-expression/",
+      "what": "Вычисляет одно произвольное Rust-выражение; соединённый input становится локальной привязкой.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "input",
+          "type": "T",
+          "meaning": "Необязательное значение, доступное как input",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "value",
+          "type": "Тип выражения",
+          "meaning": "Результат выражения",
+          "default": "42_i64",
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-rust-rust-block",
       "title": "Rust block",
       "group": "Rust",
+      "href": "nodes/rust-rust-block/",
+      "what": "Вставляет блок Rust в цепочку исполнения; связанный input виден внутри как локальное имя.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "input",
+          "type": "T",
+          "meaning": "Необязательный аргумент для блока",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-let",
       "title": "let",
       "group": "Rust",
+      "href": "nodes/rust-let/",
+      "what": "Объявляет и инициализирует локальную привязку Rust.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "binding объявить переменную"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "T или тип объявления",
+          "meaning": "Начальное значение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-let-else",
       "title": "let … else",
       "group": "Rust",
+      "href": "nodes/rust-let-else/",
+      "what": "Извлекает значения из шаблона; при несовпадении выполняет ветку, которая должна выйти из текущего потока.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "Тип, совместимый с шаблоном",
+          "meaning": "Значение для сопоставления",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Успех: связанные имена доступны дальше",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Else",
+          "type": "Exec",
+          "meaning": "Несовпадение; ветвь должна расходиться",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-let-declaration",
       "title": "let declaration",
       "group": "Rust",
+      "href": "nodes/rust-let-declaration/",
+      "what": "Объявляет локальную привязку без инициализации.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-comment",
       "title": "Comment",
       "group": "Rust",
+      "href": "nodes/rust-comment/",
+      "what": "Вставляет исходный комментарий в место цепочки графа.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-rust-item",
       "title": "Rust item",
       "group": "Rust",
+      "href": "nodes/rust-rust-item/",
+      "what": "Вставляет объявление Rust, например локальный const или функцию.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-empty-block",
       "title": "Empty block",
       "group": "Rust",
+      "href": "nodes/rust-empty-block/",
+      "what": "Представляет пустое место в цепочке без вычисления значения.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-rust-statement",
       "title": "Rust statement",
       "group": "Rust",
+      "href": "nodes/rust-rust-statement/",
+      "what": "Вставляет текст Rust-оператора в цепочку без дополнительного значения и без автоматического добавления ;.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-if",
       "title": "if",
       "group": "Rust",
+      "href": "nodes/rust-if/",
+      "what": "Генерирует условный оператор Rust с ветвями, общим продолжением и возможным else if.",
       "inputCount": 2,
       "outputCount": 3,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Condition",
+          "type": "bool",
+          "meaning": "Условие: true или false",
+          "default": "true",
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "True",
+          "type": "Exec",
+          "meaning": "Ветка для истинного значения Condition.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "False",
+          "type": "Exec",
+          "meaning": "Ветка для ложного значения Condition.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-else-if",
       "title": "else if",
       "group": "Rust",
+      "href": "nodes/rust-else-if/",
+      "what": "Добавляет очередную проверку в ветку False уже существующего if.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Condition",
+          "type": "bool",
+          "meaning": "Условие: true или false",
+          "default": "true",
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "True",
+          "type": "Exec",
+          "meaning": "Ветка для истинного значения Condition.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "False",
+          "type": "Exec",
+          "meaning": "Ветка для ложного значения Condition.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-match",
       "title": "match",
       "group": "Rust",
+      "href": "nodes/rust-match/",
+      "what": "Сопоставляет выражение с шаблонами по порядку; редактирование плеч меняет выходы.",
       "inputCount": 2,
       "outputCount": 3,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "switch case pattern guard варианты сопоставление выбор образец"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Scrutinee",
+          "type": "T",
+          "meaning": "Значение, сравниваемое с шаблонами",
+          "default": "0_i64",
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "0",
+          "type": "Exec",
+          "meaning": "Запускает первое плечо, когда значение сопоставляется с шаблоном 0.",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "_",
+          "type": "Exec",
+          "meaning": "Запасное плечо для остальных значений",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-rust-loop",
       "title": "Rust loop",
       "group": "Rust",
+      "href": "nodes/rust-rust-loop/",
+      "what": "Строит цикл по сохранённому заголовку Rust; базовый заголовок loop.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Body",
+          "type": "Exec",
+          "meaning": "Тело каждой итерации",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-assign",
       "title": "= Assign",
       "group": "Rust",
+      "href": "nodes/rust-assign/",
+      "what": "Присваивает значение месту хранения; поддерживает и составные операторы.",
       "inputCount": 3,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Value",
+          "type": "T",
+          "meaning": "Новое значение или правая часть составной операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        },
+        {
+          "name": "Target",
+          "type": "Изменяемое место типа T",
+          "meaning": "Переменная, поле, индекс либо *ссылка",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-while",
       "title": "While",
       "group": "Rust",
+      "href": "nodes/rust-while/",
+      "what": "Выполняет тело, пока bool перед очередным проходом равен true.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "loop цикл пока цикл пока"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Condition",
+          "type": "bool",
+          "meaning": "Условие: true или false",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Body",
+          "type": "Exec",
+          "meaning": "Тело каждой итерации",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-rust-for",
       "title": "For",
       "group": "Rust",
+      "href": "nodes/rust-for/",
+      "what": "Перебирает IntoIterator, размещая очередной элемент в Item только внутри тела.",
       "inputCount": 2,
       "outputCount": 3,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "foreach iterate цикл перебор цикл перебор"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Iterable",
+          "type": "I: IntoIterator",
+          "meaning": "Коллекция, диапазон или итератор",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Body",
+          "type": "Exec",
+          "meaning": "Тело каждой итерации",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Item",
+          "type": "I::Item",
+          "meaning": "Очередной элемент; имя шаблона по умолчанию item",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ]
     },
     {
       "id": "node-rust-loop",
       "title": "Loop",
       "group": "Rust",
+      "href": "nodes/rust-loop/",
+      "what": "Создаёт безусловный цикл loop.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "infinite бесконечный цикл цикл"
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Вход в цепочку исполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Body",
+          "type": "Exec",
+          "meaning": "Тело каждой итерации",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после этой операции",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-http-api-create-server",
       "title": "Create server",
       "group": "HTTP API",
+      "href": "nodes/http-api-create-server/",
+      "what": "Создаёт исходный маршрутизатор Axum для главного графа HTTP API.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Server",
+          "type": "Router",
+          "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами",
+          "default": null,
+          "engineType": null,
+          "signal": "Router"
+        }
+      ]
     },
     {
       "id": "node-http-api-add-route",
       "title": "Add route",
       "group": "HTTP API",
+      "href": "nodes/http-api-add-route/",
+      "what": "Связывает HTTP-метод и путь с выбранной функцией-обработчиком.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Server",
+          "type": "Router",
+          "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами",
+          "default": null,
+          "engineType": null,
+          "signal": "Router"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Server",
+          "type": "Router",
+          "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами",
+          "default": null,
+          "engineType": null,
+          "signal": "Router"
+        }
+      ]
     },
     {
       "id": "node-http-api-start-server",
       "title": "Start server",
       "group": "HTTP API",
+      "href": "nodes/http-api-start-server/",
+      "what": "Открывает указанный адрес и обслуживает запросы через собранный маршрутизатор.",
       "inputCount": 2,
       "outputCount": 0,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Server",
+          "type": "Router",
+          "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами",
+          "default": null,
+          "engineType": null,
+          "signal": "Router"
+        }
+      ],
+      "outs": []
     },
     {
       "id": "node-http-api-read-json",
       "title": "Read JSON",
       "group": "HTTP API",
+      "href": "nodes/http-api-read-json/",
+      "what": "Декодирует текст входящего запроса и извлекает обязательные поля заданных типов.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Body",
+          "type": "String",
+          "meaning": "Текст тела запроса",
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Then",
+          "type": "Exec",
+          "meaning": "Продолжение после выполнения",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        }
+      ]
     },
     {
       "id": "node-http-api-make-json",
       "title": "Make JSON",
       "group": "HTTP API",
+      "href": "nodes/http-api-make-json/",
+      "what": "Создаёт JSON-объект из именованных входов, добавленных в Details.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Собранный объект",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ]
     },
     {
       "id": "node-http-api-return-http-response",
       "title": "Return HTTP response",
       "group": "HTTP API",
+      "href": "nodes/http-api-return-http-response/",
+      "what": "Немедленно возвращает из HTTP-обработчика ответ со статусом и телом.",
       "inputCount": 2,
       "outputCount": 0,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Exec",
+          "type": "Exec",
+          "meaning": "Запускает операцию по белой цепочке",
+          "default": null,
+          "engineType": null,
+          "signal": "Flow"
+        },
+        {
+          "name": "Body",
+          "type": "T",
+          "meaning": "JSON: Serialize; Text: ToString; raw JSON: строковое представление готового JSON",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": []
     },
     {
       "id": "node-json-objects-new-json-object",
       "title": "New JSON Object",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-new-json-object/",
+      "what": "Создаёт пустой JSON-объект для последующей записи полей.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "create object объект создать"
+      "ins": [],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Свежесозданное значение {}.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-field-names",
       "title": "Get Field Names",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-field-names/",
+      "what": "Собирает имена ключей объекта в JSON-массив строк.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "keys ключи имена полей"
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Массив имён ключей; null при неподходящей форме.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true, если вход — объект, даже пустой.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-has-field",
       "title": "Has Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-has-field/",
+      "what": "Проверяет, существует ли ключ в объекте.",
       "inputCount": 2,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "bool",
+          "meaning": "true при наличии ключа; false для отсутствующего ключа или значения, которое не является объектом.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-field",
       "title": "Get Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-field/",
+      "what": "Читает ключ как JSON без проверки формы.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Копия значения; null при отсутствии.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true, если ключ найден, даже если значение null.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-string-field",
       "title": "Get String Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-string-field/",
+      "what": "Читает ключ объекта и извлекает значение формы String.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "String",
+          "type": "String",
+          "meaning": "Извлечённое значение. При ошибке: Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку.",
+          "default": null,
+          "engineType": "String",
+          "signal": "Text"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-integer-field",
       "title": "Get Integer Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-integer-field/",
+      "what": "Читает ключ объекта и извлекает значение формы Integer.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Integer",
+          "type": "i64",
+          "meaning": "Извлечённое значение. При ошибке: 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят.",
+          "default": null,
+          "engineType": "i64",
+          "signal": "Int"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-number-field",
       "title": "Get Number Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-number-field/",
+      "what": "Читает ключ объекта и извлекает значение формы Number.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "числовое поле ключ json"
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Number",
+          "type": "f64",
+          "meaning": "Извлечённое значение. При ошибке: 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.",
+          "default": null,
+          "engineType": "f64",
+          "signal": "Float"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-boolean-field",
       "title": "Get Boolean Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-boolean-field/",
+      "what": "Читает ключ объекта и извлекает значение формы Boolean.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Boolean",
+          "type": "bool",
+          "meaning": "Извлечённое значение. При ошибке: false. Принимаются только JSON true/false, не 1 и не \"true\".",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-array-field",
       "title": "Get Array Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-array-field/",
+      "what": "Читает ключ объекта и извлекает значение формы Array.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Извлечённое значение. При ошибке: null. Массив копируется; одиночное значение не превращается в массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-get-object-field",
       "title": "Get Object Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-get-object-field/",
+      "what": "Читает ключ объекта и извлекает значение формы Object.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Извлечённое значение. При ошибке: null. Объект копируется; массив не превращается в объект.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы и наличии ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-set-field",
       "title": "Set Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-set-field/",
+      "what": "Записывает или заменяет поле, возвращая новый объект.",
       "inputCount": 3,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "записать поле"
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        },
+        {
+          "name": "Value",
+          "type": "T: serde::Serialize",
+          "meaning": "Rust-значение, преобразуемое в JSON.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Обновлённая копия; null, если вход не объект.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true для корректного объекта, включая замену существующего ключа.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-remove-field",
       "title": "Remove Field",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-remove-field/",
+      "what": "Удаляет поле из копии объекта.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "удалить поле"
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Field name",
+          "type": "&str / String",
+          "meaning": "Имя ключа, с учётом регистра.",
+          "default": "Значение Details → Field name; провод имеет приоритет.",
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Копия после удаления; при отсутствии ключа возвращается неизменённая копия. Необъект даёт null.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true только если ключ действительно удалён.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-objects-merge-objects",
       "title": "Merge Objects",
       "group": "JSON::Objects",
+      "href": "nodes/json-objects-merge-objects/",
+      "what": "Объединяет верхнеуровневые поля двух объектов.",
       "inputCount": 3,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Object",
+          "type": "serde_json::Value",
+          "meaning": "Объект, в котором выполняется операция.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Other",
+          "type": "serde_json::Value",
+          "meaning": "Второй объект, из которого добавляются поля.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Overwrite",
+          "type": "bool",
+          "meaning": "Заменять ли одноимённые значения в первом объекте.",
+          "default": "true",
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Новая копия объединения; null, если хотя бы один вход не объект.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true, если оба входа — объекты.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-arrays-new-json-array",
       "title": "New JSON Array",
       "group": "JSON::Arrays",
+      "href": "nodes/json-arrays-new-json-array/",
+      "what": "Создаёт пустой JSON-массив для последовательного добавления элементов.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "create array массив создать"
+      "ins": [],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Свежесозданное значение [].",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ]
     },
     {
       "id": "node-json-arrays-append-array-item",
       "title": "Append Array Item",
       "group": "JSON::Arrays",
+      "href": "nodes/json-arrays-append-array-item/",
+      "what": "Добавляет значение в конец копии JSON-массива.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Array",
+          "type": "serde_json::Value",
+          "meaning": "Исходный JSON-массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Item",
+          "type": "T: serde::Serialize",
+          "meaning": "Rust-значение, преобразуемое в JSON.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Новый массив; null, если Array не массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true, если Array был массивом.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-arrays-get-array-item",
       "title": "Get Array Item",
       "group": "JSON::Arrays",
+      "href": "nodes/json-arrays-get-array-item/",
+      "what": "Читает элемент массива по индексу с нуля.",
       "inputCount": 2,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Array",
+          "type": "serde_json::Value",
+          "meaning": "Исходный JSON-массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Index",
+          "type": "i64",
+          "meaning": "Индекс элемента; отрицательные значения и выход за пределы не допускаются.",
+          "default": null,
+          "engineType": "i64",
+          "signal": "Int"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Копия элемента или null при ошибке.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при наличии элемента, даже если сам элемент null.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-arrays-array-length",
       "title": "Array Length",
       "group": "JSON::Arrays",
+      "href": "nodes/json-arrays-array-length/",
+      "what": "Считает количество элементов верхнего уровня.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Array",
+          "type": "serde_json::Value",
+          "meaning": "Исходный JSON-массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Count",
+          "type": "i64",
+          "meaning": "Количество элементов; 0 в случае ошибки.",
+          "default": null,
+          "engineType": "i64",
+          "signal": "Int"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true для любого массива, в том числе пустого.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-to-json-value",
       "title": "To JSON Value",
       "group": "JSON::Values",
+      "href": "nodes/json-values-to-json-value/",
+      "what": "Преобразует Rust-значение в JSON через serde_json::json!.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "Value",
+          "type": "T: serde::Serialize",
+          "meaning": "Rust-значение, преобразуемое в JSON.",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "JSON-представление входного Rust-значения.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ]
     },
     {
       "id": "node-json-values-json-null",
       "title": "JSON Null",
       "group": "JSON::Values",
+      "href": "nodes/json-values-json-null/",
+      "what": "Создаёт явное JSON-значение null.",
       "inputCount": 0,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Свежесозданное значение null.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ]
     },
     {
       "id": "node-json-values-is-json-null",
       "title": "Is JSON Null",
       "group": "JSON::Values",
+      "href": "nodes/json-values-is-json-null/",
+      "what": "Проверяет, является ли значение именно JSON null.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Result",
+          "type": "bool",
+          "meaning": "true только для JSON null.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-json-value-type",
       "title": "JSON Value Type",
       "group": "JSON::Values",
+      "href": "nodes/json-values-json-value-type/",
+      "what": "Возвращает имя разновидности JSON-значения.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Значение, разновидность которого определяется.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Text",
+          "type": "&'static str",
+          "meaning": "Одна из строк: null, boolean, number, string, array, object.",
+          "default": null,
+          "engineType": "&str",
+          "signal": "Text"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-string",
       "title": "As String",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-string/",
+      "what": "Извлекает значение формы String из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "String",
+          "type": "String",
+          "meaning": "Извлечённое значение. При ошибке: Пустая строка. Строка копируется из JSON; число 4 не преобразуется в строку.",
+          "default": null,
+          "engineType": "String",
+          "signal": "Text"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-integer",
       "title": "As Integer",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-integer/",
+      "what": "Извлекает значение формы Integer из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Integer",
+          "type": "i64",
+          "meaning": "Извлечённое значение. При ошибке: 0. Нужно целое JSON-число в диапазоне i64; 7.0 и строка \"7\" не подходят.",
+          "default": null,
+          "engineType": "i64",
+          "signal": "Int"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-number",
       "title": "As Number",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-number/",
+      "what": "Извлекает значение формы Number из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Number",
+          "type": "f64",
+          "meaning": "Извлечённое значение. При ошибке: 0.0. Принимает целые и дробные JSON-числа; преобразование крупных целых может округлять.",
+          "default": null,
+          "engineType": "f64",
+          "signal": "Float"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-boolean",
       "title": "As Boolean",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-boolean/",
+      "what": "Извлекает значение формы Boolean из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Boolean",
+          "type": "bool",
+          "meaning": "Извлечённое значение. При ошибке: false. Принимаются только JSON true/false, не 1 и не \"true\".",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-array",
       "title": "As Array",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-array/",
+      "what": "Извлекает значение формы Array из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Извлечённое значение. При ошибке: null. Массив копируется; одиночное значение не превращается в массив.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-values-as-object",
       "title": "As Object",
       "group": "JSON::Values",
+      "href": "nodes/json-values-as-object/",
+      "what": "Извлекает значение формы Object из целого JSON, не выбирая ключ.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Проверяемое JSON-значение.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Извлечённое значение. При ошибке: null. Объект копируется; массив не превращается в объект.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true при совпадении формы.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-serialization-decode-json",
       "title": "Decode JSON",
       "group": "JSON::Serialization",
+      "href": "nodes/json-serialization-decode-json/",
+      "what": "Разбирает строку JSON через serde_json.",
       "inputCount": 1,
       "outputCount": 2,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "parse deserialize разобрать десериализация парсинг разобрать parse json"
+      "ins": [
+        {
+          "name": "Text",
+          "type": "&str / String",
+          "meaning": "Строка с документом JSON.",
+          "default": null,
+          "engineType": "impl AsRef<str>",
+          "signal": "Text"
+        }
+      ],
+      "outs": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Разобранное значение; null при синтаксической ошибке.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        },
+        {
+          "name": "Success",
+          "type": "bool",
+          "meaning": "true, если строка корректна, даже для JSON null.",
+          "default": null,
+          "engineType": "bool",
+          "signal": "Bool"
+        }
+      ]
     },
     {
       "id": "node-json-serialization-encode-json",
       "title": "Encode JSON",
       "group": "JSON::Serialization",
+      "href": "nodes/json-serialization-encode-json/",
+      "what": "Сериализует JSON в компактный текст без оформительских пробелов.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": "serialize stringify сериализация запись сериализация json"
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Значение для сериализации.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Text",
+          "type": "String",
+          "meaning": "Готовая текстовая строка JSON.",
+          "default": null,
+          "engineType": "String",
+          "signal": "Text"
+        }
+      ]
     },
     {
       "id": "node-json-serialization-encode-json-pretty",
       "title": "Encode JSON (pretty)",
       "group": "JSON::Serialization",
+      "href": "nodes/json-serialization-encode-json-pretty/",
+      "what": "Сериализует JSON в форматированный текст с отступами.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "ins": [
+        {
+          "name": "JSON",
+          "type": "serde_json::Value",
+          "meaning": "Значение для сериализации.",
+          "default": null,
+          "engineType": "serde_json::Value",
+          "signal": "Json"
+        }
+      ],
+      "outs": [
+        {
+          "name": "Text",
+          "type": "String",
+          "meaning": "Готовая текстовая строка JSON.",
+          "default": null,
+          "engineType": "String",
+          "signal": "Text"
+        }
+      ]
     },
     {
       "id": "node-nightly-rust-try-block",
       "title": "Try block",
       "group": "Nightly Rust",
+      "href": "nodes/nightly-rust-try-block/",
+      "what": "Строит выражение Rust try { … }. Внутренний ? может вернуть ошибку из блока, не завершая внешнюю функцию.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "T",
+          "meaning": "Хвостовое выражение блока; может включать ?",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Контекстный тип, например Result<T,E>",
+          "meaning": "Успех с результатом хвоста или ранний residual из ?",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     },
     {
       "id": "node-nightly-rust-yield",
       "title": "Yield",
       "group": "Nightly Rust",
+      "href": "nodes/nightly-rust-yield/",
+      "what": "Строит нестабильное выражение yield внутри корутины; приостанавливает её и передаёт значение вызывающему.",
       "inputCount": 1,
       "outputCount": 1,
-      "namedInputs": [
+      "ins": [
         {
           "name": "Value 1",
-          "type": null
+          "type": "Тип Yield корутины",
+          "meaning": "Передаваемое наружу значение",
+          "default": null,
+          "engineType": null,
+          "signal": "Value"
         }
       ],
-      "namedOutputs": [],
-      "outputType": null,
-      "variadic": false,
-      "hints": ""
+      "outs": [
+        {
+          "name": "value",
+          "type": "Тип аргумента resume",
+          "meaning": "Значение, с которым корутина возобновилась",
+          "default": null,
+          "engineType": null,
+          "signal": "Rust"
+        }
+      ]
     }
   ],
   "types": [

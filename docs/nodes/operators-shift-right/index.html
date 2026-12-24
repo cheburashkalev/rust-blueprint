@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Сдвигает биты Left вправо на Right позиций. У знаковых целых слева повторяется знаковый бит."><meta name="theme-color" content="#141820">
+<title>&gt;&gt; Shift right · Rust Blueprint</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../style.css"><link rel="stylesheet" href="../../node.css">
+</head>
+<body>
+<a class="skip" href="#contents">Перейти к описанию</a>
+<header class="top"><div class="wrap top-inner"><a class="brand" href="../../"><img src="../../favicon.svg" alt="" width="30" height="30"><span>Rust Blueprint <small>Справочник IDE</small></span></a><nav aria-label="Разделы"><a href="../../#catalog">Все ноды</a><a href="https://github.com/cheburashkalev/rust-blueprint" class="repo">GitHub ↗</a></nav></div></header>
+<main class="wrap node-page" id="contents">
+<nav class="crumb" aria-label="Расположение"><a href="../../#catalog">Каталог нод</a><span aria-hidden="true">/</span><span>Operators</span></nav>
+<section class="node-lead" aria-labelledby="title">
+<div><p class="eyebrow">Нода / Operators</p><h1 id="title">&gt;&gt; Shift right</h1><p class="intro">Сдвигает биты Left вправо на Right позиций. У знаковых целых слева повторяется знаковый бит.</p><p class="caption">Где найти: в меню нод введите <kbd>&gt;&gt; Shift right</kbd>.</p><p class="jump"><a href="#pins">Порты ↓</a><a href="#example">Пример ↓</a></p></div>
+<figure class="node-figure"><div class="node-labels" aria-hidden="true"><span>Входы</span><span>Выходы</span></div><div class="node-art"><header><span class="node-art-group">Operators</span><strong>&gt;&gt; Shift right</strong></header><div class="draw-ports"><div class="draw-input" aria-label="Входы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Left</b><small>Целое L или тип с перегрузкой</small></span></li><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Right</b><small>Целочисленный счётчик или R перегрузки</small></span></li></ul></div><div class="draw-output" aria-label="Выходы"><ul class="draw-pins"><li class="draw-pin data"><i class="socket" aria-hidden="true"></i><span><b>Result</b><small>Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shr&lt;R&gt;, выход L::Output.</small></span></li></ul></div></div></div><figcaption>Новая нода до настройки. <span class="legend-exec">◆ Исполнение</span> <span class="legend-data">● Данные</span></figcaption></figure>
+</section>
+<section id="pins" aria-labelledby="pins-title"><p class="eyebrow">01 / Схема</p><h2 id="pins-title">Порты и типы</h2>
+<div class="port-panels"><article class="port-panel"><h3>Входы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Left</b> <code>Целое L или тип с перегрузкой</code></dt><dd>Первое значение в выражении `Left &gt;&gt; Right`.</dd></div><div class="pin-item"><dt><b>Right</b> <code>Целочисленный счётчик или R перегрузки</code></dt><dd>Число сдвигаемых позиций</dd></div></dl></article><article class="port-panel"><h3>Выходы</h3><dl class="pin-list"><div class="pin-item"><dt><b>Result</b> <code>Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shr&lt;R&gt;, выход L::Output.</code></dt><dd>Результат операции. Для примитивов: целое T и целочисленный счётчик → T; для перегрузки L: Shr&lt;R&gt;, выход L::Output.</dd></div></dl></article></div>
+</section>
+<section id="example" class="example-panel" aria-labelledby="example-title"><p class="eyebrow">02 / Практика</p><h2 id="example-title">Соберите в графе</h2>
+<ol><li>Добавьте две ноды Integer со значениями 12 и 2. Подключите их выходы к Left и Right соответственно.</li><li>Используйте Result на входе Value ноды Result функции с возвращаемым типом i64. Соедините Start с Exec ноды Result.</li></ol><p class="expect"><strong>Что должно получиться</strong><br>Функция вернёт 3 как i64.</p>
+<aside><strong>На что обратить внимание</strong><br>Счётчик должен быть неотрицательным и меньше разрядности Left. Для заполнения нулями используйте беззнаковый тип.</aside></section>
+<section id="related" aria-labelledby="related-title"><p class="eyebrow">03 / Продолжить</p><h2 id="related-title">Связанные ноды</h2><nav class="related-links" aria-label="Связанные ноды"><a href="../../nodes/operators-shift-left/">&lt;&lt; Shift left</a><a href="../../nodes/literals-integer/">Integer</a></nav></section>
+</main>
+<footer class="wrap footer"><span>Rust Blueprint · <a href="https://github.com/cheburashkalev/rust-blueprint/blob/3fefd633ac921f1573a88f9cd8fd51f29960e47b/src/graph/operators.rs">источник для 3fefd63</a></span><a href="../../#node-operators-shift-right">К ноде в каталоге ↑</a></footer>
+</body>
+</html>

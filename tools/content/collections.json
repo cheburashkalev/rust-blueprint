@@ -1,0 +1,904 @@
+{
+  "Create server": {
+    "what": "Создаёт исходный маршрутизатор Axum для главного графа HTTP API.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      },
+      {
+        "name": "Server",
+        "type": "Router",
+        "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами"
+      }
+    ],
+    "steps": [
+      "В main проекта HTTP API соедините Start → Exec ноды Create server.",
+      "Проведите Then → Add route.Exec, а Server → Add route.Server."
+    ],
+    "result": "Получен маршрутизатор, к которому можно добавить обработчик /health.",
+    "warning": "Создание маршрутизатора не открывает сетевой порт: адрес настраивается в Start server.",
+    "related": [
+      "Add route",
+      "Start server"
+    ]
+  },
+  "Add route": {
+    "what": "Связывает HTTP-метод и путь с выбранной функцией-обработчиком.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Server",
+        "type": "Router",
+        "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      },
+      {
+        "name": "Server",
+        "type": "Router",
+        "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами"
+      }
+    ],
+    "steps": [
+      "Соедините Then и Server предыдущей серверной ноды с Exec и Server этой ноды.",
+      "В Details задайте GET, /health и health::health; соедините оба выхода с соответствующими входами Start server."
+    ],
+    "result": "При обращении GET /health сервер вызовет health::health.",
+    "warning": "Путь шаблона — /health. Для следующего маршрута используйте обновлённый Server, а не старую ветку маршрутизатора.",
+    "related": [
+      "Create server",
+      "Start server",
+      "Return HTTP response"
+    ]
+  },
+  "Start server": {
+    "what": "Открывает указанный адрес и обслуживает запросы через собранный маршрутизатор.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Server",
+        "type": "Router",
+        "meaning": "Маршрутизатор HTTP со всеми уже настроенными маршрутами"
+      }
+    ],
+    "outs": [],
+    "steps": [
+      "Подключите Then и Server последнего Add route к Exec и Server.",
+      "Оставьте адрес 127.0.0.1:3000, нажмите Run и запросите GET /health."
+    ],
+    "result": "Сервер отвечает на /health, пока запущен процесс IDE Run.",
+    "warning": "Нода завершает цепочку и не имеет выходов; занятый порт помешает запуску. Порт 0 выделяется системой.",
+    "related": [
+      "Create server",
+      "Add route"
+    ]
+  },
+  "Read JSON": {
+    "what": "Декодирует текст входящего запроса и извлекает обязательные поля заданных типов.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Body",
+        "type": "String",
+        "meaning": "Текст тела запроса"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      }
+    ],
+    "steps": [
+      "В обработчике соедините Start → Exec и Start.body → Body.",
+      "В Details добавьте count типа Integer; появившийся count подключите к полю count ноды Make JSON, Then — к Return HTTP response.Exec."
+    ],
+    "result": "Для {\"count\":3} выход count даёт 3_i64; неверный JSON, отсутствие поля или неверный тип дают HTTP 400.",
+    "warning": "Начально есть только Then; для компиляции добавьте минимум одно поле. Это не Decode JSON с отдельным Success.",
+    "related": [
+      "Make JSON",
+      "Return HTTP response",
+      "Decode JSON"
+    ]
+  },
+  "Make JSON": {
+    "what": "Создаёт JSON-объект из именованных входов, добавленных в Details.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "JSON",
+        "type": "serde_json::Value",
+        "meaning": "Собранный объект"
+      }
+    ],
+    "steps": [
+      "Добавьте поле status типа Text в Details; соедините выход Text со значением ok с новым входом status.",
+      "Соедините выход JSON с Body ноды Return HTTP response, выбрав формат JSON."
+    ],
+    "result": "Тело ответа — {\"status\":\"ok\"}. Без настроенных полей строится {}.",
+    "warning": "Поля обязательны после добавления; одинаковые имена запрещены. Нода вычисляет значение и не имеет Exec.",
+    "related": [
+      "Read JSON",
+      "Return HTTP response",
+      "New JSON Object"
+    ]
+  },
+  "Return HTTP response": {
+    "what": "Немедленно возвращает из HTTP-обработчика ответ со статусом и телом.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Body",
+        "type": "T",
+        "meaning": "JSON: Serialize; Text: ToString; raw JSON: строковое представление готового JSON"
+      }
+    ],
+    "outs": [],
+    "steps": [
+      "Соедините Start либо Read JSON.Then с Exec.",
+      "В Details выберите JSON и статус 200, затем подключите Make JSON.JSON к Body."
+    ],
+    "result": "Обработчик завершится ответом 200 с созданным JSON.",
+    "warning": "Статус по умолчанию 200, допустимый диапазон 100–599. Body обязателен, а выходов нет; raw JSON используйте только с готовым JSON.",
+    "related": [
+      "Make JSON",
+      "Read JSON",
+      "Add route"
+    ]
+  },
+  "Make Vec": {
+    "what": "Собирает владеющий динамический массив из аргументов одного типа.",
+    "ins": [
+      {
+        "name": "Item 1",
+        "type": "T",
+        "meaning": "Первый элемент"
+      },
+      {
+        "name": "Item 2",
+        "type": "T",
+        "meaning": "Второй элемент"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Vec<T>",
+        "meaning": "Вектор в порядке входов"
+      }
+    ],
+    "steps": [
+      "Соедините Integer 10 и Integer 20 с Item 1 и Item 2.",
+      "Соедините value с Vector ноды Vec · Get, а её Index задайте 0_usize."
+    ],
+    "result": "Vec · Get вернёт Some(&10).",
+    "warning": "В меню можно добавить или убрать элементы; для пустого Vec компилятору нужен тип из контекста.",
+    "related": [
+      "Vec · Get",
+      "Vec · Push",
+      "Array"
+    ]
+  },
+  "Make HashMap": {
+    "what": "Строит таблицу ключ → значение из кортежей-пар.",
+    "ins": [
+      {
+        "name": "Pair 1",
+        "type": "(K, V)",
+        "meaning": "Первая пара"
+      },
+      {
+        "name": "Pair 2",
+        "type": "(K, V)",
+        "meaning": "Вторая пара"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "HashMap<K,V>",
+        "meaning": "Владеющая таблица"
+      }
+    ],
+    "steps": [
+      "Соберите Tuple из Literal \"a\" и Integer 1 и подключите его к Pair 1.",
+      "Соберите Tuple (\"b\", 2) для Pair 2; подключите value к HashMap · Get.Map и задайте Key как \"b\"."
+    ],
+    "result": "Поиск по b вернёт Some(&2).",
+    "warning": "Пары можно добавлять и удалять. У ключа нужны Eq + Hash; повторный ключ заменяет значение.",
+    "related": [
+      "Tuple",
+      "HashMap · Get",
+      "HashMap · Insert"
+    ]
+  },
+  "Make HashSet": {
+    "what": "Строит множество уникальных значений одного типа.",
+    "ins": [
+      {
+        "name": "Item 1",
+        "type": "T",
+        "meaning": "Первый элемент"
+      },
+      {
+        "name": "Item 2",
+        "type": "T",
+        "meaning": "Второй элемент"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "HashSet<T>",
+        "meaning": "Множество без повторов"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 7 к обоим входам Item 1 и Item 2.",
+      "Подключите value к Collection ноды Length."
+    ],
+    "result": "Length вернёт 1, потому что обе семёрки представляют один элемент.",
+    "warning": "У T нужны Eq + Hash; порядок не гарантирован. Меню позволяет менять количество Item.",
+    "related": [
+      "HashSet · Contains",
+      "HashSet · Insert",
+      "Length"
+    ]
+  },
+  "Vec · Push": {
+    "what": "Добавляет элемент в конец существующего вектора.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Vector",
+        "type": "Vec<T> или &mut Vec<T>",
+        "meaning": "Изменяемый вектор"
+      },
+      {
+        "name": "Item",
+        "type": "T",
+        "meaning": "Добавляемое значение"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      }
+    ],
+    "steps": [
+      "Создайте изменяемую локальную переменную xs типа Vec<i64>, подключите Get xs к Vector и Integer 9 к Item.",
+      "Проведите поток Start → Exec и Then → Print; после операции прочитайте xs через Length."
+    ],
+    "result": "Для xs=[1,2] новая длина 3.",
+    "warning": "Нужен изменяемый получатель. Вектора на выходе нет, последующее чтение идёт из той же переменной.",
+    "related": [
+      "Make Vec",
+      "Vec · Get",
+      "Length"
+    ]
+  },
+  "Vec · Get": {
+    "what": "Безопасно читает элемент по индексу без перемещения вектора.",
+    "ins": [
+      {
+        "name": "Vector",
+        "type": "Vec<T> или ссылка",
+        "meaning": "Читаемый вектор"
+      },
+      {
+        "name": "Index",
+        "type": "usize",
+        "meaning": "Индекс с нуля"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Option<&_>",
+        "type": "Option<&_>",
+        "meaning": "Option<&T>: ссылка или None"
+      }
+    ],
+    "steps": [
+      "Соедините Make Vec с элементами 10 и 20 с входом Vector.",
+      "Подключите Literal 1_usize к Index и результат направьте в Match Option."
+    ],
+    "result": "Индекс 1 даёт Some(&20), а 2 даёт None.",
+    "warning": "Индекс — usize, а результат заимствует вектор. Не изменяйте вектор, пока ссылка используется.",
+    "related": [
+      "Make Vec",
+      "Match Option",
+      "Index"
+    ]
+  },
+  "HashMap · Insert": {
+    "what": "Добавляет пару или заменяет значение существующего ключа.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Map",
+        "type": "HashMap<K,V> или &mut HashMap<K,V>",
+        "meaning": "Изменяемая таблица"
+      },
+      {
+        "name": "Key",
+        "type": "K",
+        "meaning": "Ключ; Eq + Hash"
+      },
+      {
+        "name": "Value",
+        "type": "V",
+        "meaning": "Новое значение"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      }
+    ],
+    "steps": [
+      "Подключите Get map изменяемой таблицы к Map, Literal \"a\" к Key и Integer 9 к Value.",
+      "Подключите поток к Exec, а Then продолжите чтением того же ключа через HashMap · Get."
+    ],
+    "result": "После операции ключ a даёт Some(&9), даже если прежде значение было 1.",
+    "warning": "Прежнее значение отбрасывается, отдельного выхода для него нет.",
+    "related": [
+      "Make HashMap",
+      "HashMap · Get"
+    ]
+  },
+  "HashMap · Get": {
+    "what": "Ищет ключ, возвращая заимствованное значение без удаления пары.",
+    "ins": [
+      {
+        "name": "Map",
+        "type": "HashMap<K,V> или ссылка",
+        "meaning": "Таблица поиска"
+      },
+      {
+        "name": "Key",
+        "type": "Q",
+        "meaning": "Значение ключа: K: Borrow<Q>, Q: Eq + Hash"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Option<&_>",
+        "type": "Option<&_>",
+        "meaning": "Option<&V>: ссылка для найденного ключа или None"
+      }
+    ],
+    "steps": [
+      "Соедините таблицу из пар (\"a\",1) и (\"b\",2) с Map.",
+      "Подайте Literal \"b\" в Key и соедините результат с Match Option."
+    ],
+    "result": "Для b возвращается Some(&2), для c — None.",
+    "warning": "Шаблон сам ставит & перед Key; не добавляйте лишнюю ссылку без необходимости.",
+    "related": [
+      "Make HashMap",
+      "HashMap · Insert",
+      "Match Option"
+    ]
+  },
+  "HashSet · Insert": {
+    "what": "Помещает значение во множество, сохраняя уникальность.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Запускает операцию по белой цепочке"
+      },
+      {
+        "name": "Set",
+        "type": "HashSet<T> или &mut HashSet<T>",
+        "meaning": "Изменяемое множество"
+      },
+      {
+        "name": "Item",
+        "type": "T",
+        "meaning": "Элемент; Eq + Hash"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после выполнения"
+      }
+    ],
+    "steps": [
+      "Подключите Get set (изменяемая переменная) к Set и Integer 9 к Item.",
+      "Подайте поток в Exec; после Then прочитайте это же множество через HashSet · Contains с Item 9."
+    ],
+    "result": "После вставки Contains даёт true; повторная вставка не увеличит размер.",
+    "warning": "Флаг, который возвращает HashSet::insert, эта нода отбрасывает.",
+    "related": [
+      "Make HashSet",
+      "HashSet · Contains",
+      "Length"
+    ]
+  },
+  "HashSet · Contains": {
+    "what": "Проверяет наличие элемента без удаления или передачи владения множеством.",
+    "ins": [
+      {
+        "name": "Set",
+        "type": "HashSet<T> или ссылка",
+        "meaning": "Проверяемое множество"
+      },
+      {
+        "name": "Item",
+        "type": "Q",
+        "meaning": "Искомое значение; T: Borrow<Q>, Q: Eq + Hash"
+      }
+    ],
+    "outs": [
+      {
+        "name": "bool",
+        "type": "bool",
+        "meaning": "Найдено ли значение"
+      }
+    ],
+    "steps": [
+      "Подключите Make HashSet с элементами 2 и 7 к Set и Integer 7 к Item.",
+      "Подключите bool к Condition ноды Branch."
+    ],
+    "result": "Выполнится ветка true; для 9 — false.",
+    "warning": "Это форма для HashSet, не для Vec. Заимствование Item добавляется шаблоном.",
+    "related": [
+      "Make HashSet",
+      "HashSet · Insert",
+      "Branch"
+    ]
+  },
+  "Length": {
+    "what": "Вызывает len() без перемещения коллекции.",
+    "ins": [
+      {
+        "name": "Collection",
+        "type": "Тип с методом len()",
+        "meaning": "Значение для проверки"
+      }
+    ],
+    "outs": [
+      {
+        "name": "usize",
+        "type": "usize",
+        "meaning": "Количество элементов"
+      }
+    ],
+    "steps": [
+      "Создайте Make Vec с элементами 4 и 7; направьте value к Collection.",
+      "Направьте usize к подходящему входу Index или верните как результат функции."
+    ],
+    "result": "Для двух элементов эта нода возвращает 2_usize.",
+    "warning": "Метод должен существовать у конкретного получателя; у String длина — в байтах, не в символах.",
+    "related": [
+      "Make Vec",
+      "Is Empty"
+    ]
+  },
+  "Is Empty": {
+    "what": "Вызывает is_empty() без перемещения коллекции.",
+    "ins": [
+      {
+        "name": "Collection",
+        "type": "Тип с методом is_empty()",
+        "meaning": "Значение для проверки"
+      }
+    ],
+    "outs": [
+      {
+        "name": "bool",
+        "type": "bool",
+        "meaning": "Пустая ли коллекция"
+      }
+    ],
+    "steps": [
+      "Создайте Make Vec с элементами 4 и 7; направьте value к Collection.",
+      "Направьте bool к подходящему входу Condition или верните как результат функции."
+    ],
+    "result": "Для двух элементов эта нода возвращает false.",
+    "warning": "Метод должен существовать у конкретного получателя; у String длина — в байтах, не в символах.",
+    "related": [
+      "Make Vec",
+      "Length"
+    ]
+  },
+  "Iterate by Reference": {
+    "what": "Вызывает .iter() и получает итератор по заимствованным элементам.",
+    "ins": [
+      {
+        "name": "Collection",
+        "type": "Тип с методом iter()",
+        "meaning": "Исходная коллекция"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Iterator<Item=&T> для Vec<T>; (&K,&V) для HashMap",
+        "meaning": "Итератор, используемый в For"
+      }
+    ],
+    "steps": [
+      "Подключите вектор [10,20], собранный Make Vec, к входу Collection ноды Iterate by Reference. Не перемещайте вектор до окончания обхода.",
+      "Подключите value к Iterable ноды For; в теле используйте элемент цикла."
+    ],
+    "result": "Два шага цикла получают ссылки &10 и &20, вектор остаётся на месте.",
+    "warning": "Порядок HashMap и HashSet не гарантирован. Нельзя менять коллекцию, пока используется итератор.",
+    "related": [
+      "For",
+      "Make Vec"
+    ]
+  },
+  "Iterate by Value": {
+    "what": "Вызывает .into_iter(); для владеющей коллекции передаёт владение её элементами.",
+    "ins": [
+      {
+        "name": "Collection",
+        "type": "C: IntoIterator",
+        "meaning": "Исходная коллекция"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "C::IntoIter; Item=T у Vec<T>, (K,V) у HashMap<K,V>",
+        "meaning": "Итератор, используемый в For"
+      }
+    ],
+    "steps": [
+      "Подключите владеющий вектор [10,20], собранный Make Vec, к входу Collection ноды Iterate by Value.",
+      "Подключите value к Iterable ноды For; в теле используйте элемент цикла."
+    ],
+    "result": "Два шага цикла получают 10 и 20 по значению.",
+    "warning": "Порядок HashMap и HashSet не гарантирован. Не обращайтесь после этого к перемещённому вектору; у ссылки реализация IntoIterator может отдавать ссылки.",
+    "related": [
+      "For",
+      "Make Vec"
+    ]
+  },
+  "Tuple": {
+    "what": "Собирает кортеж из значений, типы которых могут различаться.",
+    "ins": [
+      {
+        "name": "Arg 1",
+        "type": "A",
+        "meaning": "Первое поле"
+      },
+      {
+        "name": "Arg 2",
+        "type": "B",
+        "meaning": "Второе поле"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "(A, B)",
+        "meaning": "Кортеж с полями по позициям"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 7 к Arg 1 и Text привет к Arg 2.",
+      "Соедините value с входом Return для функции с результатом (i64, &str), указав нужный lifetime для возвращаемого текста."
+    ],
+    "result": "Из графа получится пара (7, \"привет\").",
+    "warning": "Меню Add argument добавляет поля. У одноэлементного кортежа сохраняется запятая `(A,)`.",
+    "related": [
+      "Array",
+      "Make HashMap"
+    ]
+  },
+  "Array": {
+    "what": "Собирает массив фиксированной длины с одинаковым типом элементов.",
+    "ins": [
+      {
+        "name": "Arg 1",
+        "type": "T",
+        "meaning": "Первый элемент"
+      },
+      {
+        "name": "Arg 2",
+        "type": "T",
+        "meaning": "Второй элемент"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "[T; N]",
+        "meaning": "Размер N равен количеству аргументов"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 4 и Integer 9 к Arg 1 и Arg 2.",
+      "Соедините value с Index.Collection, задав Index как Literal 1_usize."
+    ],
+    "result": "Из массива [4,9] индекс 1 вернёт 9.",
+    "warning": "Количество элементов меняется в меню ноды; смешивать i64 и &str непосредственно нельзя.",
+    "related": [
+      "Tuple",
+      "Repeat array",
+      "Index"
+    ]
+  },
+  "Repeat array": {
+    "what": "Формирует массив из повторов одного выражения.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "T",
+        "meaning": "Элемент для повторения"
+      },
+      {
+        "name": "Value 2",
+        "type": "const usize",
+        "meaning": "Размер, вычисляемый при компиляции"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "[T; N]",
+        "meaning": "Новый массив размера N"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 7 к Value 1, Literal 3_usize к Value 2.",
+      "Подключите value к Length.Collection."
+    ],
+    "result": "Массив [7,7,7] имеет длину 3.",
+    "warning": "Для повторения обычного значения более одного раза нужен Copy; const-блок допускает отдельное создание каждого элемента.",
+    "related": [
+      "Array",
+      "Length"
+    ]
+  },
+  "Index": {
+    "what": "Читает элемент по индексу или получает ссылку в выбранном режиме.",
+    "ins": [
+      {
+        "name": "Collection",
+        "type": "Vec<T>, [T; N], [T] или их ссылки",
+        "meaning": "Индексируемая коллекция"
+      },
+      {
+        "name": "Index",
+        "type": "usize",
+        "meaning": "Индекс с нуля"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "T / &T / &mut T",
+        "meaning": "Тип зависит от режима Value, Shared или Mutable"
+      }
+    ],
+    "steps": [
+      "Соедините Array [4,9] с Collection и Literal 1_usize с Index.",
+      "В режиме Value передайте value в Return с выходом i64; для ссылки переключите режим на Shared и ожидайте &i64."
+    ],
+    "result": "В режиме Value для массива i64 результат — 9.",
+    "warning": "Выход за границы вызывает панику. Mutable требует изменяемой коллекции; назначение через Assign Target требует Value. Для безопасной проверки у Vec берите Vec · Get.",
+    "related": [
+      "Vec · Get",
+      "Array",
+      "= Assign"
+    ]
+  },
+  "Range": {
+    "what": "Создаёт Rust-диапазон 2..5, не создавая коллекцию элементов.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "T",
+        "meaning": "Начало включено"
+      },
+      {
+        "name": "Value 2",
+        "type": "T",
+        "meaning": "Конец исключён"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::Range<T>",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 2 к Value 1 и Integer 5 к Value 2 ноды Range (2..5).",
+      "Подключите value к For.Iterable, поток Start — к For.Exec."
+    ],
+    "result": "Тело For исполнится для 2, 3 и 4.",
+    "warning": "Обе границы одного типа; перебор For требует подходящих целочисленных границ или другого поддерживаемого Step.",
+    "related": [
+      "Inclusive range",
+      "Index"
+    ]
+  },
+  "Inclusive range": {
+    "what": "Создаёт Rust-диапазон 2..=5, не создавая коллекцию элементов.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "T",
+        "meaning": "Начало включено"
+      },
+      {
+        "name": "Value 2",
+        "type": "T",
+        "meaning": "Конец включён"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::RangeInclusive<T>",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Подключите Integer 2 к Value 1 и Integer 5 к Value 2 ноды Inclusive range (2..=5).",
+      "Подключите value к For.Iterable, поток Start — к For.Exec."
+    ],
+    "result": "Тело For исполнится для 2, 3, 4 и 5.",
+    "warning": "Обе границы одного типа; перебор For требует подходящих целочисленных границ или другого поддерживаемого Step.",
+    "related": [
+      "Range",
+      "Index"
+    ]
+  },
+  "Range from": {
+    "what": "Создаёт Rust-диапазон 2.., не создавая коллекцию элементов.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "usize при срезе",
+        "meaning": "Первая граница"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::RangeFrom<T>",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Соедините Literal 2_usize с Value 1.",
+      "Объявите функцию fn cut(r: std::ops::RangeFrom<usize>) -> Vec<i32> { [0,1,2,3][r].to_vec() }. Добавьте вызов cut в режиме Value и подключите value к r; выход вызова верните через Return."
+    ],
+    "result": "Срез [0,1,2,3][2..] содержит [2,3].",
+    "warning": "Не подключайте этот результат к числовому Index: визуальная нода Index ожидает usize. Перебор целых с открытым концом требует явного прекращения.",
+    "related": [
+      "Range",
+      "Inclusive range",
+      "Index"
+    ]
+  },
+  "Range to": {
+    "what": "Создаёт Rust-диапазон ..2, не создавая коллекцию элементов.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "usize при срезе",
+        "meaning": "Исключённая верхняя граница"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::RangeTo<T>",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Соедините Literal 2_usize с Value 1.",
+      "Объявите функцию fn cut(r: std::ops::RangeTo<usize>) -> Vec<i32> { [0,1,2,3][r].to_vec() }. Добавьте вызов cut в режиме Value и подключите value к r; выход вызова верните через Return."
+    ],
+    "result": "Срез [0,1,2,3][..2] содержит [0,1].",
+    "warning": "Не подключайте этот результат к числовому Index: визуальная нода Index ожидает usize. Диапазон без нижней границы сам по себе не подходит для For.",
+    "related": [
+      "Range",
+      "Inclusive range",
+      "Index"
+    ]
+  },
+  "Inclusive range to": {
+    "what": "Создаёт Rust-диапазон ..=2, не создавая коллекцию элементов.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "usize при срезе",
+        "meaning": "Включённая верхняя граница"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::RangeToInclusive<T>",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Соедините Literal 2_usize с Value 1.",
+      "Объявите функцию fn cut(r: std::ops::RangeToInclusive<usize>) -> Vec<i32> { [0,1,2,3][r].to_vec() }. Добавьте вызов cut в режиме Value и подключите value к r; выход вызова верните через Return."
+    ],
+    "result": "Срез [0,1,2,3][..=2] содержит [0,1,2].",
+    "warning": "Не подключайте этот результат к числовому Index: визуальная нода Index ожидает usize. Диапазон без нижней границы сам по себе не подходит для For.",
+    "related": [
+      "Range",
+      "Inclusive range",
+      "Index"
+    ]
+  },
+  "Full range": {
+    "what": "Создаёт Rust-диапазон .., не создавая коллекцию элементов.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "value",
+        "type": "std::ops::RangeFull",
+        "meaning": "Значение диапазона с указанными границами"
+      }
+    ],
+    "steps": [
+      "Добавьте Full range — у ноды нет входных портов.",
+      "Объявите функцию fn cut(r: std::ops::RangeFull) -> Vec<i32> { [0,1,2,3][r].to_vec() }. Добавьте вызов cut в режиме Value и подключите value к r; выход вызова верните через Return."
+    ],
+    "result": "Срез [0,1,2,3][..] содержит все четыре элемента.",
+    "warning": "Не подключайте этот результат к числовому Index: визуальная нода Index ожидает usize. Диапазон без нижней границы сам по себе не подходит для For.",
+    "related": [
+      "Range",
+      "Inclusive range",
+      "Index"
+    ]
+  }
+}

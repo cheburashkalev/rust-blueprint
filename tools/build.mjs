@@ -2,6 +2,8 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {loadNodePages,emitPages} from './node-pages.mjs';
+const local = (path)=>fileURLToPath(new URL(path,import.meta.url));
 const cwd = process.argv[2];
 if (!cwd) throw new Error('Usage: node tools/build.mjs <source checkout> [published commit]');
 const git = (...args) => execFileSync('git',['-C',cwd,...args],{encoding:'utf8',maxBuffer:2**23}).replace(/\r\n/g,'\n');
@@ -81,21 +83,15 @@ const generics = picker.split('for (name, params, hint) in [')[1].split('] {')[0
 for (const [,name,args,hint] of generics.matchAll(/\("([^"]+)", vec!\[([^\]]+)\], "([^"]+)"\)/g))
   types.push({name,display:name+'<'+args.replaceAll('"','')+'>',group:'Коллекции и обобщения',description:ruType[name] ?? hint});
 assert(types.length >= 25 && new Set(types.map(t=>t.name)).size===types.length);
-const rows = nodes.map(n=>{
-  const inputDetails = n.namedInputs.map(p=>esc(p.name)+(p.type?' <code>'+esc(p.type)+'</code>':'')).join(', ');
-  const outputDetails = [n.namedOutputs.map(o=>'<code>'+esc(o)+'</code>').join(', '),n.outputType && '<code>'+esc(n.outputType)+'</code>'].filter(Boolean).join(' · ');
-  return '<details class="node" id="'+n.id+'" data-group="'+esc(n.group)+'" data-search="'+esc([n.title,n.group,n.hints,n.outputType,...n.namedInputs.flatMap(p=>[p.name,p.type]),...n.namedOutputs].filter(Boolean).join(' '))+'">'+
-    '<summary><span class="node-group">'+esc(n.group)+'</span><strong>'+esc(n.title)+'</strong><span class="counts">Входы: '+n.inputCount+' · выходы: '+n.outputCount+'</span></summary>'+
-    '<div class="node-meta">'+(inputDetails?'<p>Именованные входы: '+inputDetails+'</p>':'')+
-    (outputDetails?'<p>Выходы: '+outputDetails+'</p>':'')+
-    (n.variadic?'<p>Число аргументов можно изменить в меню ноды.</p>':'')+
-    (!inputDetails&&!outputDetails?'<p>Подписи и типы этой ноды уточняйте на полотне IDE.</p>':'')+
-    '<a href="#'+n.id+'">Ссылка на ноду</a></div></details>';
+const pages = loadNodePages(nodes,local,commit);
+const rows = pages.map(n=>{
+  return '<article class="node" id="'+n.id+'" data-group="'+esc(n.group)+'" data-search="'+esc([n.title,n.group,n.hints,n.what,...n.ins.flatMap(p=>[p.name,p.type]),...n.outs.flatMap(p=>[p.name,p.type])].filter(Boolean).join(' '))+'">'+
+    '<a class="node-card" href="./'+n.href+'"><span class="node-group">'+esc(n.group)+'</span><strong>'+esc(n.title)+'</strong><span class="counts">Входы: '+n.ins.length+' · выходы: '+n.outs.length+'</span>'+
+    '<span class="node-teaser">'+esc(n.what)+'</span><span class="read-node">Порты и пример ↗</span></a></article>';
 }).join('\n');
 const typeCards = [...new Set(types.map(t=>t.group))].map(group=>'<article class="type-group"><h3>'+esc(group)+'</h3><dl>'+
   types.filter(t=>t.group===group).map(t=>'<div id="type-'+slug(t.name)+'"><dt><code>'+esc(t.display)+'</code></dt><dd>'+esc(t.description)+'</dd></div>').join('')+
   '</dl></article>').join('\n').replace('id="type-"','id="type-unit"');
-const local = (path)=>fileURLToPath(new URL(path,import.meta.url));
 const template = readFileSync(local('./index.html'),'utf8');
 const fields = {NODE_COUNT:nodes.length,GROUP_COUNT:groups.length,TYPE_COUNT:types.length,
   OPTIONS:groups.map(g=>'<option value="'+esc(g)+'">'+esc(g)+'</option>').join(''),
@@ -106,7 +102,14 @@ for (const [,id] of html.matchAll(/\bid="([^"]+)"/g)) { assert(!ids.has(id),'Dup
 for (const [,id] of html.matchAll(/href="#([^"]+)"/g)) assert(ids.has(id),'Broken internal link '+id);
 const out = local('../docs/');
 mkdirSync(out,{recursive:true});
-writeFileSync(out+'index.html',html.trimEnd()+'\n');
-writeFileSync(out+'catalog.json',JSON.stringify({schema:1,commit,groups,nodes,types},null,2)+'\n');
+const hrefById = new Map(pages.map(n=>[n.id,n.href]));
+const linked = html.replace(/href="#(node-[^"]+)"/g,(_,id)=>'href="./'+hrefById.get(id)+'"');
+writeFileSync(out+'index.html',linked.trimEnd()+'\n');
+const incoming = [...html.matchAll(/<a class="node-card" href="\.\/(nodes\/[^/]+\/)"/g)].map(([,href])=>href);
+assert.equal(incoming.length,nodes.length,'One primary catalogue link per entry');
+assert.equal(new Set(incoming).size,nodes.length);
+assert(pages.every(d=>incoming.includes(d.href)));
+emitPages(pages,out,esc,source,commit.slice(0,7),readFileSync(local('./node.html'),'utf8'));
+writeFileSync(out+'catalog.json',JSON.stringify({schema:2,commit,groups,nodes:pages.map(n=>({id:n.id,title:n.title,group:n.group,href:n.href,what:n.what,inputCount:n.ins.length,outputCount:n.outs.length,ins:n.ins,outs:n.outs})),types},null,2)+'\n');
 writeFileSync(out+'.nojekyll','');
-console.log(JSON.stringify({commit,nodes:nodes.length,groups:groups.length,types:types.length,metadata:nodes.filter(n=>n.namedInputs.length||n.namedOutputs.length||n.outputType).length}));
+console.log(JSON.stringify({commit,nodes:nodes.length,groups:groups.length,types:types.length,pages:pages.length,pins:pages.reduce((a,n)=>a+n.ins.length+n.outs.length,0)}));

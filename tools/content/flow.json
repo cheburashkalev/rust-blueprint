@@ -1,0 +1,1062 @@
+{
+  "Print": {
+    "what": "Печатает значение с переводом строки, как println!(\"{}\", value).",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "T: Display",
+        "meaning": "Что вывести через формат {}"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec.",
+      "Введите приветствие в Text и подключите text → Value."
+    ],
+    "result": "Console выведет приветствие одной строкой.",
+    "warning": "Для вектора или другого значения без Display используйте println! с {:?}.",
+    "related": [
+      "println!",
+      "Text"
+    ]
+  },
+  "println!": {
+    "what": "Вызывает макрос форматированного вывода Rust. Свежий узел без аргументов печатает пустую строку.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и два раза выберите Add argument в меню узла.",
+      "Подайте Text «Ответ: {}» в Format и Integer 42 в следующий аргумент."
+    ],
+    "result": "Console покажет «Ответ: 42».",
+    "warning": "Format должен быть строковым литералом; {} требует Display, {:?} — Debug. Число аргументов должно соответствовать формату.",
+    "related": [
+      "Print",
+      "format!"
+    ]
+  },
+  "Branch": {
+    "what": "Исполняет ровно одну ветку по условию, затем переходит к общему продолжению.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Condition",
+        "type": "bool",
+        "meaning": "Условие: true или false"
+      }
+    ],
+    "outs": [
+      {
+        "name": "True",
+        "type": "Exec",
+        "meaning": "Запускает только эту ветку, когда Condition равен true."
+      },
+      {
+        "name": "False",
+        "type": "Exec",
+        "meaning": "Запускает только эту ветку, когда Condition равен false."
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec, Boolean true → Condition.",
+      "Подключите True к Print «да», False к Print «нет», Then к Print «дальше»."
+    ],
+    "result": "Сначала «да», затем «дальше».",
+    "warning": "Не подключайте true/false как данные к белым выходам; возврат из функции внутри ветви не дойдёт до Then.",
+    "related": [
+      "if",
+      "Select"
+    ]
+  },
+  "Sequence": {
+    "what": "Исполняет подключённые цепочки по возрастанию номера, не параллельно.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then 0",
+        "type": "Exec",
+        "meaning": "Начинает первую цепочку исполнения."
+      },
+      {
+        "name": "Then 1",
+        "type": "Exec",
+        "meaning": "Начинает вторую цепочку после первой."
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec.",
+      "Подключите Then 0 к Print «1», Then 1 к Print «2»."
+    ],
+    "result": "Две строки: 1, потом 2.",
+    "warning": "Число выходов настраивается; пустые пропускаются. Ранний return останавливает функцию.",
+    "related": [
+      "Branch",
+      "Print"
+    ]
+  },
+  "Select": {
+    "what": "Возвращает значение одной из двух ветвей, как выражение if/else.",
+    "ins": [
+      {
+        "name": "Condition",
+        "type": "bool",
+        "meaning": "Условие: true или false"
+      },
+      {
+        "name": "True",
+        "type": "T",
+        "meaning": "Значение при true"
+      },
+      {
+        "name": "False",
+        "type": "T",
+        "meaning": "Значение при false"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Value",
+        "type": "T",
+        "meaning": "Выбранное значение единого для ветвей типа"
+      }
+    ],
+    "steps": [
+      "Подайте Boolean false → Condition, Integer 10 → True и Integer 20 → False.",
+      "Подключите Value → Print.Value, а Start → Print.Exec."
+    ],
+    "result": "Console покажет 20.",
+    "warning": "Обе ветви должны приводиться к одному типу; Select не заменяет цепочку исполнения.",
+    "related": [
+      "Branch",
+      "If value"
+    ]
+  },
+  "Evaluate": {
+    "what": "Вычисляет выражение как оператор с точкой с запятой. Результат отбрасывается.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "Тип Rust-выражения",
+        "meaning": "Выражение для исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и Rust expression «println!(\\\"tick\\\")» → Value.",
+      "Подключите Then → Print.Exec со значением «done»."
+    ],
+    "result": "Вывод: tick, затем done.",
+    "warning": "Не используйте для возврата результата; Rust может предупредить о неиспользованном Result.",
+    "related": [
+      "Return",
+      "Rust expression"
+    ]
+  },
+  "Result": {
+    "what": "Вставляет выражение без точки с запятой; в конце блока оно становится возвращаемым значением.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "Тип Rust-выражения",
+        "meaning": "Выражение для хвоста блока"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Создайте функцию answer() -> i64, соедините Start → Exec.",
+      "Подайте Integer 42 → Value и оставьте цепочку на хвосте блока."
+    ],
+    "result": "Вызов answer() даёт 42.",
+    "warning": "Не ставьте обычную операцию после хвостового выражения; для раннего выхода используйте Return.",
+    "related": [
+      "Return",
+      "Rust expression"
+    ]
+  },
+  "Return": {
+    "what": "Создаёт ранний выход return из текущей функции.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "Тип возврата функции",
+        "meaning": "Возвращаемое значение; необязательно для ()"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Структурное продолжение; return не вернёт туда управление"
+      }
+    ],
+    "steps": [
+      "В функции answer() -> i64 соедините Start → Exec.",
+      "Подключите Integer 42 → Value."
+    ],
+    "result": "Функция завершится с результатом 42.",
+    "warning": "Тип сверяет Rust; побочные действия после return не выполняются.",
+    "related": [
+      "Result",
+      "break"
+    ]
+  },
+  "break": {
+    "what": "Завершает ближайший цикл или внешний цикл с заданной меткой.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "T, только loop со значением",
+        "meaning": "Необязательное значение разрыва"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Структурная связь; в этом проходе после break не исполняется"
+      }
+    ],
+    "steps": [
+      "Подключите Loop.Body → break.Exec; Value оставьте пустым.",
+      "Соедините Loop.Then → Print.Exec и задайте Print.Value «после»."
+    ],
+    "result": "Цикл завершится на первой итерации и выведет «после».",
+    "warning": "Не используйте break вне цикла; в for/while нельзя передавать значение. Для внешнего цикла задайте его метку.",
+    "related": [
+      "Loop",
+      "continue"
+    ]
+  },
+  "continue": {
+    "what": "Пропускает остаток тела текущей итерации.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Структурная связь; в этой итерации после continue не исполняется"
+      }
+    ],
+    "steps": [
+      "Подайте массив из двух Integer на For.Iterable и соедините For.Body → continue.Exec.",
+      "Подключите For.Then → Print.Exec со значением «готово»."
+    ],
+    "result": "Обе итерации пропустят остаток тела; «готово» появится после цикла.",
+    "warning": "Вне цикла Rust отклонит continue; метку можно задать для внешнего цикла.",
+    "related": [
+      "For",
+      "break"
+    ]
+  },
+  "Literal": {
+    "what": "Rust-литерал, а не произвольное выражение; нода не требует входных соединений.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Тип литерала Rust",
+        "meaning": "Rust-литерал, а не произвольное выражение",
+        "default": "\"Hello, Rust!\""
+      }
+    ],
+    "steps": [
+      "Введите 0xff_u16 в значении ноды.",
+      "Соедините value → Print.Value и Start → Print.Exec."
+    ],
+    "result": "Console покажет 255.",
+    "warning": "Введите суффикс, если требуется определённый числовой тип; выражение 2 + 3 не литерал.",
+    "related": [
+      "Print",
+      "Integer",
+      "Text"
+    ]
+  },
+  "Integer": {
+    "what": "Знаковое целое; нода не требует входных соединений.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "i64",
+        "type": "i64",
+        "meaning": "Целое значение, которое выводится в виде i64 по умолчанию.",
+        "default": "0"
+      }
+    ],
+    "steps": [
+      "Введите -42 в значении ноды.",
+      "Соедините i64 → Print.Value и Start → Print.Exec."
+    ],
+    "result": "Console покажет -42.",
+    "warning": "Поддерживаются границы i64; для u128 или f32 используйте Literal с суффиксом.",
+    "related": [
+      "Print",
+      "Literal"
+    ]
+  },
+  "Text": {
+    "what": "Строковый литерал UTF-8; нода не требует входных соединений.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "text",
+        "type": "&str",
+        "meaning": "Строковый литерал UTF-8",
+        "default": "Hello, Rust!"
+      }
+    ],
+    "steps": [
+      "Введите Привет в значении ноды.",
+      "Соедините text → Print.Value и Start → Print.Exec."
+    ],
+    "result": "Console покажет Привет.",
+    "warning": "Не добавляйте внешние кавычки: IDE экранирует введённый текст сама.",
+    "related": [
+      "Print",
+      "Literal"
+    ]
+  },
+  "Boolean": {
+    "what": "Логический литерал; нода не требует входных соединений.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "bool",
+        "type": "bool",
+        "meaning": "Логический литерал",
+        "default": "true"
+      }
+    ],
+    "steps": [
+      "Введите false в значении ноды.",
+      "Соедините bool → Print.Value и Start → Print.Exec."
+    ],
+    "result": "Console покажет false.",
+    "warning": "Допустимы только true и false, не 0/1.",
+    "related": [
+      "Print",
+      "Literal"
+    ]
+  },
+  "Unit · ()": {
+    "what": "Единственное значение единичного типа без данных; нода не требует входных соединений.",
+    "ins": [],
+    "outs": [
+      {
+        "name": "()",
+        "type": "()",
+        "meaning": "Единственное значение единичного типа без данных",
+        "default": "()"
+      }
+    ],
+    "steps": [
+      "Создайте функцию с типом возврата ().",
+      "Соедините Start → Return.Exec и () → Return.Value."
+    ],
+    "result": "Функция вернёт ().",
+    "warning": "() не является null или пустой строкой и не реализует Display.",
+    "related": [
+      "Print",
+      "Literal"
+    ]
+  },
+  "Rust expression": {
+    "what": "Вычисляет одно произвольное Rust-выражение; соединённый input становится локальной привязкой.",
+    "ins": [
+      {
+        "name": "input",
+        "type": "T",
+        "meaning": "Необязательное значение, доступное как input"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Тип выражения",
+        "meaning": "Результат выражения",
+        "default": "42_i64"
+      }
+    ],
+    "steps": [
+      "Подайте Integer 21 → input и запишите input * 2.",
+      "Соедините value → Print.Value и Start → Print.Exec."
+    ],
+    "result": "Console покажет 42.",
+    "warning": "Если input не соединён, имени input нет. Не вставляйте отдельные statements вместо выражения.",
+    "related": [
+      "Rust block",
+      "Literal"
+    ]
+  },
+  "Rust block": {
+    "what": "Вставляет блок Rust в цепочку исполнения; связанный input виден внутри как локальное имя.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "input",
+        "type": "T",
+        "meaning": "Необязательный аргумент для блока"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и Integer 9 → input.",
+      "Введите println!(\"{}\", input); и при необходимости соедините Then со следующей операцией."
+    ],
+    "result": "Console покажет 9.",
+    "warning": "Блок не выдаёт данные через Then; объявленные внутри переменные не выходят за } .",
+    "related": [
+      "Rust expression",
+      "Rust statement"
+    ]
+  },
+  "let": {
+    "what": "Объявляет и инициализирует локальную привязку Rust.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "T или тип объявления",
+        "meaning": "Начальное значение"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec, Integer 7 → Value; назовите привязку count.",
+      "Подключите Then → Print.Exec и выход проектной ноды Get count → Print.Value."
+    ],
+    "result": "Создаётся let count = 7_i64; Console покажет 7.",
+    "warning": "Включите mutable, если позже планируется назначить новое значение.",
+    "related": [
+      "let declaration",
+      "= Assign"
+    ]
+  },
+  "let … else": {
+    "what": "Извлекает значения из шаблона; при несовпадении выполняет ветку, которая должна выйти из текущего потока.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "Тип, совместимый с шаблоном",
+        "meaning": "Значение для сопоставления"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Успех: связанные имена доступны дальше"
+      },
+      {
+        "name": "Else",
+        "type": "Exec",
+        "meaning": "Несовпадение; ветвь должна расходиться"
+      }
+    ],
+    "steps": [
+      "В функции с возвратом () подайте Some от Integer 7 на Value; соедините Start → Exec и оставьте шаблон Some(value).",
+      "Подключите Else → Return.Exec, Then → Print.Exec, а Get value → Print.Value."
+    ],
+    "result": "Some(7) печатает 7; при None функция вернёт () без печати.",
+    "warning": "Пустой Else не компилируется: используйте return, break либо другое расходящееся выражение.",
+    "related": [
+      "let",
+      "Match Option"
+    ]
+  },
+  "let declaration": {
+    "what": "Объявляет локальную привязку без инициализации.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec; задайте имя count и тип i64.",
+      "Соедините Then → = Assign.Exec, передайте Integer 3 → Value и Rust expression «count» → Target."
+    ],
+    "result": "Создаётся let count: i64; и затем count = 3_i64; после этого count можно читать.",
+    "warning": "Нельзя читать до присваивания. Для повторной записи используйте mut.",
+    "related": [
+      "let",
+      "= Assign"
+    ]
+  },
+  "Comment": {
+    "what": "Вставляет исходный комментарий в место цепочки графа.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и задайте текст // Начало расчёта.",
+      "Подключите Then → Print.Exec и задайте Print.Value «старт»."
+    ],
+    "result": "В Source появится комментарий, в Console только «старт».",
+    "warning": "Для строки комментария сохраняйте префикс //. Это не наблюдение данных.",
+    "related": [
+      "Rust statement",
+      "Empty block"
+    ]
+  },
+  "Rust item": {
+    "what": "Вставляет объявление Rust, например локальный const или функцию.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и оставьте const VALUE: usize = 0;.",
+      "Соедините Then → Print.Exec и Rust expression «VALUE» → Print.Value."
+    ],
+    "result": "Console покажет 0; в Source появится объявление const.",
+    "warning": "Это объявление, не выражение. Оно не захватывает локальные значения как замыкание.",
+    "related": [
+      "Rust statement",
+      "Rust expression"
+    ]
+  },
+  "Empty block": {
+    "what": "Представляет пустое место в цепочке без вычисления значения.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и не вводите исходный текст.",
+      "Подключите Then → Print.Exec со значением «дальше»."
+    ],
+    "result": "Console покажет только «дальше».",
+    "warning": "Если нужны вычисления или объявление, используйте Rust block или Rust item.",
+    "related": [
+      "Rust block",
+      "Comment"
+    ]
+  },
+  "Rust statement": {
+    "what": "Вставляет текст Rust-оператора в цепочку без дополнительного значения и без автоматического добавления ;.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и задайте println!(\"из оператора\");.",
+      "Соедините Then → Print.Exec со значением «готово»."
+    ],
+    "result": "Печатает «из оператора», затем «готово».",
+    "warning": "Введите синтаксически завершённый оператор; проверку выполняет Cargo.",
+    "related": [
+      "Rust block",
+      "Evaluate"
+    ]
+  },
+  "if": {
+    "what": "Генерирует условный оператор Rust с ветвями, общим продолжением и возможным else if.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Condition",
+        "type": "bool",
+        "meaning": "Условие: true или false",
+        "default": "true"
+      }
+    ],
+    "outs": [
+      {
+        "name": "True",
+        "type": "Exec",
+        "meaning": "Ветка для истинного значения Condition."
+      },
+      {
+        "name": "False",
+        "type": "Exec",
+        "meaning": "Ветка для ложного значения Condition."
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec, Boolean false → Condition.",
+      "Соедините True → Print «да», False → Print «нет», Then → Print «после»."
+    ],
+    "result": "Вывод: «нет», затем «после».",
+    "warning": "Условие должно быть bool; для получения значения вместо цепочек используйте If value или Select.",
+    "related": [
+      "else if",
+      "Branch",
+      "If value"
+    ]
+  },
+  "else if": {
+    "what": "Добавляет очередную проверку в ветку False уже существующего if.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Condition",
+        "type": "bool",
+        "meaning": "Условие: true или false",
+        "default": "true"
+      }
+    ],
+    "outs": [
+      {
+        "name": "True",
+        "type": "Exec",
+        "meaning": "Ветка для истинного значения Condition."
+      },
+      {
+        "name": "False",
+        "type": "Exec",
+        "meaning": "Ветка для ложного значения Condition."
+      }
+    ],
+    "steps": [
+      "Соедините if.False → Exec и Boolean true → Condition.",
+      "Соедините True → Print «второй» и False → Print «иначе»; задайте первому if условие false."
+    ],
+    "result": "Сработает «второй»; продолжение находится на Then исходного if.",
+    "warning": "Не включайте отдельно через Start: это часть цепочки if/else if.",
+    "related": [
+      "if",
+      "Branch"
+    ]
+  },
+  "match": {
+    "what": "Сопоставляет выражение с шаблонами по порядку; редактирование плеч меняет выходы.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Scrutinee",
+        "type": "T",
+        "meaning": "Значение, сравниваемое с шаблонами",
+        "default": "0_i64"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      },
+      {
+        "name": "0",
+        "type": "Exec",
+        "meaning": "Запускает первое плечо, когда значение сопоставляется с шаблоном 0."
+      },
+      {
+        "name": "_",
+        "type": "Exec",
+        "meaning": "Запасное плечо для остальных значений"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и Integer 8 → Scrutinee.",
+      "Подключите 0 → Print «ноль» и _ → Print «другое»."
+    ],
+    "result": "Сработает только «другое»; затем возможно продолжение через Then.",
+    "warning": "Совпадения должны быть исчерпывающими; размещайте _ в конце. Имена шаблона видны только в его плече.",
+    "related": [
+      "Match Option",
+      "Match Result"
+    ]
+  },
+  "Rust loop": {
+    "what": "Строит цикл по сохранённому заголовку Rust; базовый заголовок loop.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Body",
+        "type": "Exec",
+        "meaning": "Тело каждой итерации"
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec, оставьте заголовок loop.",
+      "Соедините Body → break.Exec и Then → Print.Exec со значением «вышли»."
+    ],
+    "result": "Код войдёт в цикл и сразу выйдет, затем выведет «вышли».",
+    "warning": "Если цикл новый, предпочтительнее Loop, While или For с явными портами.",
+    "related": [
+      "break",
+      "continue"
+    ]
+  },
+  "While": {
+    "what": "Выполняет тело, пока bool перед очередным проходом равен true.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Condition",
+        "type": "bool",
+        "meaning": "Условие: true или false"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Body",
+        "type": "Exec",
+        "meaning": "Тело каждой итерации"
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec и Boolean false → Condition.",
+      "Подключите Body к Print «проход», Then к Print «после»."
+    ],
+    "result": "Тело пропустится, Console покажет только «после».",
+    "warning": "Не подавайте постоянно true без break; проверка выполняется перед первым проходом.",
+    "related": [
+      "break",
+      "continue"
+    ]
+  },
+  "Loop": {
+    "what": "Создаёт безусловный цикл loop.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Body",
+        "type": "Exec",
+        "meaning": "Тело каждой итерации"
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Соедините Start → Exec, Body → break.Exec.",
+      "Соедините Then → Print.Exec со значением «после»."
+    ],
+    "result": "Одна итерация и выход; печатается «после».",
+    "warning": "Если не предусмотрен выход, цепочка Then никогда не выполнится.",
+    "related": [
+      "break",
+      "continue"
+    ]
+  },
+  "For": {
+    "what": "Перебирает IntoIterator, размещая очередной элемент в Item только внутри тела.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Iterable",
+        "type": "I: IntoIterator",
+        "meaning": "Коллекция, диапазон или итератор"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Body",
+        "type": "Exec",
+        "meaning": "Тело каждой итерации"
+      },
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      },
+      {
+        "name": "Item",
+        "type": "I::Item",
+        "meaning": "Очередной элемент; имя шаблона по умолчанию item"
+      }
+    ],
+    "steps": [
+      "Подайте Array [1_i64, 2_i64] → Iterable, Start → Exec.",
+      "Подключите Body → Print.Exec и Item → Print.Value."
+    ],
+    "result": "Console покажет 1, затем 2.",
+    "warning": "Передача Vec по значению потребляет его; для чтения по ссылке используйте Iterate by Reference.",
+    "related": [
+      "While",
+      "Iterate by Reference",
+      "Array"
+    ]
+  },
+  "= Assign": {
+    "what": "Присваивает значение месту хранения; поддерживает и составные операторы.",
+    "ins": [
+      {
+        "name": "Exec",
+        "type": "Exec",
+        "meaning": "Вход в цепочку исполнения"
+      },
+      {
+        "name": "Value",
+        "type": "T",
+        "meaning": "Новое значение или правая часть составной операции"
+      },
+      {
+        "name": "Target",
+        "type": "Изменяемое место типа T",
+        "meaning": "Переменная, поле, индекс либо *ссылка"
+      }
+    ],
+    "outs": [
+      {
+        "name": "Then",
+        "type": "Exec",
+        "meaning": "Продолжение после этой операции"
+      }
+    ],
+    "steps": [
+      "Создайте let mut count = 1_i64, соедините let.Then → Exec, Get count → Target и Integer 2 → Value.",
+      "Соедините Then → Print.Exec и Get count → Print.Value."
+    ],
+    "result": "При операторе = вывод 2; при += на таком же входе будет 3.",
+    "warning": "Target не может быть литералом или неизменяемой связанной переменной.",
+    "related": [
+      "let",
+      "Field"
+    ]
+  },
+  "Try block": {
+    "what": "Строит выражение Rust try { … }. Внутренний ? может вернуть ошибку из блока, не завершая внешнюю функцию.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "T",
+        "meaning": "Хвостовое выражение блока; может включать ?"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Контекстный тип, например Result<T,E>",
+        "meaning": "Успех с результатом хвоста или ранний residual из ?"
+      }
+    ],
+    "steps": [
+      "На nightly включите feature(try_blocks); создайте функцию -> Result<i64, String> и соедините Start → Return.Exec.",
+      "Подайте Integer 7 → Value 1, соедините value → Return.Value."
+    ],
+    "result": "При указанной сигнатуре функция вернёт Ok(7).",
+    "warning": "На stable не компилируется; без ожидаемого типа Rust может потребовать аннотацию.",
+    "related": [
+      "Propagate error · ?",
+      "Block value"
+    ]
+  },
+  "Yield": {
+    "what": "Строит нестабильное выражение yield внутри корутины; приостанавливает её и передаёт значение вызывающему.",
+    "ins": [
+      {
+        "name": "Value 1",
+        "type": "Тип Yield корутины",
+        "meaning": "Передаваемое наружу значение"
+      }
+    ],
+    "outs": [
+      {
+        "name": "value",
+        "type": "Тип аргумента resume",
+        "meaning": "Значение, с которым корутина возобновилась"
+      }
+    ],
+    "steps": [
+      "На nightly с coroutines и coroutine_trait импортируйте Rust-корутину #[coroutine] || { yield 7_i64; }; в её теле подайте Integer 7 → Value 1.",
+      "Оставьте value неиспользованным оператором в корутине и вызовите resume(()) на закреплённой корутине."
+    ],
+    "result": "Первый resume вернёт CoroutineState::Yielded(7), следующий — Complete(()).",
+    "warning": "Выражение вне тела корутины не компилируется; это не await и не возврат из обычной функции.",
+    "related": [
+      "Await · .await",
+      "Closure"
+    ]
+  }
+}
