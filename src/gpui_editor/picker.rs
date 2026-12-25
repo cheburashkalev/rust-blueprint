@@ -81,7 +81,7 @@ pub(super) enum InputMode {
     AssociatedName,
     DebugTarget,
     Bound,
-    Type(&'static str),
+    Type(&'static str, Option<u32>),
     ConstType,
     Handler,
     Version,
@@ -90,12 +90,12 @@ pub(super) enum InputMode {
 
 impl InputMode {
     fn is_type_picker(self) -> bool {
-        matches!(self, Self::Type(_) | Self::ConstType)
+        matches!(self, Self::Type(..) | Self::ConstType)
     }
 
     fn empty_label(self) -> &'static str {
         match self {
-            Self::Type(label) => label,
+            Self::Type(label, _) => label,
             Self::Handler => "No handler",
             _ => "Select…",
         }
@@ -103,7 +103,7 @@ impl InputMode {
     fn allows(self, text: &str) -> bool {
         match self {
             Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions => false,
-            Self::Type(_) => syn::parse_str::<syn::Type>(text).is_ok(),
+            Self::Type(..) => syn::parse_str::<syn::Type>(text).is_ok(),
             Self::Bound => syn::parse_str::<syn::TypeParamBound>(text).is_ok(),
             Self::Handler => syn::parse_str::<syn::Path>(text).is_ok(),
             Self::AssociatedName => text.chars().next().is_some_and(char::is_uppercase) && syn::parse_str::<syn::Ident>(text).is_ok_and(|id|id.to_string()==text),
@@ -212,7 +212,11 @@ impl Editor {
             .rounded_sm()
             .cursor_pointer()
             .when(mode.is_type_picker() && !current.is_empty(), |d| {
-                d.child(types::swatch(current))
+                let rgb = match mode {
+                    InputMode::Type(_, rgb) => rgb,
+                    _ => None,
+                };
+                d.child(types::swatch_with(current, rgb))
             })
             .when(matches!(mode, InputMode::PanelOptions), |d| {
                 d.px_0().justify_center().child("⚙")
@@ -612,6 +616,16 @@ impl Editor {
         self.type_choices_in(input, empty, scope, TypeScope::Function, cx)
     }
 
+    pub(super) fn signature_parameter_type(
+        &self,
+        input: Entity<TextInput>,
+        scope: &[String],
+        nominal: super::pin_palette::Nominal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.type_choices_in_with(input, None, scope, TypeScope::Function, nominal, cx)
+    }
+
     pub(super) fn type_choices_in(
         &self,
         input: Entity<TextInput>,
@@ -620,13 +634,26 @@ impl Editor {
         context: TypeScope,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.type_choices_in_with(input, empty, scope, context, Default::default(), cx)
+    }
+
+    fn type_choices_in_with(
+        &self,
+        input: Entity<TextInput>,
+        empty: Option<&'static str>,
+        scope: &[String],
+        context: TypeScope,
+        nominal: super::pin_palette::Nominal,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let current = input.read(cx).value().to_owned();
-        self.rust_type_picker(
+        self.rust_type_picker_with(
             ("rust-type", input.entity_id()),
             &current,
             empty,
             scope,
             context,
+            nominal,
             cx,
             move |_, value, _, cx| {
                 input.update(cx, |f, cx| {
@@ -666,6 +693,20 @@ impl Editor {
         empty: Option<&'static str>,
         scope: &[String],
         context: TypeScope,
+        cx: &mut Context<Self>,
+        apply: impl Fn(&mut Editor, &str, &mut Window, &mut Context<Editor>) + 'static,
+    ) -> Div {
+        self.rust_type_picker_with(id, current, empty, scope, context, Default::default(), cx, apply)
+    }
+
+    fn rust_type_picker_with(
+        &self,
+        id: impl Into<ElementId>,
+        current: &str,
+        empty: Option<&'static str>,
+        scope: &[String],
+        context: TypeScope,
+        nominal: super::pin_palette::Nominal,
         cx: &mut Context<Self>,
         apply: impl Fn(&mut Editor, &str, &mut Window, &mut Context<Editor>) + 'static,
     ) -> Div {
@@ -724,7 +765,7 @@ impl Editor {
         let picker = self.menu_picker(
             id.clone(),
             base,
-            InputMode::Type(empty.unwrap_or("Select type...")),
+            InputMode::Type(empty.unwrap_or("Select type..."), super::pin_palette::tone(current, nominal).map(|tone| tone.rgb)),
             cx,
             move |e| types::catalog(e, &scope, &initial, empty, &context),
             move |e, ty, w, cx| {
@@ -874,7 +915,7 @@ mod tests {
     #[test]
     fn filtering_keeps_fixed_lists_closed_and_accepts_custom_rust_types() {
         let values = vec![String::new(), "String".into(), "Vec<String>".into()];
-        let types = InputMode::Type("Unspecified");
+        let types = InputMode::Type("Unspecified", None);
         assert_eq!(choices(&values, "STR", InputMode::Listed).len(), 2);
         assert!(choices(&values, "unknown", InputMode::Listed).is_empty());
         assert_eq!(

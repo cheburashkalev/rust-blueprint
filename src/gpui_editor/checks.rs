@@ -78,6 +78,7 @@ impl Editor {
         self.checks.obsolete = true;
         self.checks.cargo.invalidate();
         self.analyzer.invalidate();
+        self.semantic_pins.invalidate();
         self.problems.clear();
         self.preflight.clear();
         self.node_issues.clear();

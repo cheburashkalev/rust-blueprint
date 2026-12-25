@@ -50,7 +50,7 @@ pub(super) const PIN_INSET: f32 = BORDER + PIN_BOX * 0.5;
 pub(super) const RADIUS: f32 = 5.;
 pub(super) const FONT: f32 = 12.;
 pub(super) const CAPTION: f32 = 10.;
-pub(super) const DETAIL_ZOOM: f32 = 0.68;
+pub(super) const DETAIL_ZOOM: f32 = 0.65;
 pub(super) const BODY: u32 = 0x202123;
 pub(super) const BORDER_COLOR: u32 = 0x56595d;
 pub(super) const SELECTED: u32 = 0xf0ac42;
@@ -61,14 +61,71 @@ pub(super) const ISSUE: u32 = 0xffb5ad;
 pub(super) const HIGHLIGHT: u32 = 0x40566e;
 pub(super) const DIM_WIRE: u32 = 0x45484d;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CollectionCard {
+    MakeArray,
+    MakeVec,
+    Get,
+}
+
+pub(super) fn collection_card(node: &Node) -> Option<CollectionCard> {
+    if !matches!(node.kind, Kind::RustSyntax | Kind::RustFunctionResult)
+        || node.function.is_some()
+    {
+        return None;
+    }
+    let syntax = node.syntax.as_ref()?;
+    match syntax.title.as_str() {
+        "Array" if syntax.variadic.is_some() => Some(CollectionCard::MakeArray),
+        "Make Vec" if syntax.variadic.is_some() => Some(CollectionCard::MakeVec),
+        "Get Element" if syntax.index_mode().is_some() => Some(CollectionCard::Get),
+        _ => None,
+    }
+}
+
+pub(super) fn collection_builder(node: &Node) -> bool {
+    matches!(collection_card(node), Some(CollectionCard::MakeArray | CollectionCard::MakeVec))
+}
+
+pub(super) const ADD_PIN_HEIGHT: f32 = 28.;
+const GET_ROW: f32 = 31.;
+pub(super) const COLLECTION_FIELD_ZOOM: f32 = 0.60;
+pub(super) const COLLECTION_TINT: u32 = 0xb7d796;
+
 pub(super) fn card_width(node: &Node) -> f32 {
+    if collection_card(node) == Some(CollectionCard::Get) {
+        return 180.;
+    }
     match node.kind {
         Kind::Operator(_) | Kind::Add => 176.,
         _ => WIDTH,
     }
 }
 
+pub(super) fn column_width(node: &Node, output: bool) -> f32 {
+    match collection_card(node) {
+        Some(CollectionCard::Get) => if output { 34. } else { 91. },
+        Some(CollectionCard::MakeArray | CollectionCard::MakeVec) => if output { 86. } else { 132. },
+        None => card_width(node) * 0.5 - BORDER,
+    }
+}
+
+pub(super) fn wide_literal_pin(node: &Node, slot: usize) -> bool {
+    collection_builder(node) || (slot == 1 && collection_card(node) == Some(CollectionCard::Get))
+}
+
+pub(super) fn literal_height(zoom: f32) -> f32 {
+    (28. * zoom).max(18.)
+}
+
+pub(super) fn literal_font(zoom: f32) -> f32 {
+    (14. * zoom).max(12.)
+}
+
 pub(super) fn title(node: &Node) -> String {
+    if collection_card(node) == Some(CollectionCard::MakeArray) {
+        return "Make Array".into();
+    }
     match node.kind {
         Kind::RustAction(crate::graph::RustAction::Item) if node.value.trim_start().starts_with("type ") => node.value.split('=').next().unwrap_or("type").trim().to_owned(),
         Kind::Operator(op) => op.label().to_owned(),
@@ -81,6 +138,16 @@ pub(super) fn glyph(signal: Signal, ty: &str, connected: bool) -> &'static str {
     if signal == Signal::Flow {
         return if connected { "▶" } else { "▷" };
     }
+    if collection_type(ty) {
+        if connected { "▦" } else { "□" }
+    } else if connected {
+        "●"
+    } else {
+        "○"
+    }
+}
+
+pub(super) fn collection_type(ty: &str) -> bool {
     let mut base = ty.trim_start_matches('&').trim_start();
     if base.starts_with('\'')
         && let Some((_, tail)) = base.split_once(' ')
@@ -96,29 +163,32 @@ pub(super) fn glyph(signal: Signal, ty: &str, connected: bool) -> &'static str {
         .rsplit("::")
         .next()
         .unwrap_or_default();
-    if base.starts_with('[')
+    base.starts_with('[')
         || matches!(
             name,
             "Vec" | "VecDeque" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
         )
-    {
-        if connected { "▦" } else { "□" }
-    } else if connected {
-        "●"
-    } else {
-        "○"
-    }
 }
 
 pub(super) fn pin_at(node: &Node, point: [f32; 2]) -> Option<(bool, usize)> {
     let x = point[0] - node.position[0];
-    let y = point[1] - node.position[1] - HEADER - BORDER;
+    let y = point[1] - node.position[1] - header_height(node) - BORDER;
     let width = card_width(node);
     if !(BORDER..width - BORDER).contains(&x) || y < 0. {
         return None;
     }
-    let output = x >= width * 0.5;
-    let slot = (y / ROW).floor() as usize;
+    let output = if x < BORDER + column_width(node, false) {
+        false
+    } else if x >= width - BORDER - column_width(node, true) {
+        true
+    } else {
+        return None;
+    };
+    let y = y - output_gap(node, output);
+    if y < 0. {
+        return None;
+    }
+    let slot = (y / row_height(node)).floor() as usize;
     (slot < node.pin_count(output)).then_some((output, slot))
 }
 
@@ -144,6 +214,9 @@ impl gpui::Render for Hint {
 }
 
 pub(super) fn header_color(node: &Node) -> u32 {
+    if collection_builder(node) {
+        return 0x354e37;
+    }
     if node.kind.is_signature_node() {
         return 0x763038;
     }
@@ -183,8 +256,9 @@ pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {
     );
     [
         card_width(node),
-        HEADER
-            + ROW * rows
+        header_height(node)
+            + row_height(node) * rows
+            + if collection_builder(node) { ADD_PIN_HEIGHT } else { 0. }
             + 2. * BORDER
             + if node.value.is_empty() {
                 0.
@@ -194,8 +268,7 @@ pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {
     ]
 }
 
-pub(super) fn pin_offset(node: &Node, slot: usize, output: bool) -> [f32; 2] {
-    let row = f32::from(u16::try_from(slot).unwrap_or(u16::MAX));
+pub(in crate::gpui_editor) fn pin_offset(node: &Node, slot: usize, output: bool) -> [f32; 2] {
     [
         node.position[0]
             + if output {
@@ -203,8 +276,25 @@ pub(super) fn pin_offset(node: &Node, slot: usize, output: bool) -> [f32; 2] {
             } else {
                 PIN_INSET
             },
-        node.position[1] + BORDER + HEADER + ROW * (row + 0.5),
+        node.position[1] + pin_y(node, slot, output),
     ]
+}
+
+pub(super) fn header_height(node: &Node) -> f32 {
+    if collection_card(node) == Some(CollectionCard::Get) { 0. } else { HEADER }
+}
+
+pub(super) fn row_height(node: &Node) -> f32 {
+    if collection_card(node) == Some(CollectionCard::Get) { GET_ROW } else { ROW }
+}
+
+pub(super) fn output_gap(node: &Node, output: bool) -> f32 {
+    if output && collection_card(node) == Some(CollectionCard::Get) { GET_ROW * 0.5 } else { 0. }
+}
+
+pub(in crate::gpui_editor) fn pin_y(node: &Node, slot: usize, output: bool) -> f32 {
+    let row = f32::from(u16::try_from(slot).unwrap_or(u16::MAX));
+    BORDER + header_height(node) + output_gap(node, output) + row_height(node) * (row + 0.5)
 }
 
 pub(in crate::gpui_editor) fn color(signal: Signal) -> u32 {

@@ -9,7 +9,7 @@ use syn::{
 };
 
 use super::Builder;
-use crate::graph::{Kind, Link, NodeId, Operator, Pin, RustSyntax, VariadicArgs, Variant};
+use crate::graph::{CollectionShape, Kind, Link, NodeId, Operator, Pin, RustSyntax, VariadicArgs, Variant};
 
 impl Builder<'_> {
     pub(super) fn value_node(&mut self, depth: f32, expr: &Expr) -> Result<Pin> {
@@ -91,6 +91,15 @@ impl Builder<'_> {
             45.0 + (self.row + lane) * 152.0,
         ];
         let source = self.slice(span.clone())?;
+        if crate::graph::Node::is_absolute_std_string_new(expr) {
+            let mut node = crate::graph::Node::new(Kind::RustSyntax);
+            node.use_empty_string(source.to_owned());
+            let id = self.graph.place(node, position)?;
+            let pin = Pin { node: id, slot: 0 };
+            self.record(span, pin);
+            return Ok(pin);
+        }
+
         let (kind, value) = match source {
             "true" | "false" => (Kind::Boolean, source),
             "()" => (Kind::Unit, ""),
@@ -124,7 +133,7 @@ impl Builder<'_> {
         if let Some(name) = self.local_path(expr) {
             syntax.title = format!("Get · {name}");
         }
-        if kind == Kind::RustFunctionResult {
+        if kind == Kind::RustFunctionResult && CollectionShape::from_array_call(expr).is_none() {
             let name = syntax.title.split_once(" · ").map(|(_, name)| name);
             syntax.title = name.map_or_else(
                 || "Function result".into(),
@@ -174,6 +183,7 @@ impl Builder<'_> {
             }
             _ => expr,
         };
+        let collection = CollectionShape::from_array_call(expr);
         let mut children = Operands::default();
         let repeat = if let Expr::Macro(call) = expr
             && call
@@ -205,7 +215,7 @@ impl Builder<'_> {
         // as an indivisible source slice, including comments and delimiters.
         let mut syntax = RustSyntax {
             input_types: Vec::new(),
-            title: title(expr),
+            title: collection.map_or_else(|| title(expr), |(shape, _)| shape.title().into()),
             inputs: Vec::new(),
             fragments: Vec::new(),
             variadic: None,
@@ -217,7 +227,9 @@ impl Builder<'_> {
             syntax.fragments.push(self.slice(span)?.to_owned());
             return Ok(syntax);
         }
-        if let Some(args) = &repeat {
+        if let Some((_, array)) = collection {
+            children.0.extend(array.elems.iter());
+        } else if let Some(args) = &repeat {
             children.0.extend(args.iter());
         } else if let Some(args) = &macro_args {
             children.0.extend(args.iter());
@@ -242,7 +254,9 @@ impl Builder<'_> {
             let input = self.syntax_node(operand, (depth, operand_level), lanes)?;
             let slot = syntax.inputs.len();
             let mut fragment = self.slice(offset..range.start)?.to_owned();
-            let name = if let Expr::Struct(structure) = expr
+            let name = if let Some((shape, _)) = collection {
+                format!("{} {}", if shape == CollectionShape::Map { "Pair" } else { "Item" }, slot + 1)
+            } else if let Expr::Struct(structure) = expr
                 && let Some(field) = structure
                     .fields
                     .iter()
@@ -293,6 +307,10 @@ impl Builder<'_> {
         macro_args: Option<&Punctuated<Expr, Token![,]>>,
     ) -> Option<VariadicArgs> {
         let (args, delimiter, arity) = match expr {
+            _ if let Some((_, array)) = CollectionShape::from_array_call(expr) => (
+                &array.elems, array.bracket_token.span,
+                super::super::variadics::Arity { minimum: 0, prefix: vec![] },
+            ),
             Expr::Array(array) => (
                 &array.elems,
                 array.bracket_token.span,

@@ -245,13 +245,135 @@ impl Choice {
     }
 }
 
+// The palette template spells a projection as (receiver).field; source import
+// preserves bare receiver.field and any whitespace/comments. Recognize the
+// actual expression instead of relying on the template's exact fragments.
+fn plain_field_name(syntax: &crate::graph::RustSyntax) -> Option<String> {
+    if syntax.inputs.len() != 1 || syntax.rust_type.is_some() {
+        return None;
+    }
+    let [prefix, suffix] = syntax.fragments.as_slice() else { return None };
+    let marker = "__blueprint_field_receiver";
+    let syn::Expr::Field(field) = syn::parse_str::<syn::Expr>(&format!("{prefix}{marker}{suffix}")).ok()? else {
+        return None;
+    };
+    let mut base = &*field.base;
+    while let syn::Expr::Paren(paren) = base {
+        base = &paren.expr;
+    }
+    if !matches!(base, syn::Expr::Path(path) if path.qself.is_none() && path.path.is_ident(marker)) {
+        return None;
+    }
+    match field.member {
+        syn::Member::Named(name) => Some(name.to_string()),
+        syn::Member::Unnamed(_) => None,
+    }
+}
+
+/// Resolve a plain Field node against the available public struct declarations.
+/// A qualified owner is never matched to an unrelated type by short name.
+fn indexed_field_type<'a>(
+    owner: &str,
+    member: &str,
+    mut declarations: impl Iterator<Item = (&'a String, &'a crate::rust_nodes::Documentation)> + Clone,
+) -> Option<String> {
+    use quote::ToTokens;
+    let syn::Type::Path(ty) = syn::parse_str::<syn::Type>(owner).ok()? else { return None };
+    if ty.qself.is_some() { return None }
+    let path = ty.path.segments.iter().map(|seg| seg.ident.to_string()).collect::<Vec<_>>().join("::");
+    let (qualified, docs) = declarations.clone().find(|(name, _)| name.as_str() == path).or_else(|| {
+        if path.contains("::") { return None }
+        let mut matches = declarations.clone().filter(|(name, _)| name.rsplit("::").next() == Some(&path));
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
+    })?;
+    let structure = syn::parse_str::<syn::ItemStruct>(&docs.signature).ok()?;
+    // Don't guess substitutions for a generic external struct.
+    if !structure.generics.params.is_empty() { return None }
+    let field = structure.fields.iter().find(|field| {
+        matches!(field.vis, syn::Visibility::Public(_)) && field.ident.as_ref().is_some_and(|name| name == member)
+    })?;
+    let field_type = field.ty.to_token_stream().to_string();
+    if let syn::Type::Path(ty) = &field.ty
+        && let Some(name) = ty.path.get_ident()
+        && let Some((module, _)) = qualified.rsplit_once("::")
+    {
+        let candidate = format!("{module}::{name}");
+        if declarations.any(|(key, _)| *key == candidate) {
+            return Some(candidate);
+        }
+    }
+    Some(field_type)
+}
+
+#[derive(Default)]
+pub(super) struct FieldPinTypes {
+    context: Option<(jobs::Snapshot, u64, bool)>,
+    types: BTreeMap<(String, String), Option<String>>,
+}
+
 impl Editor {
+    fn field_pin_hint(&self, pin: Pin, inferred: &crate::graph::InferredPins) -> Option<String> {
+        let receiver = self.graph.links.iter().find(|link| link.to == pin)?.from;
+        self.field_pin_type(pin, receiver, inferred)
+    }
+
+    pub(super) fn field_pin_type(&self, pin: Pin, receiver: Pin, inferred: &crate::graph::InferredPins) -> Option<String> {
+        if pin.slot != 0 { return None; }
+        let syntax = self.graph.nodes.get(&pin.node)?.syntax.as_ref()?;
+        let member = plain_field_name(syntax)?;
+        let receiver_node = self.graph.nodes.get(&receiver.node)?;
+        let raw = inferred.label(receiver, true)
+            .or_else(|| receiver_node.pin_declared_type(receiver.slot, true))?;
+        let context = (self.palette_snapshot(), self.libs.pin_index_version(), self.standard.is_some());
+        let mut cache = self.field_pin_types.borrow_mut();
+        if cache.context.as_ref() != Some(&context) || cache.types.len() >= 1024 {
+            cache.context = Some(context);
+            cache.types.clear();
+        }
+        cache.types.entry((raw.into(), member)).or_insert_with_key(|(raw, field)| {
+            let owner = type_resolution::resolve(raw, self.current_owner_definition()).ok()?.base;
+            if let Some(doc) = &self.document
+                && let Some(caller) = doc.functions.items.get(self.function)
+                && let Some(shape) = crate::project::projections::resolve(&owner, None, &doc.functions, caller.module_path())
+            {
+                return shape.fields.into_iter().find(|f| f.name == *field).map(|f| f.rust_type);
+            }
+            indexed_field_type(
+                &owner,
+                field,
+                self.libs.indexed_types().chain(self.standard.iter().flat_map(|s| s.types.iter())),
+            )
+        }).clone()
+    }
+
+    fn action_pin_label(&self, from: Option<Pin>, to: Option<Pin>) -> Option<String> {
+        let (pin, output) = from.map(|pin| (pin, true)).or_else(|| to.map(|pin| (pin, false)))?;
+        let inferred = self.graph_pin_types();
+        let view = super::pin_display::PinViews::new(self, &inferred).get(pin, output)?;
+        Some(if view.signal == crate::graph::Signal::Flow {
+            view.compact()
+        } else {
+            if view.type_text() == "?" { "? · Type undetermined".into() } else { view.type_text().to_owned() }
+        })
+    }
+
     fn action_choices(&self, from: Option<Pin>, to: Option<Pin>) -> anyhow::Result<Vec<Choice>> {
-        let inferred = self.graph.inferred_pins().unwrap_or_default();
+        let inferred = self.graph_pin_types();
+        let collection_expected = to.and_then(|pin| {
+            self.graph.nodes.get(&pin.node)?.collection_shape()?;
+            // Replacing a wire may remove the only evidence for its old type.
+            // Always allow the prospective graph to infer from a replacement.
+            if self.graph.links.iter().any(|link| link.to == pin) { return None; }
+            inferred.label(pin, false).filter(|ty| super::semantic_pins::is_concrete(ty))
+        });
+        let field_hint = from.and_then(|pin| self.field_pin_hint(pin, &inferred));
         let output = from
             .and_then(|p| {
                 inferred
                     .label(p, true)
+                    .filter(|ty| super::semantic_pins::is_concrete(ty))
+                    .or(field_hint.as_deref())
                     .and_then(OutputType::resolved)
                     .or_else(|| OutputType::from_node(self.graph.nodes.get(&p.node)?, p.slot))
             })
@@ -297,14 +419,20 @@ impl Editor {
                 let is_visual_macro = action.visual_macro.is_some();
                 let slot = (!is_visual_macro)
                     .then(|| {
-                        output
-                            .as_ref()
-                            .and_then(|o| o.input_on(&action.node))
-                            .map(|(i, _)| i)
+                        output.as_ref().and_then(|output| {
+                            if action.title == "HashSet · Contains"
+                                && output.is_known_slice_receiver()
+                            {
+                                // Joining from a known collection means member lookup, not
+                                // guessing that the collection is an item inside an unknown set.
+                                return None;
+                            }
+                            output.input_on(&action.node).map(|(i, _)| i)
+                        })
                     })
                     .flatten();
                 let output_slot = (!is_visual_macro)
-                    .then(|| to.and_then(|target| self.graph.output_slot_to(target, &action.node)))
+                    .then(|| to.and_then(|target| self.graph.output_slot_to_with_type(target, &action.node, collection_expected)))
                     .flatten();
                 let path = action.node.function.as_ref().map_or("", |f| &f.path);
                 Choice {
@@ -416,10 +544,7 @@ impl Editor {
                     let raw = resolved
                         .as_ref()
                         .map_or(output.label, |ty| ty.base.as_str());
-                    let owner = f
-                        .path
-                        .rsplit_once("::")
-                        .map_or("", |(owner, _)| owner.trim_start_matches("self::"));
+                    let owner = f.receiver_owner().unwrap_or("").trim_start_matches("self::");
                     let matches = methods.get(&f.path).map_or_else(
                         || OutputType::receiver_matches(raw, owner),
                         |owners| {
@@ -791,27 +916,7 @@ impl Editor {
                 cx.notify();
             }
         });
-        let pin_label = from
-            .map(|pin| (pin, true))
-            .or_else(|| to.map(|pin| (pin, false)))
-            .and_then(|(p, output)| {
-                let node = self.graph.nodes.get(&p.node)?;
-                let (label, _signal) = node.pin(p.slot, output)?;
-                // Show the pin's concrete Rust type rather than an abstract
-                // label: resolve `Self`/generics against the owning declaration
-                // when the pin is a method receiver, so `self` reads as
-                // `&NewStruct<'a>` instead of a bare name.
-                let concrete = output
-                    .then(|| OutputType::from_node(node, p.slot))
-                    .flatten()
-                    .and_then(|o| {
-                        let owner = self.current_owner_definition();
-                        type_resolution::resolve(o.label, owner)
-                            .map(|resolved| resolved.base)
-                            .ok()
-                    });
-                Some(concrete.unwrap_or_else(|| label.to_owned()))
-            });
+        let pin_label = self.action_pin_label(from, to);
         let mut menu = ActionMenu {
             can_paste: from.is_none() && to.is_none() && super::clipboard::has_nodes(cx),
             position: self.canvas_position(anchor),
@@ -848,6 +953,9 @@ impl Editor {
             cx.notify();
             return;
         }
+        let field_hint = self.panel.menu.as_ref().and_then(|menu| menu.from).and_then(|from| {
+            self.field_pin_hint(from, &self.graph_pin_types())
+        });
         let Some(menu) = &mut self.panel.menu else {
             return;
         };
@@ -919,7 +1027,7 @@ impl Editor {
                         None
                     };
                     if let Some(connection) = connection
-                        && let Err(e) = self.graph.connect(connection)
+                        && let Err(e) = self.graph.connect_with_hint(connection, field_hint.as_deref())
                     {
                         self.graph.nodes.remove(&id);
                         return Err(e);
@@ -1304,6 +1412,62 @@ mod tests {
     use super::*;
     use crate::graph::Graph;
 
+    #[test]
+    fn field_lookup_recognizes_source_projections_and_palette_templates() {
+        let mut syntax = crate::graph::RustSyntax {
+            title: "Field · code".into(),
+            inputs: vec!["Receiver".into()],
+            input_types: Vec::new(),
+            fragments: Vec::new(),
+            variadic: None,
+            rust_type: None,
+        };
+        for (before, after) in [("", ".code"), ("(", ").code"), ("", " /* from Rust */ . code")] {
+            syntax.fragments = vec![before.into(), after.into()];
+            assert_eq!(plain_field_name(&syntax).as_deref(), Some("code"));
+        }
+        for (before, after) in [("", ".code()"), ("!", ".code"), ("", ".nested.code"), ("", ".0")] {
+            syntax.fragments = vec![before.into(), after.into()];
+            assert_eq!(plain_field_name(&syntax), None);
+        }
+    }
+
+    #[test]
+    fn external_field_resolves_to_the_public_type_in_its_own_module() {
+        use crate::rust_nodes::Documentation;
+        let documentation = |signature: &str| Documentation {
+            signature: signature.to_owned(),
+            ..Default::default()
+        };
+        let mut types = BTreeMap::from([
+            (
+                "crossterm::event::KeyEvent".into(),
+                documentation("pub struct KeyEvent { pub code: KeyCode, private: bool }"),
+            ),
+            ("crossterm::event::KeyCode".into(), documentation("pub enum KeyCode { Down }")),
+            ("other::KeyCode".into(), documentation("pub enum KeyCode { Home }")),
+        ]);
+        let ty = indexed_field_type("crossterm::event::KeyEvent", "code", types.iter());
+        assert_eq!(ty.as_deref(), Some("crossterm::event::KeyCode"));
+        let method = |path: &str| {
+            crate::rust_nodes::RustFunction::from_signature(
+                path.to_owned(),
+                &syn::parse_quote!(fn is_down(&self) -> bool),
+            ).map(Node::call)
+        };
+        let output = ty.as_deref().and_then(OutputType::resolved);
+        assert!(method("crossterm::event::KeyCode::is_down").as_ref().is_some_and(|node| {
+            output.as_ref().and_then(|out| out.input_on(node)) == Some((1, "self"))
+        }));
+        assert!(method("other::KeyCode::is_down").as_ref().is_some_and(|node| {
+            output.as_ref().and_then(|out| out.input_on(node)).is_none()
+        }));
+        assert_eq!(indexed_field_type("crossterm::event::KeyEvent", "private", types.iter()), None);
+        assert_eq!(indexed_field_type("other::KeyEvent", "code", types.iter()), None);
+        types.insert("other::KeyEvent".into(), documentation("pub struct KeyEvent { pub code: i64 }"));
+        assert_eq!(indexed_field_type("KeyEvent", "code", types.iter()), None);
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]
@@ -1418,6 +1582,299 @@ mod tests {
                 })??;
                 Ok(())
             },
+        )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the native Windows GPUI renderer"]
+    fn pin_types_show_external_fields_and_both_picker_directions() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use crate::rust_nodes::{Documentation, standard::StandardLibrary};
+        use gpui::{AnyWindowHandle, WindowOptions, point};
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("main.rs");
+        std::fs::write(&source, concat!(
+            "fn key(e: crossterm::event::KeyEvent) -> crossterm::event::KeyCode { e.code }\n",
+            "fn main() { let e = crossterm::event::KeyEvent { code: crossterm::event::KeyCode::Down }; ",
+            "assert_eq!(key(e), crossterm::event::KeyCode::Down); println!(\"pin type smoke: Down\"); }\n",
+        ))?;
+        super::super::run_window_test(
+            |cx| cx.open_window(
+                WindowOptions { show: false, focus: false, ..Default::default() },
+                |w, cx| cx.new(|cx| Editor::new(w, cx)),
+            ),
+            move |cx, handle| {
+                let (field, receiver) = handle.update(cx, |editor, _, _| -> anyhow::Result<_> {
+                    editor.install_document(super::super::document::Document::open(&source)?, Some(0))?;
+                    editor.standard = Some(StandardLibrary {
+                        functions: vec![],
+                        types: BTreeMap::from([
+                            ("crossterm::event::KeyEvent".into(), Documentation {
+                                signature: "pub struct KeyEvent { pub code: KeyCode }".into(),
+                                ..Default::default()
+                            }),
+                            ("crossterm::event::KeyCode".into(), Documentation {
+                                signature: "pub enum KeyCode { Down }".into(),
+                                ..Default::default()
+                            }),
+                        ]),
+                    });
+                    let ptr = |(node, _): (&crate::graph::NodeId, &Node), slot| Pin { node: *node, slot };
+                    let field = editor.graph.nodes.iter()
+                        .find(|(_, node)| node.syntax.as_ref().and_then(plain_field_name).as_deref() == Some("code"))
+                        .map(|item| ptr(item, 0)).context("Field output")?;
+                    let target = editor.graph.nodes.iter().find(|(_, node)| !node.return_type.is_empty())
+                        .map(|item| ptr(item, 1)).context("typed Return input")?;
+                    let receiver = Pin { node: field.node, slot: 0 };
+                    let inferred = editor.graph.inferred_pins()?;
+                    let views = super::super::pin_display::PinViews::new(editor, &inferred);
+                    for (pin, output) in [(field, true), (target, false)] {
+                        let view = views.get(pin, output).context("pin view")?;
+                        assert_eq!(view.type_text(), "crossterm::event::KeyCode");
+                        assert!(view.tooltip().contains("KeyCode"));
+                    }
+                    assert_eq!(editor.action_pin_label(Some(field), None).as_deref(), Some("crossterm::event::KeyCode"));
+                    assert_eq!(views.get(receiver, false).context("Field receiver")?.type_text(), "crossterm::event::KeyEvent");
+                    assert_eq!(editor.action_pin_label(None, Some(receiver)).as_deref(), Some("crossterm::event::KeyEvent"));
+                    let mut edited = editor.graph.clone();
+                    let syntax = edited.nodes.get_mut(&field.node).and_then(|n| n.syntax.as_mut()).context("Field syntax")?;
+                    syntax.fragments = vec!["(".into(), ").code".into()];
+                    let (code, _) = editor.document.as_ref().context("document")?.render_function(0, &edited)?;
+                    assert_ne!(code, std::fs::read_to_string(&source)?, "the graph change must exercise code generation");
+                    std::fs::write(&source, code)?;
+                    Ok((field, receiver))
+                })??;
+                let window: AnyWindowHandle = handle.into();
+                window.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                handle.update(cx, |e, w, cx| e.open_palette(point(px(50.), px(75.)), Some(field), w, cx))?;
+                window.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                assert_eq!(handle.read(cx)?.panel.menu.as_ref().and_then(|m| m.pin_label.as_deref()), Some("crossterm::event::KeyCode"));
+                handle.update(cx, |e, w, cx| e.open_input_palette(point(px(50.), px(75.)), receiver, w, cx))?;
+                window.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+                assert_eq!(handle.read(cx)?.panel.menu.as_ref().and_then(|m| m.pin_label.as_deref()), Some("crossterm::event::KeyEvent"));
+                let stub = dir.path().join("external.rs");
+                let rlib = dir.path().join("libcrossterm.rlib");
+                std::fs::write(&stub, "pub mod event { #[derive(Debug, PartialEq)] pub enum KeyCode { Down } pub struct KeyEvent { pub code: KeyCode } }")?;
+                let rustc = |args: &[&std::ffi::OsStr]| -> anyhow::Result<()> {
+                    let result = std::process::Command::new("rustc").args(args).output()?;
+                    anyhow::ensure!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+                    Ok(())
+                };
+                rustc(&["--crate-type=rlib".as_ref(), "--crate-name=crossterm".as_ref(), stub.as_os_str(), "-o".as_ref(), rlib.as_os_str()])?;
+                let external = format!("crossterm={}", rlib.display());
+                let executable = dir.path().join("scratch.exe");
+                rustc(&["--edition=2024".as_ref(), "--extern".as_ref(), external.as_ref(), source.as_os_str(), "-o".as_ref(), executable.as_os_str()])?;
+                let run = std::process::Command::new(executable).output()?;
+                assert!(run.status.success());
+                assert!(String::from_utf8(run.stdout)?.contains("pin type smoke: Down"));
+                Ok(())
+            },
+        )
+    }
+
+
+
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the native Windows editor and saved Snake copy"]
+    fn native_collection_inputs_on_saved_snake() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use gpui::{AnyWindowHandle, AppContext, WindowOptions,point};
+        if std::env::var_os("BLUEPRINT_COLLECTION_SAVED_COPY").is_none(){return Ok(())}
+        let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/collection-inputs-check/snake-copy/src/main.rs").canonicalize()?;
+        super::super::run_window_test(
+            |cx|cx.open_window(WindowOptions {show:false,focus:false,..Default::default()},|w,cx| cx.new(|cx|Editor::new(w,cx))),
+            move |cx,handle| {
+                handle.update(cx,|e,w,cx| -> anyhow::Result<()> {
+                    let doc=super::super::Document::open(&path)?;
+                    let i=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
+                    e.install_document(doc,Some(i))?;
+                    let id=e.graph.nodes.iter().find(|(_,n)| n.name()=="Make Vec" && n.input_defaults.get(&0).is_some_and(|v|v=="209"))
+                        .map(|(&id,_)|id).context("saved body Vec")?;
+                    let p=Pin{node:id,slot:0};
+                    wait_for_collection_label(e,cx,p,"i64")?;
+                    let inferred=e.graph_pin_types();
+                    let views=super::super::pin_display::PinViews::new(e,&inferred);
+                    for (slot,name) in [(0,"Item 1"),(1,"Item 2")] {
+                        let pin=Pin{node:id,slot};
+                        let view=views.get(pin,false).context("canvas/details item")?;
+                        assert_eq!(view.name,name);
+                        assert_eq!(view.type_text(),"i64");
+                        assert_eq!(e.action_pin_label(None,Some(pin)).as_deref(),Some("i64"));
+                    }
+                    e.selected=Some(id);
+                    let _=e.details(cx);
+                    e.open_input_palette(point(px(55.),px(90.)),p,w,cx);
+                    let menu=e.panel.menu.as_ref().context("item palette")?;
+                    assert_eq!(menu.pin_label.as_deref(),Some("i64"));
+                    assert!(menu.choices.iter().any(|c|c.node.kind==Kind::Integer && c.output_slot.is_some()));
+                    assert!(menu.choices.iter().any(|c|c.node.kind==Kind::Boolean && c.output_slot.is_none()));
+                    assert_eq!(e.live_source()?.as_bytes(),std::fs::read(&path)?);
+                    assert_eq!(e.graph.nodes[&id].input_defaults[&0],"209");
+                    assert_eq!(e.graph.nodes[&id].input_defaults[&1],"210");
+                    Ok(())
+                })??;
+                let window:AnyWindowHandle=handle.into();
+                window.update(cx,|_,w,cx|w.draw(cx).clear(cx))?;
+                Ok(())
+            }
+        )
+    }
+
+    #[cfg(windows)]
+    fn wait_for_collection_label(e:&mut Editor,cx:&mut Context<Editor>,pin:Pin,want:&str) -> anyhow::Result<()> {
+        let limit=std::time::Instant::now()+std::time::Duration::from_secs(65);
+        // The existing Empty String normalizer may invalidate the first semantic job.
+        for _ in 0..3 {
+            e.refresh_pin_analysis(cx);
+            while e.pin_analysis_busy() {
+                e.poll_pin_analysis();
+                anyhow::ensure!(std::time::Instant::now()<limit,"analyzer timeout");
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if e.graph_pin_types().label(pin,false)==Some(want) {return Ok(())}
+        }
+        anyhow::bail!("expected {want}, input {:?}, output {:?}",e.graph_pin_types().label(pin,false),
+            e.graph_pin_types().label(Pin{node:pin.node,slot:0},true))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses GPUI, rust-analyzer and a scratch Cargo project"]
+    fn native_collection_inputs_for_new_builder_and_alias() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use gpui::{AppContext,WindowOptions,point};
+        let dir=tempfile::tempdir()?;
+        let text="type Body = Vec<i64>;\nfn main() { let body: Body = ::std::vec::Vec::from([1_i64, 2_i64]); println!(\"{:?}\", body); }\n";
+        crate::project::write_project(text,dir.path(),&Default::default())?;
+        let path=dir.path().join("src/main.rs").canonicalize()?;
+        super::super::run_window_test(
+            |cx|cx.open_window(WindowOptions {show:false,focus:false,..Default::default()},|w,cx|cx.new(|cx|Editor::new(w,cx))),
+            move |cx,handle| {
+                let code=handle.update(cx,|e,w,cx| -> anyhow::Result<String> {
+                    let doc=super::super::Document::open(&path)?;
+                    let main=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
+                    e.install_document(doc,Some(main))?;
+                    let old=e.graph.nodes.iter().find(|(_,n)|n.name()=="Make Vec").map(|(&id,_)|id).context("imported Vec")?;
+                    assert_eq!(e.graph.nodes[&old].pin_count(false),2);
+                    wait_for_collection_label(e,cx,Pin{node:old,slot:1},"i64")?;
+                    assert_eq!(e.live_source()?.as_bytes(),std::fs::read(&path)?);
+                    let initial=e.graph.links.iter().find(|l|l.from.node==old && l.from.slot==0)
+                        .map(|l|l.to).context("body initializer link")?;
+                    assert_eq!(e.graph.nodes[&initial.node].input_type(initial.slot),Some("Body"));
+                    e.open_input_palette(point(px(55.),px(90.)),initial,w,cx);
+                    let menu=e.panel.menu.as_mut().context("Value menu")?;
+                    menu.filter="make vec".into(); menu.refresh();
+                    let row=menu.rows.iter().position(|r|matches!(r,Row::Action(i,_) if menu.choices[*i].title=="Make Vec"))
+                        .context("Vec action")?;
+                    e.choose_action(row,w,cx);
+                    let id=e.selected.context("fresh Vec")?;
+                    assert_ne!(old,id);
+                    wait_for_collection_label(e,cx,Pin{node:id,slot:0},"i64")?;
+                    assert!(e.live_source().is_err());
+                    let vals=&mut e.graph.nodes.get_mut(&id).context("Vec")?.input_defaults;
+                    vals.insert(0,"209".into()); vals.insert(1,"210".into());
+                    e.record_change("Fill vector",Vec::new());
+                    e.graph.edit_arguments(id,crate::graph::ArgumentEdit::Add)?;
+                    e.record_change("Add item",Vec::new());
+                    let third=Pin{node:id,slot:2};
+                    wait_for_collection_label(e,cx,third,"i64")?;
+                    e.open_input_palette(point(px(55.),px(90.)),third,w,cx);
+                    let menu=e.panel.menu.as_mut().context("third item popup")?;
+                    menu.filter="integer".into(); menu.refresh();
+                    let row=menu.rows.iter().position(|r|matches!(r,Row::Action(i,_) if menu.choices[*i].node.kind==Kind::Integer))
+                        .context("Integer producer")?;
+                    e.choose_action(row,w,cx);
+                    let num=e.selected.context("Integer")?;
+                    e.graph.nodes.get_mut(&num).context("number")?.value="7".into();
+                    e.record_change("Set value",Vec::new());
+                    let code=e.live_source()?;
+                    assert!(!code.contains("unreachable!()"));
+                    e.graph.edit_arguments(id,crate::graph::ArgumentEdit::Remove(2))?;
+                    e.record_change("Remove item",Vec::new());
+                    assert!(e.graph.nodes[&id].pin(2,false).is_none());
+                    e.history(false);
+                    wait_for_collection_label(e,cx,third,"i64")?;
+                    assert_eq!(e.live_source()?,code);
+                    Ok(code)
+                })??;
+                let src=path.with_file_name("generated.rs");
+                std::fs::write(&src,code)?;
+                let exe=dir.path().join("items.exe");
+                let built=std::process::Command::new("rustc").arg("--edition=2024").arg(&src).arg("-o").arg(&exe).output()?;
+                assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+                let run=std::process::Command::new(exe).output()?;
+                assert!(run.status.success());
+                assert_eq!(String::from_utf8(run.stdout)?.trim(),"[209, 210, 7]");
+                Ok(())
+            }
+        )
+    }
+
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "uses the native Windows GPUI Value-pin palette"]
+    fn empty_string_from_set_value_menu_is_typed_and_compiles() -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use gpui::{AnyWindowHandle, AppContext, WindowOptions, point};
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("main.rs");
+        std::fs::write(&source,
+            r#"fn main() {
+    let mut frame: String = "before".to_owned();
+    println!("{}", frame);
+    frame = "replacement".to_owned();
+    println!("{}", frame.len());
+}
+"#,
+        )?;
+        super::super::run_window_test(
+            |cx| cx.open_window(WindowOptions {show:false, focus:false, ..Default::default()},
+                |w,cx| cx.new(|cx|Editor::new(w,cx))),
+            move |cx,handle| {
+                handle.update(cx, |e,w,cx| -> anyhow::Result<()> {
+                    e.install_document(super::super::document::Document::open(&source)?,Some(0))?;
+                    let set = e.graph.nodes.iter().find(|(_,n)| n.kind == Kind::VariableSet
+                        && n.syntax.as_ref().is_some_and(|s|s.title.ends_with("frame")))
+                        .map(|(&id,_)|id).context("Set frame")?;
+                    let to=Pin{node:set,slot:1};
+                    e.graph.links.retain(|l|l.to!=to);
+                    e.record_change("Disconnect test replacement",Vec::new());
+                    e.open_input_palette(point(px(50.),px(75.)),to,w,cx);
+                    let menu=e.panel.menu.as_mut().context("Value actions")?;
+                    menu.filter="string::new".into();
+                    menu.refresh();
+                    let row=menu.rows.iter().position(|r|matches!(r,Row::Action(id,_)
+                        if menu.choices[*id].title=="Empty String")).context("find Empty String")?;
+                    e.choose_action(row,w,cx);
+                    assert!(e.panel.menu.is_none(),"action selected");
+                    let id=e.selected.context("selected new node")?;
+                    let node=&e.graph.nodes[&id];
+                    assert_eq!(node.name(),"Empty String");
+                    assert_eq!(node.pin_count(false),0);
+                    assert_eq!(node.pin_declared_type(0,true),Some("String"));
+                    assert!(node.value.is_empty());
+                    assert!(e.graph.links.contains(&Link{from:Pin{node:id,slot:0},to}));
+                    assert!(!e.node_issues.contains_key(&id));
+                    let code=e.live_source()?;
+                    assert!(code.contains("::std::string::String::new()"),"{code}");
+                    std::fs::write(&source, code)?;
+                    Ok(())
+                })??;
+                let window:AnyWindowHandle=handle.into();
+                window.update(cx,|_,w,cx|w.draw(cx).clear(cx))?;
+                let path=dir.path().join("scratch.exe");
+                let build=std::process::Command::new("rustc").arg("--edition=2024").arg(&source).arg("-o").arg(&path).output()?;
+                assert!(build.status.success(),"{}",String::from_utf8_lossy(&build.stderr));
+                let run=std::process::Command::new(path).output()?;
+                assert!(run.status.success());
+                assert_eq!(String::from_utf8(run.stdout)?.lines().collect::<Vec<_>>(),["before","0"]);
+                Ok(())
+            }
         )
     }
 

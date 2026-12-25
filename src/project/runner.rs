@@ -25,6 +25,12 @@ use super::{
 };
 use crate::dependencies::CargoSetup;
 
+#[cfg(windows)]
+#[path = "interactive_console.rs"]
+mod interactive_console;
+
+type RunInput = Receiver<Vec<u8>>;
+
 pub enum RunEvent {
     Output(String),
     Problem(Box<Problem>),
@@ -386,6 +392,7 @@ pub struct RunJob {
     /// Source map for the trace build, retained for matching runtime events.
     pub trace_map: Option<TraceMap>,
     debug_controls: Option<Sender<DebugCommand>>,
+    input: Option<SyncSender<Vec<u8>>>,
     stop: Option<Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -393,6 +400,19 @@ pub struct RunJob {
 impl RunJob {
     pub fn is_debug_session(&self) -> bool {
         self.debug_controls.is_some()
+    }
+
+    pub fn accepts_input(&self) -> bool {
+        self.input.is_some()
+    }
+
+    pub fn send_input(&self, bytes: Vec<u8>) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|input| match input.try_send(bytes) {
+                Ok(()) | Err(TrySendError::Full(_)) => true,
+                Err(TrySendError::Disconnected(_)) => false,
+            })
     }
 
     pub fn stop(&self) -> Result<()> {
@@ -446,7 +466,16 @@ pub fn run_cargo(
     isolated_targets: Option<PathBuf>,
     ctx: impl super::WakeUi,
 ) -> Result<RunJob> {
-    cargo_job(command, root, false, isolated_targets, None, ctx)
+    cargo_job(command, root, false, isolated_targets, None, false, ctx)
+}
+
+pub fn run_cargo_interactive(
+    command: Command,
+    root: PathBuf,
+    isolated_targets: Option<PathBuf>,
+    ctx: impl super::WakeUi,
+) -> Result<RunJob> {
+    cargo_job(command, root, false, isolated_targets, None, true, ctx)
 }
 
 pub fn run_cargo_traced(
@@ -468,6 +497,7 @@ pub fn run_cargo_traced(
         false,
         Some(trace_targets),
         Some(trace_map),
+        false,
         ctx,
     )
 }
@@ -514,7 +544,7 @@ pub fn debug_cargo(
 pub const CHECK_PASSED: &str = "Workspace check finished";
 
 pub fn check_cargo(command: Command, root: PathBuf, ctx: impl super::WakeUi) -> Result<RunJob> {
-    cargo_job(command, root, true, None, None, ctx)
+    cargo_job(command, root, true, None, None, false, ctx)
 }
 
 fn cargo_job(
@@ -523,11 +553,13 @@ fn cargo_job(
     checking: bool,
     isolated_targets: Option<PathBuf>,
     trace_map: Option<TraceMap>,
+    interactive: bool,
     ctx: impl super::WakeUi,
 ) -> Result<RunJob> {
     // Probe the actual build volume. Respect explicit Cargo overrides and avoid
     // disabling incremental builds on volumes which support hard links.
-    if isolated_targets.is_none() && std::env::var_os("CARGO_INCREMENTAL").is_none()
+    if isolated_targets.is_none()
+        && std::env::var_os("CARGO_INCREMENTAL").is_none()
         && !command.get_envs().any(|(k, _)| k == "CARGO_INCREMENTAL")
     {
         let target = std::env::var_os("CARGO_TARGET_DIR")
@@ -560,77 +592,94 @@ fn cargo_job(
             &[OsString::from("--message-format=json")],
         );
     }
-    let job = spawn(trace_map.clone(), ctx, move |reporter, cancel| {
-        let isolated = isolated_targets
-            .as_deref()
-            .map(|root| {
-                reserve_target(root, &std::env::current_exe()?).with_context(|| {
-                    format!(
-                        "Could not reserve an isolated Cargo target in {}",
-                        root.display()
-                    )
+    let enable_input = cfg!(windows)
+        && interactive
+        && !checking
+        && !graceful_stop
+        && command.get_args().next().is_some_and(|arg| arg == "run");
+    let job = spawn_with_input(
+        trace_map.clone(),
+        ctx,
+        enable_input,
+        move |reporter, cancel, input| {
+            let isolated = isolated_targets
+                .as_deref()
+                .map(|root| {
+                    reserve_target(root, &std::env::current_exe()?).with_context(|| {
+                        format!(
+                            "Could not reserve an isolated Cargo target in {}",
+                            root.display()
+                        )
+                    })
                 })
-            })
-            .transpose()?;
-        if let Some((target, _)) = &isolated {
-            insert_command_args_before_separator(
+                .transpose()?;
+            if let Some((target, _)) = &isolated {
+                insert_command_args_before_separator(
+                    &mut command,
+                    &[
+                        OsString::from("--target-dir"),
+                        target.as_os_str().to_owned(),
+                    ],
+                );
+                command.env("CARGO_BUILD_BUILD_DIR", target);
+                reporter.send(RunEvent::Output(format!(
+                    "Using isolated Cargo target: {}\n",
+                    target.display()
+                )));
+            }
+            let dir = tempfile::tempdir()?;
+            let events_path = trace_map
+                .as_ref()
+                .map(|_| dir.path().join("trace-events.jsonl"));
+            if let (Some(trace_map), Some(events_path)) = (&trace_map, &events_path) {
+                let path = write_trace_map(dir.path(), trace_map)?;
+                File::create(events_path)?;
+                set_trace_environment(&mut command, trace_map, &path, events_path);
+                reporter.send(RunEvent::Output(format!(
+                    "Tracing build {}\n",
+                    trace_map.build_id
+                )));
+            }
+            reporter.send(RunEvent::Output(format_cargo_command(&command, &root)));
+            #[cfg(windows)]
+            if let Some(input) = input {
+                return interactive_console::run_cargo(&command, input, reporter, cancel, &root)
+                    .context("Could not run Cargo in the interactive console");
+            }
+            #[cfg(not(windows))]
+            let _ = input;
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                command.process_group(0);
+            }
+            let result = monitored(
                 &mut command,
-                &[
-                    OsString::from("--target-dir"),
-                    target.as_os_str().to_owned(),
-                ],
-            );
-            command.env("CARGO_BUILD_BUILD_DIR", target);
-            reporter.send(RunEvent::Output(format!(
-                "Using isolated Cargo target: {}\n",
-                target.display()
-            )));
-        }
-        let dir = tempfile::tempdir()?;
-        let events_path = trace_map
-            .as_ref()
-            .map(|_| dir.path().join("trace-events.jsonl"));
-        if let (Some(trace_map), Some(events_path)) = (&trace_map, &events_path) {
-            let path = write_trace_map(dir.path(), trace_map)?;
-            File::create(events_path)?;
-            set_trace_environment(&mut command, trace_map, &path, events_path);
-            reporter.send(RunEvent::Output(format!(
-                "Tracing build {}\n",
-                trace_map.build_id
-            )));
-        }
-        reporter.send(RunEvent::Output(format_cargo_command(&command, &root)));
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        let result = monitored(
-            &mut command,
-            &dir.path().join("cargo.log"),
-            reporter,
-            cancel,
-            true,
-            graceful_stop,
-            Some(DiagnosticSource {
-                root: &root,
-                generated: None,
-            }),
-            events_path.as_deref(),
-        )
-        .context("Could not run Cargo project")?;
-        let MonitoredResult { status, build } = result;
-        Ok(match status {
-            Some(status) if testing => build.tests.status(
-                status,
-                build.has_error || build.finished == Some(false) && !build.tests.result_seen,
-            ),
-            Some(status) if checking && status.success() => CHECK_PASSED.into(),
-            Some(status) if checking => format!("Workspace check failed ({status})"),
-            Some(status) => format!("Cargo exited with {status}"),
-            None => "Stopped".into(),
-        })
-    })?;
+                &dir.path().join("cargo.log"),
+                reporter,
+                cancel,
+                true,
+                graceful_stop,
+                Some(DiagnosticSource {
+                    root: &root,
+                    generated: None,
+                }),
+                events_path.as_deref(),
+            )
+            .context("Could not run Cargo project")?;
+            let MonitoredResult { status, build } = result;
+            Ok(match status {
+                Some(status) if testing => build.tests.status(
+                    status,
+                    build.has_error || build.finished == Some(false) && !build.tests.result_seen,
+                ),
+                Some(status) if checking && status.success() => CHECK_PASSED.into(),
+                Some(status) if checking => format!("Workspace check failed ({status})"),
+                Some(status) => format!("Cargo exited with {status}"),
+                None => "Stopped".into(),
+            })
+        },
+    )?;
     Ok(job)
 }
 
@@ -707,7 +756,24 @@ fn spawn(
     ctx: impl super::WakeUi,
     execute: impl FnOnce(&Reporter, &Receiver<()>) -> Result<String> + Send + 'static,
 ) -> Result<RunJob> {
+    spawn_with_input(trace_map, ctx, false, move |reporter, cancel, _| {
+        execute(reporter, cancel)
+    })
+}
+
+fn spawn_with_input(
+    trace_map: Option<TraceMap>,
+    ctx: impl super::WakeUi,
+    interactive: bool,
+    execute: impl FnOnce(&Reporter, &Receiver<()>, Option<RunInput>) -> Result<String> + Send + 'static,
+) -> Result<RunJob> {
     let (tx, events) = mpsc::channel();
+    let (input, keys) = if interactive {
+        let (send, receive) = mpsc::sync_channel(64);
+        (Some(send), Some(receive))
+    } else {
+        (None, None)
+    };
     let (trace_tx, trace_events) = mpsc::sync_channel(TRACE_EVENT_BUFFER_LIMIT);
     let (stop, cancel) = mpsc::channel();
     let trace_build_id = trace_map.as_ref().map(|trace| trace.build_id);
@@ -721,7 +787,7 @@ fn spawn(
                 dropped_trace: Mutex::new(None),
                 ctx: Box::new(ctx),
             };
-            let outcome = execute(&reporter, &cancel);
+            let outcome = execute(&reporter, &cancel, keys);
             reporter.flush_trace_gap();
             reporter.send(RunEvent::Finished(outcome));
         })?;
@@ -730,6 +796,7 @@ fn spawn(
         trace_events,
         trace_map,
         debug_controls: None,
+        input,
         stop: Some(stop),
         worker: Some(worker),
     })

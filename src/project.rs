@@ -81,7 +81,7 @@ pub(crate) use runner::{recorded_pin_value, safe_hover_expression, trace_node_fo
 pub use runner::{
     CHECK_PASSED, DebugBreakpoint, DebugCommand, DebugFrame, DebugSnapshot, DebugThread,
     DebugVariable, DebugWatch, DebugWatchValue, RunEvent, RunJob, check_cargo, debug_cargo, run,
-    run_cargo, run_cargo_traced, run_traced,
+    run_cargo, run_cargo_interactive, run_cargo_traced, run_traced,
 };
 
 /// Notifies the UI thread that a worker has queued an event.

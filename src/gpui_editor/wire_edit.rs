@@ -119,11 +119,14 @@ impl Editor {
     }
 
     fn proposed_wire(&self, pin: Pin, output: bool) -> Result<crate::graph::ConnectionPlan> {
-        self.graph.plan_wire(
-            self.proposed_link(pin, output)?,
-            None,
-            self.canvas_state.moving_wire,
-        )
+        let link = self.proposed_link(pin, output)?;
+        let moving = self.canvas_state.moving_wire;
+        let plan = self.graph.plan_wire(link, None, moving)?;
+        // A proposed connection can change Rust's expected type. Use a
+        // snapshot hint to confirm, never to reject an otherwise legal rewire.
+        Ok(self.semantic_wire_hint(link.from)
+            .and_then(|ty| self.graph.plan_wire(link, Some(ty), moving).ok())
+            .unwrap_or(plan))
     }
 
     pub(super) fn complete_wire(&mut self, pin: Pin, output: bool) {

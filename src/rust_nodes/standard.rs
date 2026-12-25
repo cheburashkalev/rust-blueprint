@@ -45,6 +45,24 @@ impl StandardLibrary {
     }
 }
 
+/// The core slice membership node remains available on minimal rustup toolchains.
+pub fn slice_contains() -> RustFunction {
+    RustFunction {
+        path: "std::primitive::slice::contains".into(),
+        parameters: vec![
+            super::Parameter { name: "self".into(), rust_type: "&self".into(), value: String::new() },
+            super::Parameter { name: "x".into(), rust_type: "&T".into(), value: String::new() },
+        ],
+        returns: "bool".into(),
+        method: true,
+        docs: Documentation {
+            signature: "pub fn contains(&self, x: &T) -> bool where T: PartialEq".into(),
+            summary: "Returns whether the slice contains an element equal to the given value.".into(),
+            url: Some("https://doc.rust-lang.org/std/primitive.slice.html#method.contains".into()),
+        },
+    }
+}
+
 pub fn load() -> Result<StandardLibrary> {
     let mut rustc = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
     rustc.args(["--print", "sysroot"]);

@@ -4,7 +4,7 @@ use super::{
     input::{Change, TextInput},
     inspector::{Properties, checkbox, property},
 };
-use crate::graph::{Graph, Kind, Link, LocalBinding, NodeId, Pin};
+use crate::graph::{Graph, Kind, Link, LocalBinding, Node, NodeId, Pin, RustSyntax};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Div, Entity, Focusable, Subscription, Window, div, prelude::*, px, rgb};
 
@@ -92,6 +92,24 @@ fn create_binding(graph: &mut Graph, name: String) -> Result<NodeId> {
     Ok(id)
 }
 
+fn local_initializer_text(node: &Node) -> Option<&str> {
+    match node.kind {
+        Kind::Literal | Kind::RustExpr => Some(&node.value),
+        Kind::RustSyntax | Kind::RustFunctionResult if node.function.is_none() => {
+            let syntax = node.syntax.as_ref()?;
+            let [source] = syntax.fragments.as_slice() else { return None };
+            if syntax.inputs.is_empty() && syntax.variadic.is_none()
+                && Node::string_new_ident(&syn::parse_str(source).ok()?).is_some()
+            {
+                Some(source)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn editable_initializer(graph: &Graph, id: NodeId) -> Option<NodeId> {
     let source = graph
         .links
@@ -102,7 +120,7 @@ fn editable_initializer(graph: &Graph, id: NodeId) -> Option<NodeId> {
     (graph
         .nodes
         .get(&source)
-        .is_some_and(|n| matches!(n.kind, Kind::Literal | Kind::RustExpr))
+        .and_then(local_initializer_text).is_some()
         && !graph.links.iter().any(|l| l.to.node == source)
         && graph.links.iter().filter(|l| l.from.node == source).count() == 1)
         .then_some(source)
@@ -325,7 +343,7 @@ impl Editor {
                     (
                         source,
                         property(
-                            self.graph.nodes[&source].value.clone(),
+                            local_initializer_text(&self.graph.nodes[&source]).unwrap_or_default().to_owned(),
                             Self::apply_local_properties,
                             cx,
                         ),
@@ -395,7 +413,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.initializer.as_ref())
         {
-            let saved = &self.graph.nodes[source].value;
+            let saved = local_initializer_text(&self.graph.nodes[source]).unwrap_or_default();
             if field.read(cx).value() != saved {
                 field.update(cx, |f, cx| f.set_value(saved.to_owned(), cx));
             }
@@ -418,7 +436,7 @@ impl Editor {
             anyhow::bail!("Variable no longer exists")
         };
         let initializer = editable_initializer(&self.graph, id)
-            .map(|source| (source, self.graph.nodes[&source].value.clone()));
+            .map(|source| (source, local_initializer_text(&self.graph.nodes[&source]).unwrap_or_default().to_owned()));
         self.update_local(id, ty.to_owned(), *mutable, initializer.clone())?;
         self.select_local(id, false);
         if let Some(p) = &self.panel.local_properties
@@ -430,7 +448,7 @@ impl Editor {
                 && field.read(cx).value() == old
             {
                 field.update(cx, |f, cx| {
-                    f.set_value(self.graph.nodes[&source].value.clone(), cx)
+                    f.set_value(local_initializer_text(&self.graph.nodes[&source]).unwrap_or_default().to_owned(), cx)
                 });
             }
         }
@@ -470,23 +488,35 @@ impl Editor {
                 .nodes
                 .get_mut(&source)
                 .context("Missing initializer")?;
+            let prior = local_initializer_text(node).unwrap_or_default();
             let value = if ty != old_type
-                && initial == node.value
+                && initial == prior
                 && default_expression(&old_type) == Some(initial.as_str())
             {
                 default_expression(ty).unwrap_or(&initial)
             } else {
                 &initial
             };
-            syn::parse_str::<syn::Expr>(value).context("Invalid initial value")?;
-            if node.value != value {
-                node.kind = if syn::parse_str::<syn::Lit>(value).is_ok() {
-                    Kind::Literal
+            let parsed = syn::parse_str::<syn::Expr>(value).context("Invalid initial value")?;
+            if prior != value {
+                if Node::is_absolute_std_string_new(&parsed) {
+                    node.use_empty_string(value.to_owned());
+                } else if Node::string_new_ident(&parsed).is_some() {
+                    // Even before rust-analyzer proves it is std's constructor,
+                    // this is a zero-argument call, never a generic Rust expression pin.
+                    node.kind = Kind::RustFunctionResult;
+                    node.value = value.into();
+                    node.syntax = Some(RustSyntax {
+                        title: "Result · String::new".into(), inputs: Vec::new(), input_types: Vec::new(),
+                        fragments: vec![value.into()], variadic: None, rust_type: None,
+                    });
                 } else {
-                    Kind::RustExpr
-                };
-                node.value = value.to_owned();
+                    node.kind = if matches!(parsed, syn::Expr::Lit(_)) { Kind::Literal } else { Kind::RustExpr };
+                    node.value = value.to_owned();
+                    node.syntax = None;
+                }
             }
+
         }
         let ambiguous = name_taken(&graph, &name, Some(id));
         let declaration = id;
@@ -530,6 +560,46 @@ mod tests {
     use super::super::{Settings, document::Document};
     use super::*;
     use gpui::{AnyWindowHandle, KeyBinding, Keystroke, WindowOptions};
+
+
+    #[test]
+    #[ignore = "uses native GPUI and rust-analyzer for the local-variable type picker"]
+    fn empty_string_default_when_a_new_variable_changes_type() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        crate::project::write_project("fn main() {}\n", dir.path(), &Default::default())?;
+        let path = dir.path().join("src/main.rs");
+        super::super::run_window_test(
+            |cx| cx.open_window(WindowOptions {show:false, focus:false, ..Default::default()},
+                |w,cx| cx.new(|cx|Editor::new(w,cx))),
+            move |cx,handle| {
+                handle.update(cx,|e,_,cx| -> Result<()> {
+                    e.install_document(Document::open(&path)?,Some(0))?;
+                    let local = create_binding(&mut e.graph,"frame".into())?;
+                    e.record_change("Create test variable",Vec::new());
+                    let initial=editable_initializer(&e.graph,local).context("editable default")?;
+                    e.outline_local_type(local,"String",cx)?;
+                    assert_ne!(e.graph.nodes[&initial].kind,Kind::RustExpr);
+                    assert_eq!(e.graph.nodes[&initial].pin_count(false),0);
+                    e.refresh_pin_analysis(cx);
+                    let limit=std::time::Instant::now()+std::time::Duration::from_secs(65);
+                    while e.pin_analysis_busy() {
+                        e.poll_pin_analysis();
+                        anyhow::ensure!(std::time::Instant::now()<limit,"analyzer timeout");
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                    let n=&e.graph.nodes[&initial];
+                    assert_eq!(n.name(),"Empty String");
+                    assert_eq!(n.pin_declared_type(0,true),Some("String"));
+                    assert!(e.live_source()?.contains("let frame: String = String::new();"));
+                    e.outline_local_type(local,"bool",cx)?;
+                    assert_eq!(e.graph.nodes[&initial].value,"false");
+                    assert!(e.graph.nodes[&initial].syntax.is_none());
+                    Ok(())
+                })??;
+                Ok(())
+            }
+        )
+    }
 
     #[test]
     #[ignore = "uses the native Windows GPUI renderer"]

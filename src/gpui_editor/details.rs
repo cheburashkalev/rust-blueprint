@@ -5,7 +5,7 @@ use super::{
     input::{Change, TextInput},
 };
 use crate::graph::{
-    HttpAction, HttpMethod, JsonField, JsonFieldEdit, JsonFieldType, Kind, NodeId, ResponseFormat,
+    ArgumentEdit, HttpAction, HttpMethod, JsonField, JsonFieldEdit, JsonFieldType, Kind, NodeId, ResponseFormat,
     UserEvent,
 };
 use gpui::{Context, Entity, Subscription, div, prelude::*, px, rgb};
@@ -32,6 +32,8 @@ pub(super) struct PanelState {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Field {
     Value,
+    TextValue,
+    Member,
     Status,
     /// Keyed by the JSON field name so a cached input survives removals and
     /// reordering of other fields; `None` only while the field has no name yet.
@@ -82,7 +84,14 @@ impl Editor {
         if let Some(input) = cached {
             return input;
         }
-        let input = cx.new(|cx| TextInput::property(value, cx));
+        let multiline = field == Field::TextValue;
+        let input = cx.new(|cx| {
+            if multiline {
+                TextInput::multiline_property(value, cx)
+            } else {
+                TextInput::property(value, cx)
+            }
+        });
         let key = field.clone();
         let subscription = cx.subscribe(&input, move |editor, input, _: &Change, cx| {
             let value = input.read(cx).value().to_owned();
@@ -136,7 +145,23 @@ impl Editor {
                         return;
                     };
                     match key {
-                        Field::Value => node.value = value,
+                        Field::Value | Field::TextValue => node.value = value,
+                        Field::Member => {
+                            let name = value.trim();
+                            if syn::parse_str::<syn::Ident>(name).is_err() {
+                                editor.set_status("Choose a valid field name".into());
+                                cx.notify();
+                                return;
+                            }
+                            let Some(syntax) = node.syntax.as_mut() else { return };
+                            if syntax.fragments.len() != 2 || syntax.fragments[0] != "("
+                                || !syntax.fragments[1].starts_with(").") {
+                                return;
+                            }
+                            syntax.fragments[1] = format!(").{name}");
+                            syntax.title = format!("Field · {name}");
+                            syntax.rust_type = None;
+                        }
                         Field::Status => match value.parse::<u16>() {
                             Ok(status @ 100..=599) => node.http_status = Some(status),
                             _ => {
@@ -286,6 +311,13 @@ impl Editor {
         );
     }
 
+    pub(super) fn edit_node_arguments(&mut self, id: NodeId, edit: ArgumentEdit) -> anyhow::Result<()> {
+        self.graph.edit_arguments(id, edit)?;
+        self.panel.fields.clear();
+        self.record_change("Edit arguments", Vec::new());
+        Ok(())
+    }
+
     fn detail_properties(&mut self, cx: &mut Context<Self>) -> Properties {
         if self.panel.selected != self.selected {
             self.panel.local_properties = None;
@@ -323,6 +355,35 @@ impl Editor {
         }
         let mut content = Properties::default();
         content.group("Node").value("Name", node.display_name());
+        if let Some(syntax) = &node.syntax
+            && syntax.variadic.is_some()
+        {
+            let group = content.group("Arguments");
+            group.row(
+                format!("Inputs: {}", syntax.inputs.len()),
+                action(("add-argument", id.0), "Add argument").on_click(cx.listener(
+                    move |editor, _, window, cx| {
+                        if editor.selected == Some(id) {
+                            let result = editor.edit_node_arguments(id, ArgumentEdit::Add);
+                            if result.is_ok() {
+                                window.focus(&editor.focus, cx);
+                            }
+                            editor.property_result(result, cx);
+                        }
+                    },
+                )),
+            );
+        }
+        if let Some(syntax) = &node.syntax
+            && let Some(name) = syntax.title.strip_prefix("Field · ")
+            && syntax.fragments == ["(".to_owned(), format!(").{name}")]
+            && syn::parse_str::<syn::Ident>(name).is_ok()
+        {
+            content.group("Properties").row(
+                "Field name",
+                self.field(Field::Member, name.to_owned(), cx),
+            );
+        }
         if let Some(ty)=node.syntax.as_ref().and_then(super::outline::local_alias::cast_type){
             let scope=self.document.as_ref().and_then(|d|d.functions.items.get(self.function)).map_or(&[][..],|f|f.module_path());
             content.group("Cast").row("Target type",self.rust_type_picker(("cast-target",id.0),ty,None,scope,super::picker::TypeScope::Body,cx,move|e,value,_,cx|{
@@ -332,6 +393,28 @@ impl Editor {
                     e.property_result(result,cx);
                 }
             }));
+        }
+        if node.kind == Kind::Print {
+            let display = "Display · text";
+            let debug = "Debug · structured values";
+            content.group("Print").row(
+                "Format",
+                self.select_option(
+                    ("print-format", id.0),
+                    if node.print_debug { debug } else { display },
+                    vec![(display.into(), false), (debug.into(), true)],
+                    cx,
+                    move |editor, next, _, cx| {
+                        if let Some(print) = editor.graph.nodes.get_mut(&id)
+                            && print.kind == Kind::Print && print.print_debug != next
+                        {
+                            print.print_debug = next;
+                            editor.changed();
+                            cx.notify();
+                        }
+                    },
+                ),
+            );
         }
         if let Some(mode) = node.syntax.as_ref().and_then(|s| s.index_mode()) {
             use crate::graph::IndexMode;
@@ -503,7 +586,11 @@ impl Editor {
         {
             content.group("Properties").row(
                 value_label,
-                self.field(Field::Value, node.value.clone(), cx),
+                self.field(
+                    if node.kind == Kind::Text { Field::TextValue } else { Field::Value },
+                    node.value.clone(),
+                    cx,
+                ),
             );
         }
         if let Kind::HttpAction(HttpAction::AddRoute(method)) | Kind::HttpRoute(method) = node.kind
@@ -963,26 +1050,24 @@ impl Editor {
             );
         }
         self.extension_fields(id, &mut content, cx);
-        let inferred = self.graph.inferred_pins().unwrap_or_default();
+        let inferred = self.graph_pin_types();
+        let views = super::pin_display::PinViews::new(self, &inferred);
         for (out, title) in [(false, "Input Pins"), (true, "Output Pins")] {
             for slot in 0..node.pin_count(out) {
-                if let Some((name, signal)) = node.pin(slot, out) {
-                    if let Some(action) = &adapter {
-                        let ty = if out {
-                            &action.target
-                        } else {
-                            node.input_type(slot).unwrap_or(&action.source)
-                        };
-                        content.group(title).value(name, ty.to_owned());
-                        continue;
+                let pin = crate::graph::Pin { node: id, slot };
+                let Some(view) = views.get(pin, out) else { continue };
+                let ty = if let Some(action) = &adapter {
+                    if out { action.target.clone() } else {
+                        node.input_type(slot).unwrap_or(&action.source).to_owned()
                     }
-                    let resolved = inferred.label(crate::graph::Pin { node: id, slot }, out);
-                    content.group(title).value(
-                        name,
-                        resolved
-                            .map_or_else(|| format!("{signal:?}"), |ty| format!("{ty} · inferred")),
-                    );
-                }
+                } else if view.type_text() == "?" {
+                    "? · Type undetermined".into()
+                } else if inferred.label(pin, out).is_some() {
+                    format!("{} · inferred", view.type_text())
+                } else {
+                    view.type_text().to_owned()
+                };
+                content.group(title).value(view.name, ty);
             }
         }
         content

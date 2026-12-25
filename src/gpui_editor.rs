@@ -2,6 +2,10 @@ mod action_menu;
 mod analyzer;
 mod breakpoints;
 mod canvas;
+mod pin_display;
+mod pin_palette;
+mod empty_string;
+mod semantic_pins;
 mod checks;
 mod clipboard;
 mod cursor;
@@ -40,7 +44,7 @@ mod visual_macros;
 mod welcome;
 
 use crate::{
-    graph::{Graph, Kind, Node, NodeId},
+    graph::{Graph, Kind, NodeId},
     plugins::Plugins,
     project::{
         self, CargoAction, CargoConfiguration, CargoProject, CargoTestScope, Problem, RunJob,
@@ -89,6 +93,8 @@ actions!(
         ViewBack,
         ViewForward,
         NodeNote,
+        ArrangeGraph,
+        ArrangeSelected,
         FrameSelection,
         FrameGraph,
         Undo,
@@ -158,6 +164,7 @@ struct Editor {
     pan: [f32; 2],
     zoom: f32,
     canvas_state: canvas::CanvasState,
+    field_pin_types: std::cell::RefCell<action_menu::FieldPinTypes>,
     panel: details::PanelState,
     inspector_state: inspector::InspectorState,
     project: Option<CargoProject>,
@@ -182,6 +189,7 @@ struct Editor {
     navigation: Vec<(PathBuf, usize, NodeId)>,
     console: String,
     console_scroll: gpui::ScrollHandle,
+    console_focus: gpui::FocusHandle,
     unsaved_dialog: rfd::MessageDialog,
     graph_references: Vec<references::GraphReference>,
     find: find::State,
@@ -237,6 +245,7 @@ struct Editor {
     restore_panes: bool,
     active_panes: [dock::Pane; 3],
     analyzer: analyzer::Analyzer,
+    semantic_pins: semantic_pins::Analysis,
     form: Option<Form>,
     field: Entity<input::TextInput>,
     macro_type_parameters: Entity<input::TextInput>,
@@ -616,6 +625,7 @@ impl Editor {
             pan: [6., 8.],
             zoom: 0.75,
             canvas_state: Default::default(),
+            field_pin_types: Default::default(),
             panel: Default::default(),
             inspector_state: Default::default(),
             project: None,
@@ -640,6 +650,7 @@ impl Editor {
             navigation: vec![],
             console: String::new(),
             console_scroll: gpui::ScrollHandle::new(),
+            console_focus: cx.focus_handle(),
             unsaved_dialog: rfd::MessageDialog::new().set_parent(window),
             graph_references: Vec::new(),
             find: Default::default(),
@@ -702,6 +713,7 @@ impl Editor {
                 dock::Pane::Console,
             ],
             analyzer: Default::default(),
+            semantic_pins: Default::default(),
             form: None,
             field: cx.new(|cx| input::TextInput::new("", cx)),
             macro_type_parameters: cx
@@ -898,6 +910,7 @@ impl Editor {
         self.refresh_calls();
     }
     fn set_graph(&mut self, graph: Graph) {
+        self.semantic_pins.invalidate();
         self.problem = Default::default();
         self.extract = Default::default();
         if self.form == Some(Form::Extract) {
@@ -1055,50 +1068,15 @@ impl Editor {
         }
     }
 
-    /// The concrete Rust type to show for a pin, resolving `Self`/generics
-    /// against the owning declaration. This is the single source of semantic
-    /// truth used by the canvas label, the connection check and the context
-    /// menu, so a `self` pin reads `&NewStruct<'a>` instead of "Rust".
-    pub(super) fn pin_display_type(
-        &self,
-        node: &Node,
-        slot: usize,
-        output: bool,
-    ) -> Option<String> {
+    #[cfg(test)]
+    pub(super) fn pin_display_type(&self, node: &crate::graph::Node, slot: usize, output: bool) -> Option<String> {
+        self.display_pin_type(node.pin_declared_type(slot, output)?)
+    }
+
+    fn display_pin_type(&self, raw: &str) -> Option<String> {
         let owner = self.current_owner_definition();
-        let raw = if output {
-            crate::graph::OutputType::from_node(node, slot).map(|o| o.label.to_owned())
-        } else if node
-            .pin(slot, false)
-            .is_some_and(|(name, _)| name == "Target")
-            && !node.struct_type.is_empty()
-        {
-            Some(node.struct_type.clone())
-        } else {
-            let parameter = slot.checked_sub(node.kind.inputs().len());
-            parameter
-                .and_then(|index| {
-                    node.function
-                        .as_ref()
-                        .and_then(|f| f.parameters.get(index))
-                        .map(|arg| arg.rust_type.clone())
-                        .or_else(|| node.syntax.as_ref()?.input_types.get(index).cloned())
-                })
-                .filter(|ty| !ty.is_empty())
-                .or_else(|| node.pin(slot, false).map(|(label, _)| label.to_owned()))
-        }?;
-        // Prefer the resolved rust_type when the node carries one (entry
-        // inputs, syntax pins, function returns) so generics survive.
-        let raw = node
-            .entry_input(slot)
-            .filter(|_| output && node.kind == Kind::Start)
-            .map(|input| input.rust_type.clone())
-            .unwrap_or(raw);
-        // Build the `Self` replacement from the current method's owner plus the
-        // impl block's generic arguments, so `&Self` in `impl<'a> NewStruct<'a>`
-        // displays as `&NewStruct<'a>`.
-        let self_replacement = self.self_replacement_path();
-        crate::project::type_resolution::display_type(&raw, owner, self_replacement.as_deref())
+        let replacement = raw.contains("Self").then(|| self.self_replacement_path()).flatten();
+        crate::project::type_resolution::display_type(raw, owner, replacement.as_deref())
     }
 
     /// The path `Self` should expand to for the current method: the owner type
@@ -1133,7 +1111,8 @@ impl Editor {
                             || e.file_actions.busy()
                             || e.standard_loader.is_some()
                             || e.clone_loader.is_some()
-                            || e.analyzer.busy();
+                            || e.analyzer.busy()
+                            || e.semantic_pins.busy();
                         e.watching
                     })
                     .unwrap_or(false)

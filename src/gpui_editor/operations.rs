@@ -979,6 +979,25 @@ impl Editor {
                 && let Some(at) = loc.offset(&doc.source, &lines)
                 && let Some(id) = spans.node_at(at)
             {
+                // A valid Empty String operation is not itself unused: Rust
+                // is warning about a local whose initial value is overwritten.
+                let id = if problem.code.as_deref() == Some("unused_assignments")
+                    && self.graph.nodes[&id].empty_string_card_source().is_some()
+                {
+                    let mut uses = self.graph.links.iter().filter(|link| link.from.node == id);
+                    match (uses.next(), uses.next()) {
+                        (Some(link), None)
+                            if link.to.slot == 1
+                                && self.graph.nodes[&link.to.node].kind == Kind::RustLet =>
+                        {
+                            link.to.node
+                        }
+                        _ => id,
+                    }
+                } else {
+                    id
+                };
+
                 let mut message = format!("{}: {}", problem.severity.label(), problem.message);
                 if let Some(location) = super::visual_macros::diagnostic_location(&self.graph, id) {
                     message.push_str(&format!(" · {location}"));
@@ -1501,7 +1520,7 @@ impl Editor {
                                 &config.target_kind,
                             ) == Some((p, t))
                     });
-                    project::run_cargo(
+                    project::run_cargo_interactive(
                         if let Some(configuration) = configuration {
                             project.configured_command(configuration)?
                         } else {
@@ -1687,7 +1706,8 @@ impl Editor {
             | self.poll_actions()
             | self.poll_libraries()
             | self.poll_file_actions(cx)
-            | self.poll_analyzer();
+            | self.poll_analyzer()
+            | self.poll_pin_analysis();
         if let Some(received) = self.standard_loader.as_ref().map(|rx| rx.try_recv()) {
             match received {
                 Ok(result) => {

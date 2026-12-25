@@ -185,6 +185,17 @@ impl Function {
             && (self.signature.async_keyword.is_none() || self.signature.tokio_attribute.is_some())
     }
 
+    pub(crate) fn parameter_binding_offsets(&self, source: &str) -> impl Iterator<Item = (String, usize)> {
+        self.signature.parameters.iter().filter_map(|range| {
+            let syn::FnArg::Typed(arg) = syn::parse_str(source.get(range.clone())?).ok()? else {
+                return None;
+            };
+            let syn::Pat::Ident(pat) = *arg.pat else { return None; };
+            let offset = range.start + pat.ident.span().byte_range().start;
+            Some((pat.ident.to_string(), offset))
+        })
+    }
+
     pub fn settings(&self, source: &str) -> Result<FunctionSettings> {
         let signature = &self.signature;
         let read = |range: &Range<usize>| {

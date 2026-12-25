@@ -50,6 +50,56 @@ impl Node {
             .or_else(|| input.signal.rust_type())
     }
 
+    /// Types for display, not compatibility: a pin name is not evidence of a type.
+    pub fn pin_declared_type(&self, slot: usize, output: bool) -> Option<&str> {
+        let (label, signal) = self.pin(slot, output)?;
+        if signal == Signal::Flow {
+            return None;
+        }
+        if self.kind == Kind::Select && (output || slot != 0) {
+            return Some("T");
+        }
+        if output {
+            if self.kind == Kind::BreakStruct {
+                return self.struct_fields.get(slot).map(|field| field.rust_type.as_str());
+            }
+            self.output_type_label(slot, label, signal)
+        } else {
+            let input = input_on_node(self, slot)?;
+            let receiver = self.function.as_ref()
+                .and_then(|f| f.parameters.get(slot.checked_sub(self.kind.inputs().len())?))
+                .filter(|p| p.name == "self")
+                .map(|p| p.rust_type.as_str()).filter(|ty| !ty.is_empty());
+            receiver.or(input.ty).filter(|ty| !ty.is_empty()).or_else(|| signal.rust_type())
+        }
+    }
+
+    fn output_type_label<'a>(&'a self, slot: usize, label: &'a str, signal: Signal) -> Option<&'a str> {
+        self
+            .entry_input(slot)
+            .map(|input| input.rust_type.as_str())
+            .filter(|ty| !ty.is_empty())
+            .or_else(|| {
+                self.function
+                    .as_ref()
+                    .map(|function| function.returns.as_str())
+            })
+            .or_else(|| self.syntax.as_ref()?.rust_type.as_deref())
+            .or_else(|| match (self.kind, slot) {
+                (
+                    Kind::JsonOp(
+                        super::JsonOp::Encode
+                        | super::JsonOp::Pretty
+                        | super::JsonOp::Get(super::JsonFieldType::Text)
+                        | super::JsonOp::As(super::JsonFieldType::Text),
+                    ),
+                    0,
+                ) => Some("String"),
+                _ => literal_type(self).or_else(|| signal.rust_type()),
+            })
+            .or_else(|| matches!(self.kind, Kind::Variant(_) | Kind::Unit).then_some(label))
+    }
+
     pub fn default_at(&self, slot: usize) -> Option<&str> {
         if let Some(arg) = self.function.as_ref().and_then(|f| {
             f.parameters
@@ -125,6 +175,28 @@ impl Node {
         }
     }
 
+    pub(crate) fn option_arm(&self) -> Option<usize> {
+        if !matches!(self.kind, Kind::RustMatch(_)) || self.match_arms.len() != 2 {
+            return None;
+        }
+        match (self.match_arms[0].pattern.trim(), self.match_arms[1].pattern.trim()) {
+            ("Some(value)", "None") => Some(1),
+            ("None", "Some(value)") => Some(2),
+            _ => None,
+        }
+    }
+
+    /// Name and owning execution-arm slot of an exposed match payload.
+    pub fn payload(&self, slot: usize) -> Option<(&'static str, usize)> {
+        if let Some(name) = self.result_binding(slot) {
+            Some((name, slot - 2))
+        } else if slot == 3 {
+            self.option_arm().map(|arm| ("value", arm))
+        } else {
+            None
+        }
+    }
+
     pub fn pin_count(&self, output: bool) -> usize {
         if self.kind == Kind::BreakStruct {
             return if output { self.struct_fields.len() } else { 1 };
@@ -142,7 +214,7 @@ impl Node {
             return self.kind.inputs().len() + syntax.inputs.len();
         }
         if output && matches!(self.kind, Kind::RustMatch(_)) {
-            return 1 + self.match_arms.len() + if self.result_binding(3).is_some() { 2 } else { 0 };
+            return 1 + self.match_arms.len() + if self.result_binding(3).is_some() { 2 } else { usize::from(self.option_arm().is_some()) };
         }
         if self.has_json_fields(output) {
             return self.json_fields.len()
@@ -225,7 +297,7 @@ impl Node {
             });
         }
         if output && matches!(self.kind, Kind::RustMatch(_)) && slot > 0 {
-            if let Some(name) = self.result_binding(slot) {
+            if let Some((name, _)) = self.payload(slot) {
                 return Some((name, Signal::Value));
             }
             return self
@@ -327,17 +399,21 @@ impl Graph {
             let mut links = self.links.clone();
             links.retain(|l| l.to != link.to);
             links.push(link);
-            self.index_labels(&links, None)?;
+            self.index_labels(&links, None, |_| None)?;
         }
         Ok(signal)
     }
 
     /// Find an output on `source` that can feed the selected input pin.
     pub fn output_slot_to(&self, target: Pin, source: &Node) -> Option<usize> {
-        let input = self
-            .nodes
-            .get(&target.node)
-            .and_then(|node| input_on_node(node, target.slot))?;
+        self.output_slot_to_with_type(target, source, None)
+    }
+
+    pub fn output_slot_to_with_type(&self, target: Pin, source: &Node, expected: Option<&str>) -> Option<usize> {
+        let mut input = self.nodes.get(&target.node).and_then(|node| input_on_node(node, target.slot))?;
+        if let Some(ty) = expected && input.ty.is_none() && input.signal != Signal::Flow {
+            input.ty = Some(ty);
+        }
         (0..source.pin_count(true))
             .filter_map(|slot| {
                 let output = OutputType::from_node(source, slot)?;
@@ -492,7 +568,7 @@ impl<'a> OutputType<'a> {
 
     pub fn with_inferred_type(mut self, hint: Option<&'a str>) -> Self {
         if self.parsed.is_none()
-            && self.signal == Signal::Rust
+            && matches!(self.signal, Signal::Rust | Signal::Value)
             && let Some(ty) = hint
             && let Ok(parsed) = syn::parse_str::<syn::Type>(ty).or_else(|err| {
                 if ty.contains("{unknown}") {
@@ -527,29 +603,7 @@ impl<'a> OutputType<'a> {
                 parsed: None,
             });
         }
-        let ty = node
-            .entry_input(slot)
-            .map(|input| input.rust_type.as_str())
-            .filter(|ty| !ty.is_empty())
-            .or_else(|| {
-                node.function
-                    .as_ref()
-                    .map(|function| function.returns.as_str())
-            })
-            .or_else(|| node.syntax.as_ref()?.rust_type.as_deref())
-            .or_else(|| match (node.kind, slot) {
-                (
-                    Kind::JsonOp(
-                        super::JsonOp::Encode
-                        | super::JsonOp::Pretty
-                        | super::JsonOp::Get(super::JsonFieldType::Text)
-                        | super::JsonOp::As(super::JsonFieldType::Text),
-                    ),
-                    0,
-                ) => Some("String"),
-                _ => literal_type(node).or_else(|| signal.rust_type()),
-            })
-            .or_else(|| matches!(node.kind, Kind::Variant(_) | Kind::Unit).then_some(label));
+        let ty = node.output_type_label(slot, label, signal);
         let parsed = if node.entry_input(slot).is_some() && signal == Signal::Rust {
             // A parameter's syntax may name a type alias whose definition lives in another file.
             None
@@ -619,6 +673,25 @@ impl<'a> OutputType<'a> {
     pub fn unresolved_on(&self, node: &Node, slot: usize) -> bool {
         input_on_node(node, slot)
             .is_some_and(|input| self.fit_on(input, node, slot) == PinFit::Unknown)
+    }
+
+    pub fn is_known_slice_receiver(&self) -> bool {
+        let Ok(mut ty) = syn::parse_str::<syn::Type>(self.label) else {
+            return false;
+        };
+        while let syn::Type::Reference(reference) = ty {
+            ty = *reference.elem;
+        }
+        match ty {
+            syn::Type::Slice(_) | syn::Type::Array(_) => true,
+            syn::Type::Path(path) if path.qself.is_none() => {
+                let name = path.path.segments.iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect::<Vec<_>>().join("::");
+                super::types::is_vec_owner(&name)
+            }
+            _ => false,
+        }
     }
 
     pub fn receiver_matches(ty: &str, owner: &str) -> bool {
@@ -699,8 +772,13 @@ impl<'a> OutputType<'a> {
 /// Infer literals whose type is explicit or unambiguous. Unsuffixed numbers
 /// remain unconstrained so Rust can infer them from their destination.
 fn literal_type(node: &Node) -> Option<&'static str> {
-    if node.kind != Kind::Literal {
+    if !matches!(node.kind, Kind::Literal | Kind::RustExpr) {
         return None;
+    }
+    if node.kind == Kind::RustExpr
+        && matches!(syn::parse_str::<syn::Expr>(&node.value), Ok(syn::Expr::Tuple(tuple)) if tuple.elems.is_empty())
+    {
+        return Some("()");
     }
     let literal = syn::parse_str::<syn::Lit>(&node.value).ok()?;
     Some(match literal {
@@ -839,7 +917,7 @@ fn input_at(kind: Kind, function: Option<&RustFunction>, slot: usize) -> Option<
             return Some(InputType {
                 name: "self",
                 signal: Signal::Rust,
-                ty: function.path.rsplit_once("::").map(|(owner, _)| owner),
+                ty: function.receiver_owner(),
                 receiver: true,
             });
         }

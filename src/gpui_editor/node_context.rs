@@ -268,10 +268,7 @@ impl Editor {
                             }
                             Action::Paste => this.paste_nodes(paste_at, window, cx),
                             Action::Switch => this.graph.switch_call_mode(id),
-                            Action::Argument(edit) => {
-                                this.panel.fields.clear();
-                                this.graph.edit_arguments(id, edit)
-                            }
+                            Action::Argument(edit) => this.edit_node_arguments(id, edit),
                             Action::Definition => {
                                 this.canvas_definition(id, cx);
                                 return;
@@ -291,7 +288,7 @@ impl Editor {
                                 Ok(())
                             }
                         };
-                        if result.is_ok() && matches!(action, Action::Switch | Action::Argument(_))
+                        if result.is_ok() && matches!(action, Action::Switch)
                         {
                             this.changed();
                         }

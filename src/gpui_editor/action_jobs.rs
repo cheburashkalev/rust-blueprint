@@ -169,11 +169,13 @@ impl Editor {
             return;
         }
         let choices = self.action_choices(menu.from, menu.to);
+        let pin_label = self.action_pin_label(menu.from, menu.to);
         if let Some(menu) = &mut self.panel.menu
             && let Ok(choices) = choices
         {
             menu.keep_keyboard_choice();
             menu.choices = Arc::new(choices);
+            menu.pin_label = pin_label;
             menu.rows.clear();
             menu.active = 0;
             menu.search();

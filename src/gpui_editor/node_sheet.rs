@@ -66,8 +66,144 @@ fn sheet() -> Result<Graph> {
 }
 
 #[test]
+fn data_wires_and_pins_share_types_and_change_when_rewired() -> Result<()> {
+    use crate::gpui_editor::{pin_display::PinView, pin_palette};
+    let mut graph = Graph::empty();
+    graph.set_entry_inputs(vec![
+        EntryInput { name: "small".into(), rust_type: "i32".into() },
+        EntryInput { name: "large".into(), rust_type: "i64".into() },
+    ]);
+    let select = graph.add(Kind::Select, [240., 0.])?;
+    let print = graph.add(Kind::Print, [480., 0.])?;
+    let from = Pin { node: select, slot: 0 };
+    graph.connect(Link { from, to: Pin { node: print, slot: 1 } })?;
+    for (slot, rgb) in [(1, pin_palette::INT), (2, pin_palette::INT64)] {
+        graph.connect(Link {
+            from: Pin { node: NodeId(0), slot },
+            to: Pin { node: select, slot: 1 },
+        })?;
+        let labels = graph.inferred_pins()?;
+        let view = PinView::new(&graph.nodes[&select], 0, true, labels.label(from, true)).context("Select output")?;
+        assert_eq!(view.tone.map(|tone| tone.rgb), Some(rgb));
+        let geometry = wire_geometry(&graph, None);
+        assert_eq!(geometry.wires.len(), 2);
+        assert!(geometry.wires.iter().all(|wire| wire.2 == rgb));
+    }
+    Ok(())
+}
+
+#[test]
+fn unsigned_int64_library_pin_wire_and_default_keep_the_rust_type() -> Result<()> {
+    use crate::gpui_editor::{pin_display::PinView, pin_palette};
+
+    let mut graph = Graph::empty();
+    graph.set_entry_inputs(vec![
+        EntryInput { name: "duration_ms".into(), rust_type: "u64".into() },
+        EntryInput { name: "signed".into(), rust_type: "i64".into() },
+    ]);
+    let mut call = Node::call(RustFunction {
+        path: "std::time::Duration::from_millis".into(),
+        parameters: vec![Parameter { name: "millis".into(), rust_type: "u64".into(), value: "300".into() }],
+        returns: "Duration".into(),
+        method: false,
+        docs: Default::default(),
+    });
+    call.kind = Kind::RustFunctionResult;
+    let call = graph.place(call, [250., 170.])?;
+    let print = graph.add(Kind::Print, [520., 0.])?;
+    graph.nodes.get_mut(&print).context("print")?.print_debug = true;
+    let entry = Pin { node: NodeId(0), slot: 0 };
+    graph.connect(Link { from: entry, to: Pin { node: print, slot: 0 } })?;
+    graph.connect(Link { from: Pin { node: call, slot: 0 }, to: Pin { node: print, slot: 1 } })?;
+
+    let destination = Pin { node: call, slot: 0 };
+    let source = Pin { node: NodeId(0), slot: 1 };
+    let view = |graph: &Graph, pin: Pin, is_output| -> Result<(String, Option<u32>)> {
+        let types = graph.inferred_pins()?;
+        let displayed = PinView::new(
+            &graph.nodes[&pin.node], pin.slot, is_output, types.label(pin, is_output),
+        ).context("pin")?;
+        Ok((displayed.type_text().to_owned(), displayed.tone.map(|tone| tone.rgb)))
+    };
+    assert_eq!(view(&graph, destination, false)?, ("u64".into(), Some(pin_palette::INT64)));
+    assert_eq!(view(&graph, destination, true)?, ("Duration".into(), None));
+    assert_eq!(graph.nodes[&call].default_at(0), Some("300"));
+    let inline_code = crate::compiler::generate_body(&graph)?;
+    assert!(inline_code.contains("::from_millis") && inline_code.contains("300"));
+
+    let signed = Pin { node: NodeId(0), slot: 2 };
+    assert!(graph.connect(Link { from: signed, to: destination }).is_err());
+    graph.connect(Link { from: source, to: destination })?;
+    let saved = serde_json::to_string(&graph)?;
+    let reopened: Graph = serde_json::from_str(&saved)?;
+    assert_eq!(view(&reopened, source, true)?, ("u64".into(), Some(pin_palette::INT64)));
+    assert_eq!(view(&reopened, destination, false)?, view(&reopened, source, true)?);
+    assert_eq!(view(&reopened, destination, true)?, ("Duration".into(), None));
+    assert_eq!(wire_geometry(&reopened, None).wires.last().map(|wire| wire.2), Some(pin_palette::INT64));
+    assert_eq!(reopened.nodes[&call].default_at(0), Some("300"));
+    let wired_code = crate::compiler::generate_body(&reopened)?;
+    assert!(wired_code.contains("::from_millis") && wired_code.contains("duration_ms"));
+    assert!(!wired_code.contains("300"), "{wired_code}");
+    Ok(())
+}
+
+#[test]
+fn all_pin_type_labels_are_legible_on_normal_and_highlighted_rows() {
+    fn luminance(color: u32) -> f64 {
+        [(16, 0.2126), (8, 0.7152), (0, 0.0722)].into_iter().map(|(shift, weight)| {
+            let channel = f64::from((color >> shift) & 255) / 255.;
+            let linear = if channel <= 0.04045 { channel / 12.92 }
+                else { ((channel + 0.055) / 1.055).powf(2.4) };
+            linear * weight
+        }).sum()
+    }
+    use style::{BODY, HIGHLIGHT};
+    use crate::gpui_editor::pin_palette::*;
+    for rgb in [BOOLEAN, BYTE, INT, INT64, FLOAT, STRING, CHAR, STR] {
+        let tone = Tone { rgb, collection: false };
+        for (highlight, background) in [(false, BODY), (true, HIGHLIGHT)] {
+            let text = tone.label_rgb(highlight);
+            let ratio = (luminance(text) + 0.05) / (luminance(background) + 0.05);
+            assert!(ratio >= 4.5, "{rgb:06x} / {text:06x}: {ratio}");
+        }
+    }
+}
+
+#[test]
+fn collection_fields_keep_their_spacing_from_ports_and_the_get_title() -> Result<()> {
+    let templates = crate::graph::NODE_TEMPLATES.as_ref().context("templates")?;
+    for name in ["Make Array", "Make Vec", "Get Element"] {
+        let node = &templates.iter().find(|t| t.label == name).context("node")?.node;
+        for zoom in [style::COLLECTION_FIELD_ZOOM, 0.8, 1., 1.2] {
+            let (height, font, inset) = canvas_literal_size(zoom);
+            assert!(height >= 18. && font >= 12.);
+            assert!(height < style::row_height(node) * zoom);
+            let available = style::column_width(node, false) * zoom
+                - (style::PIN_BOX + 7.) * zoom - 2. * inset;
+            assert!(available >= 30., "{name} at {zoom}: {available}");
+        }
+        if name == "Get Element" {
+            assert_eq!(style::pin_at(node, [119., 30.]), None);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn rendered_pin_centers_hit_the_same_port_at_three_scales_and_dpis() -> Result<()> {
-    let graph = sheet()?;
+    let mut graph = sheet()?;
+    for label in ["Make Array", "Make Vec", "Get Element", "Index"] {
+        let template = crate::graph::NODE_TEMPLATES.as_ref().context("templates")?
+            .iter().find(|template| template.label == label).context("collection node")?;
+        let id = graph.place(template.node.clone(), [0., 630.])?;
+        let node = &graph.nodes[&id];
+        if style::collection_builder(node) {
+            let [w, h] = node_size(node);
+            assert!(style::pin_at(node, [w - 15., 630. + h - 12.]).is_none());
+            graph.edit_arguments(id, crate::graph::ArgumentEdit::Add)?;
+            assert_eq!(node_size(&graph.nodes[&id])[1], h + ROW);
+        }
+    }
     for node in graph.nodes.values() {
         for output in [false, true] {
             for slot in 0..node.pin_count(output) {

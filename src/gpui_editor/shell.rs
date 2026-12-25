@@ -35,7 +35,7 @@ pub(super) enum Command {
     Find,
     Zoom(f32),
     Fit,
-    Arrange,
+    Arrange(layout::ArrangeMode),
     Collapse,
     ApplyExtraction,
     OpenGroup(Option<u64>),
@@ -290,20 +290,7 @@ impl Editor {
                 Command::Collapse => self.collapse_selection()?,
                 Command::OpenGroup(key) => self.enter_fold(key),
                 Command::Expand(key) => self.expand_fold(key)?,
-                Command::Arrange => {
-                    layout::arrange(&mut self.graph);
-                    self.fit();
-                    if self.zoom < 0.65 {
-                        self.zoom = 0.65;
-                        if let Some(node) = self.selected.and_then(|id| self.graph.nodes.get(&id))
-                            .or_else(|| self.graph.nodes.values().next()) {
-                            for axis in 0..2 {
-                                self.pan[axis] = self.bounds[axis] * 0.35 - node.position[axis] * self.zoom;
-                            }
-                        }
-                    }
-                    self.changed();
-                }
+                Command::Arrange(mode) => self.arrange_canvas(mode),
                 Command::Undo(redo) => self.history(redo),
                 Command::Back => self.back(),
                 Command::Problem(i) => self.open_problem(i)?,
@@ -783,12 +770,46 @@ impl Editor {
             Pane::Details => return self.details(cx).into_any_element(),
             Pane::Libraries => self.libraries_panel(cx).into_any_element(),
             Pane::Source => return self.source_panel(cx).into_any_element(),
-            Pane::Console => div()
-                .p_2()
-                .font_family("Consolas")
-                .text_size(px(12.))
-                .child(self.console.clone())
-                .into_any_element(),
+            Pane::Console => {
+                let console = div()
+                    .id("run-console")
+                    .w_full()
+                    .p_2()
+                    .font_family("Consolas")
+                    .text_size(px(12.));
+                let console = if self.job.as_ref().is_some_and(RunJob::accepts_input) {
+                    console
+                        .track_focus(&self.console_focus)
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|editor, _, window, cx| {
+                                window.focus(&editor.console_focus, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .on_key_down(cx.listener(
+                            |editor, event: &gpui::KeyDownEvent, window, cx| {
+                                if editor.console_focus.is_focused(window)
+                                    && let Some(bytes) = console_input(&event.keystroke)
+                                    && let Some(job) = &editor.job
+                                    && job.send_input(bytes)
+                                {
+                                    cx.stop_propagation();
+                                }
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_color(rgb(0xaeb9c6))
+                                .child("Click here to send keys to the running program"),
+                        )
+                } else {
+                    console
+                };
+                console
+                    .child(div().child(self.console.clone()))
+                    .into_any_element()
+            }
             Pane::Trace => self.trace_view(cx).into_any_element(),
             Pane::Problems => {
                 let mut list = div()
@@ -1281,7 +1302,15 @@ impl Editor {
                         Command::Palette,
                         self.panel.menu.is_some(),
                     ))
-                    .child(tool(cx, "arrange", "Arrange", Command::Arrange, false))
+                    .child(
+                        tool(cx, "arrange", "Arrange", Command::Arrange(layout::ArrangeMode::Connected), false)
+                            .tooltip(|_, cx| {
+                                cx.new(|_| TooltipHint(format!(
+                                    "Format connected nodes ({}) or the whole visible graph without a selection. {} formats only selected nodes, or downstream from one node.",
+                                    shortcuts::ARRANGE, shortcuts::ARRANGE_SELECTED,
+                                ))).into()
+                            }),
+                    )
             })
             .child(tool(cx, "zoom-out", "−", Command::Zoom(-0.05), false))
             .child(tool(
@@ -1874,6 +1903,7 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.commit_blurred_literal(w, cx);
+        self.refresh_pin_analysis(cx);
         self.prepare_local_usage();
         self.restore_detached(cx);
         let size = w.viewport_size();
@@ -2088,6 +2118,13 @@ impl Render for Editor {
                     cx.notify();
                 }
             }))
+            .on_action(cx.listener(|e, _: &ArrangeGraph, w, cx| {
+                e.dispatch(Command::Arrange(layout::ArrangeMode::Connected), w, cx)
+            }))
+            .on_action(cx.listener(|e, _: &ArrangeSelected, w, cx| {
+                e.dispatch(Command::Arrange(layout::ArrangeMode::Selected), w, cx)
+            }))
+
             .on_action(cx.listener(|e, _: &FrameSelection, w, cx| {
                 if e.canvas_shortcuts_enabled(w) {
                     e.remember_view();
@@ -2147,4 +2184,25 @@ impl Render for Editor {
         }
         root
     }
+}
+
+fn console_input(key: &gpui::Keystroke) -> Option<Vec<u8>> {
+    if key.modifiers.control || key.modifiers.alt || key.modifiers.platform {
+        return None;
+    }
+    let bytes: &[u8] = match key.key.as_str() {
+        "up" => b"\x1b[A",
+        "down" => b"\x1b[B",
+        "right" => b"\x1b[C",
+        "left" => b"\x1b[D",
+        "enter" => b"\r",
+        "backspace" => b"\x7f",
+        "escape" => b"\x1b",
+        _ => key
+            .key_char
+            .as_deref()
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))?
+            .as_bytes(),
+    };
+    Some(bytes.to_vec())
 }

@@ -337,6 +337,12 @@ impl Editor {
                 template.node.clone(),
             ));
         }
+        nodes.push(NodeAction::new(
+            "Collections",
+            "Slice · Contains",
+            "method",
+            Node::call(crate::rust_nodes::standard::slice_contains()),
+        ));
         for plugin in self
             .plugins
             .enabled()

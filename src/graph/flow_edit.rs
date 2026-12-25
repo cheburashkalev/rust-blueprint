@@ -86,9 +86,9 @@ impl Graph {
             "Select a match node"
         );
         let count = node.match_arms.len();
-        if node.result_binding(3).is_some() && matches!(edit, ArmEdit::Add | ArmEdit::Remove(_)) {
+        if node.payload(3).is_some() && matches!(edit, ArmEdit::Add | ArmEdit::Remove(_)) {
             ensure!(!self.links.iter().any(|l| l.from.node == id && l.from.slot > count),
-                "Disconnect Result values before changing the arm count");
+                "Disconnect match values before changing the arm count");
         }
         let shift = match edit {
             ArmEdit::Add => {
@@ -145,6 +145,9 @@ impl Graph {
                 continue;
             }
             let slot = &mut link.from.slot;
+            if *slot > count && node.option_arm().is_some() {
+                continue;
+            }
             match edit {
                 ArmEdit::Add if *slot >= shift => *slot += 1,
                 ArmEdit::Remove(_) if *slot > shift => *slot -= 1,

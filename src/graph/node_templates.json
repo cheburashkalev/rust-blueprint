@@ -1,5 +1,13 @@
 [
   {
+    "group": "Text",
+    "label": "Empty String",
+    "title": "Empty String",
+    "inputs": [],
+    "fragments": ["::std::string::String::new()"],
+    "rust_type": "String"
+  },
+  {
     "group": "Collections",
     "label": "Make Vec",
     "title": "Make Vec",
@@ -159,7 +167,7 @@
   },
   {
     "group": "Collections",
-    "label": "Array",
+    "label": "Make Array",
     "title": "Array",
     "inputs": ["Arg 1", "Arg 2"],
     "fragments": ["[", ", ", "]"],
@@ -182,6 +190,15 @@
     "label": "Index",
     "title": "Index",
     "inputs": ["Collection", "Index"],
+    "fragments": ["(", ")[", "]"]
+  },
+  {
+    "group": "Collections",
+    "label": "Get Element",
+    "title": "Get Element",
+    "inputs": ["Collection", "Index"],
+    "input_types": ["", "usize"],
+    "input_defaults": {"1": "0"},
     "fragments": ["(", ")[", "]"]
   },
   {

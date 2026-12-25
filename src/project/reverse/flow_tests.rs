@@ -27,6 +27,23 @@ fn print(g: &mut Graph, from: NodeId, slot: usize, n: i64) -> Result<NodeId> {
     connect(g, from, slot, id)?;
     Ok(id)
 }
+#[test]
+fn print_debug_round_trip_for_non_display_values() -> Result<()> {
+    let mut graph = Graph::empty();
+    let id = print(&mut graph, NodeId(0), 0, 1)?;
+    let legacy = serde_json::to_string(&graph)?;
+    assert!(!legacy.contains("print_debug"));
+    let mut graph: Graph = serde_json::from_str(&legacy)?;
+    let node = graph.nodes.get_mut(&id).context("print")?;
+    assert!(!node.print_debug);
+    node.print_debug = true;
+    node.set_default(1, Some("(1, 2)".into()))?;
+    let saved = serde_json::from_str(&serde_json::to_string(&graph)?)?;
+    let body = compiler::generate_body(&saved)?;
+    assert_eq!(run(&format!("fn main() {{ {body} }}"))?, ["(1, 2)"]);
+    Ok(())
+}
+
 fn run(source: &str) -> Result<Vec<String>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("main.rs");

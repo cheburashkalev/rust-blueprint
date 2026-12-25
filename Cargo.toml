@@ -45,3 +45,7 @@ expect_used = "deny"
 members = []
 default-members = ["."]
 
+[target."cfg(windows)".dependencies]
+portable-pty = "0.9"
+strip-ansi-escapes = "0.2"
+

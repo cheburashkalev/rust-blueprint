@@ -450,6 +450,10 @@ pub(super) fn catalog(
 }
 
 pub(super) fn swatch(value: &str) -> Div {
+    swatch_with(value, super::super::pin_palette::tone(value, Default::default()).map(|tone| tone.rgb))
+}
+
+pub(super) fn swatch_with(value: &str, tone: Option<u32>) -> Div {
     let signal = match value {
         "bool" => Signal::Bool,
         "char" | "&str" | "String" => Signal::Text,
@@ -464,7 +468,7 @@ pub(super) fn swatch(value: &str) -> Div {
         .h(px(5.))
         .flex_shrink_0()
         .rounded_full()
-        .bg(rgb(super::super::canvas::color(signal)))
+        .bg(rgb(tone.unwrap_or_else(|| super::super::canvas::color(signal))))
 }
 
 #[cfg(test)]

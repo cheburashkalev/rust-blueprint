@@ -17,8 +17,12 @@ pub(super) use comments::enclosed;
 mod sheet;
 #[path = "node_style.rs"]
 mod style;
-use style::{HEADER, ROW, header_color, pin_offset};
-pub(super) use style::{Hint, color, node_size};
+use style::{CollectionCard, HEADER, ROW, header_color};
+pub(super) use style::{Hint, color, node_size, pin_offset, pin_y};
+
+pub(super) fn canvas_literal_size(zoom: f32) -> (f32, f32, f32) {
+    (style::literal_height(zoom), style::literal_font(zoom), (7. * zoom).max(4.))
+}
 #[path = "drag.rs"]
 mod drag;
 #[path = "node_context.rs"]
@@ -239,7 +243,6 @@ mod interaction_tests;
 
 #[derive(Default)]
 struct WireGeometry {
-    inferred: crate::graph::InferredPins,
     wires: Vec<([f32; 2], [f32; 2], u32, FlowSegment)>,
     connected_pins: std::collections::BTreeSet<(bool, Pin)>,
 }
@@ -389,6 +392,7 @@ fn canvas_culling_keeps_visible_nodes_and_crossing_wires() {
 
 #[cfg(test)]
 fn wire_geometry(graph: &crate::graph::Graph, hover: Option<(bool, Pin)>) -> WireGeometry {
+    let inferred = graph.inferred_pins().unwrap_or_default();
     projected_wires(
         graph,
         hover,
@@ -396,6 +400,12 @@ fn wire_geometry(graph: &crate::graph::Graph, hover: Option<(bool, Pin)>) -> Wir
         None,
         None,
         0x52d6a6,
+        &inferred,
+        |pin| {
+            let node = graph.nodes.get(&pin.node)?;
+            super::pin_display::PinView::new(node, pin.slot, true, inferred.label(pin, true))?
+                .tone.map(|tone| tone.rgb)
+        },
     )
 }
 
@@ -406,8 +416,9 @@ fn projected_wires(
     trace_highlights: Option<&std::collections::BTreeSet<(Pin, Pin)>>,
     current_trace_highlights: Option<&std::collections::BTreeSet<(Pin, Pin)>>,
     trace_pulse_color: u32,
+    inferred: &crate::graph::InferredPins,
+    type_tint: impl Fn(Pin) -> Option<u32>,
 ) -> WireGeometry {
-    let inferred = graph.inferred_pins().unwrap_or_default();
     let highlighted = hover
         .map(|pin| style::path_wires(graph, pin))
         .unwrap_or_default();
@@ -424,6 +435,15 @@ fn projected_wires(
                 .pin(link.from.slot, true)
                 .map_or(Signal::Value, |(_, signal)| signal);
             let signal = inferred.signal(link.from, true).unwrap_or(signal);
+            let aggregate = signal != Signal::Flow
+                && (style::collection_builder(from) || inferred.label(link.from, true)
+                    .or_else(|| from.pin_declared_type(link.from.slot, true))
+                    .is_some_and(style::collection_type));
+            let tint = if signal != Signal::Flow {
+                type_tint(link.from)
+            } else { None }.unwrap_or_else(|| {
+                if aggregate { style::COLLECTION_TINT } else { color(signal) }
+            });
             let Some((mut a, end)) = view.endpoints(
                 *link,
                 pin_offset(from, link.from.slot, true),
@@ -453,7 +473,7 @@ fn projected_wires(
                     } else if traced {
                         0x52d6a6
                     } else {
-                        color(signal)
+                        tint
                     },
                     if !current_trace {
                         FlowSegment::Idle
@@ -467,11 +487,7 @@ fn projected_wires(
             }
         }
     }
-    WireGeometry {
-        inferred,
-        wires,
-        connected_pins,
-    }
+    WireGeometry { wires, connected_pins }
 }
 
 fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &mut gpui::Window) {
@@ -502,6 +518,45 @@ fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &mut gpu
 }
 
 impl Editor {
+    pub(super) fn arrange_canvas(&mut self, mode: super::layout::ArrangeMode) {
+        if !self.has_canvas() {
+            return;
+        }
+        if self.selected_fold().is_some() {
+            self.status = "Open the group to arrange its nodes".into();
+            return;
+        }
+        let view = folds::View::new(&self.graph, self.canvas_state.scope);
+        let visible = self
+            .graph
+            .nodes
+            .keys()
+            .copied()
+            .filter(|&id| view.visible(id))
+            .collect();
+        let (selection, mode) = if let Some(frame) = self.selected_frame() {
+            let (members, _) = comments::enclosed(&self.graph, frame);
+            if members.len() < 2 {
+                return;
+            }
+            (members, super::layout::ArrangeMode::Selected)
+        } else {
+            (
+                self.canvas_state.selection.iter().copied().chain(self.selected).collect(),
+                mode,
+            )
+        };
+        if super::layout::arrange_scoped(
+            &mut self.graph,
+            &visible,
+            &selection,
+            mode,
+            view.arrange_obstacles(),
+        ) {
+            self.record_change("Arrange nodes", Vec::new());
+        }
+    }
+
     fn begin_right_press(&mut self, origin: Point<Pixels>, target: RightTarget) {
         self.canvas_state.symbol_drop = None;
         self.canvas_state.insertion = None;
@@ -827,8 +882,9 @@ impl Editor {
                     .filter(|function| function.id == *function_id)
                     .map(|_| *node)
             });
+        let inferred = self.graph_pin_types();
+        let pin_views = super::pin_display::PinViews::new(self, &inferred);
         let WireGeometry {
-            inferred,
             mut wires,
             connected_pins,
         } = projected_wires(
@@ -838,6 +894,8 @@ impl Editor {
             Some(&trace_highlights.executed),
             Some(&trace_highlights.current),
             trace_pulse_color,
+            &inferred,
+            |pin| pin_views.get(pin, true)?.tone.map(|tone| tone.rgb),
         );
         if let Some(plan) = &self.canvas_state.insertion
             && self.canvas_state.drag.is_some()
@@ -1080,6 +1138,13 @@ impl Editor {
                         .filter(|(id, _)| view.visible(**id))
                         .find_map(|(&id, node)| {
                             style::pin_at(node, world)
+                                .filter(|&(output, slot)| {
+                                    output || !style::wide_literal_pin(node, slot)
+                                        || this.canvas_state.connecting.is_some()
+                                        || this.canvas_state.connecting_input.is_some()
+                                        || this.canvas_state.moving_wire.is_some()
+                                        || world[0] - node.position[0] <= style::BORDER + style::PIN_BOX
+                                })
                                 .map(|(output, slot)| (output, Pin { node: id, slot }))
                         })
                         .or_else(|| view.port_at(world))
@@ -1206,7 +1271,7 @@ impl Editor {
                     cx.notify();
                 }),
             )
-            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| {
                 if this.canvas_state.comments.drag.is_some()
                     || this.canvas_state.point_drag.is_some()
                     || this.canvas_state.drag.is_some()
@@ -1215,6 +1280,10 @@ impl Editor {
                     return;
                 }
                 let delta = event.delta.pixel_delta(px(24.));
+                if this.has_inline_literal() {
+                    this.finish_literal(cx);
+                    window.focus(&this.focus, cx);
+                }
                 if !event.modifiers.shift {
                     let anchor = this.canvas_position(event.position);
                     let old = this.zoom;
@@ -1323,7 +1392,7 @@ impl Editor {
             );
         surface = self.comment_layer(surface, cx);
         surface = self.route_handles(surface, cx);
-        surface = self.fold_layer(surface, &view, cx);
+        surface = self.fold_layer(surface, &view, &pin_views, cx);
         // An overlapping data node must not cover the paused node's ports.
         let stopped = debug_stopped_node.and_then(|id| self.graph.nodes.get_key_value(&id));
         let mut pin_preview = None;
@@ -1342,6 +1411,10 @@ impl Editor {
                 continue;
             }
             let title = style::title(node);
+            let form = style::collection_card(node);
+            let get = form == Some(CollectionCard::Get);
+            let builder = style::collection_builder(node);
+            let row_h = style::row_height(node);
             let title_hint = node
                 .function
                 .as_ref()
@@ -1424,7 +1497,7 @@ impl Editor {
                         cx.notify();
                     }),
                 )
-                .child(
+                .when(!get, |card| card.child(
                     div()
                         .id("card-title")
                         .tooltip(move |_, cx| cx.new(|_| style::Hint(title_hint.clone())).into())
@@ -1437,6 +1510,12 @@ impl Editor {
                         .bg(rgb(header_color(node)))
                         .text_size(px((style::FONT * zoom).max(9.).min(HEADER * zoom * 0.75)))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .when(builder, |d| {
+                            let tint = pin_views.get(Pin { node: id, slot: 0 }, true)
+                                .and_then(|p| p.tone)
+                                .map_or(style::COLLECTION_TINT, |tone| tone.rgb);
+                            d.child(div().mr_1().text_color(rgb(tint)).child("▦"))
+                        })
                         .child(div().flex_1().min_w_0().truncate().child(title))
                         .when_some(evaluation.filter(|_| detailed), |header, mode| {
                             header.child(
@@ -1457,39 +1536,34 @@ impl Editor {
                                     .child(mode.badge()),
                             )
                         }),
-                );
-            let mut pins = div().flex().bg(rgb(style::BODY));
+                ));
+            let mut pins = div().flex().justify_between().bg(rgb(style::BODY));
             for output in [false, true] {
-                let mut column = div().w(px((width * 0.5 - style::BORDER) * zoom));
+                let column_width = style::column_width(node, output);
+                let mut column = div().w(px(column_width * zoom))
+                    .pt(px(style::output_gap(node, output) * zoom));
                 for slot in 0..node.pin_count(output) {
-                    let Some((label, signal)) = node.pin(slot, output) else {
+                    let pin = Pin { node: id, slot };
+                    let Some(view) = pin_views.get(pin, output) else {
                         continue;
                     };
-                    let pin = Pin { node: id, slot };
-                    let signal = inferred.signal(pin, output).unwrap_or(signal);
+                    let signal = inferred.signal(pin, output).unwrap_or(view.signal);
                     let watch = self.graph_watch_for_pin(pin, output);
                     let watched = watch.is_some();
                     let focused_watch = self.selected == Some(id)
                         && watch
                             .is_some_and(|watch| self.canvas_state.focused_watch == Some(watch.id));
-                    let tint = color(signal);
+                    let aggregate = (builder && output) || (get && !output && slot == 0)
+                        || view.tone.is_some_and(|tone| tone.collection)
+                        || style::collection_type(view.type_text());
+                    let previous_tint = if aggregate { style::COLLECTION_TINT } else { color(signal) };
+                    let tint = view.tone.map_or(previous_tint, |tone| tone.rgb);
                     let connected = connected_pins.contains(&(output, pin));
-                    // Show the concrete resolved type for typed pins instead of
-                    // the abstract name/category, so `self` reads `&NewStruct<'a>`.
-                    let display = if signal == Signal::Flow {
-                        label.to_owned()
+                    let hint = view.tooltip();
+                    let glyph = if aggregate {
+                        if connected { "▦" } else { "▥" }
                     } else {
-                        inferred
-                            .label(pin, output)
-                            .map(str::to_owned)
-                            .or_else(|| self.pin_display_type(node, slot, output))
-                            .unwrap_or_else(|| label.to_owned())
-                    };
-                    let glyph = style::glyph(signal, &display, connected);
-                    let hint = if label == display {
-                        display.clone()
-                    } else {
-                        format!("{label} · {display}")
+                        style::glyph(signal, view.type_text(), connected)
                     };
                     // Render from the current snapshot, including late DAP replies.
                     let live_hint = !wiring
@@ -1511,77 +1585,97 @@ impl Editor {
                             output,
                         ));
                     }
+                    let wide_pin = !output && style::wide_literal_pin(node, slot);
+                    let literal = if !output && !connected && !wiring
+                        && zoom >= if wide_pin { style::COLLECTION_FIELD_ZOOM } else { 0.85 }
+                    {
+                        self.literal_kind_with_type(pin, inferred.label(pin, false))
+                    } else {
+                        None
+                    };
+                    let wide_field = wide_pin && literal.is_some();
+                    let pin_hint = hint.clone();
                     let icon = div()
+                        .id("pin-glyph")
+                        .when(wide_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
+                            d.tooltip(move |_, cx| cx.new(|_| style::Hint(pin_hint.clone())).into())
+                        })
                         .w(px(style::PIN_BOX * zoom))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
                         .items_center()
                         .relative()
-                        .h(px(ROW * zoom))
+                        .h(px(row_h * zoom))
+                        .when(view.tone.is_some(), |icon| icon.text_color(rgb(tint)))
                         .child(glyph)
                         .when(watched, |icon| icon.child(watch_marker(zoom)));
-                    let literal = if !output && !connected && !wiring && detailed && zoom >= 0.85 {
-                        self.literal_kind(pin)
+                    let active = (self.canvas_state.connecting == Some(pin) && output)
+                        || (self.canvas_state.connecting_input == Some(pin) && !output);
+                    let highlight = active || self.canvas_state.hovered_pin == Some((output, pin));
+                    let type_tint = view.tone.map(|tone| {
+                        if self.problem.pin == Some((output, pin)) {
+                            0xffdfd4
+                        } else {
+                            tone.label_rgb(highlight || focused_watch)
+                        }
+                    });
+                    let (display, caption, main_label_tint) = if builder {
+                        let name = if !output {
+                            format!("[{slot}]")
+                        } else if form == Some(CollectionCard::MakeArray) {
+                            "Array".into()
+                        } else {
+                            "Vec".into()
+                        };
+                        (name, view.data_type().map(str::to_owned), None)
+                    } else if get {
+                        (String::new(), None, None)
                     } else {
-                        None
-                    };
-                    let display = if literal.is_some() {
-                        label.to_owned()
-                    } else {
-                        display
-                    };
-                    let caption = if label == display {
-                        format!("{signal:?}")
-                    } else {
-                        label.to_owned()
+                        let (label, tint) = view.main_canvas_label(literal.is_some(), type_tint);
+                        (label.to_owned(), view.caption().map(str::to_owned), tint)
                     };
                     let text = div()
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .flex()
-                        .flex_col()
+                        .when(wide_field, |d| d.items_center().gap(px(5. * zoom)).pr(px(7. * zoom)))
+                        .when(!wide_field, |d| d.flex_col())
                         .when(output, |d| d.items_end())
-                        .when(detailed || signal == Signal::Flow, |d| {
-                            d.child(div().max_w_full().truncate().child(display))
+                        .when((detailed || signal == Signal::Flow || wide_field) && !display.is_empty(), |d| {
+                            d.child(div().max_w_full().truncate()
+                                .when_some(main_label_tint, |d, tint| d.text_color(rgb(tint)))
+                                .child(display))
                         })
-                        .when(
-                            detailed
-                                && signal != Signal::Flow
-                                && literal.is_none()
-                                && !caption.eq_ignore_ascii_case(&hint),
-                            |d| {
+                        .when_some(
+                            caption.filter(|_| detailed && literal.is_none()),
+                            |d, caption| {
                                 d.child(
                                     div()
                                         .max_w_full()
                                         .truncate()
                                         .text_size(px(style::CAPTION * zoom))
-                                        .text_color(rgb(style::MUTED))
+                                        .text_color(rgb(type_tint.filter(|_| builder).unwrap_or(style::MUTED)))
                                         .child(caption),
                                 )
                             },
                         )
-                        .when_some(literal, |d, kind| d.child(self.literal_chip(pin, kind, cx)));
-                    let active = (self.canvas_state.connecting == Some(pin) && output)
-                        || (self.canvas_state.connecting_input == Some(pin) && !output);
+                        .when_some(literal, |d, kind| d.child(self.literal_chip(pin, kind, wide_field, cx)));
                     column = column.child(
                         div()
                             .id((if output { "pin-out" } else { "pin-in" }, slot))
-                            .when(self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
+                            .when(!wide_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
                                 d.tooltip(move |_, cx| cx.new(|_| style::Hint(hint.clone())).into())
                             })
-                            .h(px(ROW * zoom))
+                            .h(px(row_h * zoom))
                             .flex()
                             .items_center()
                             .when(output, |row| row.justify_end())
                             .overflow_hidden()
-                            .text_color(rgb(tint))
+                            .text_color(rgb(previous_tint))
                             .cursor(CursorStyle::Crosshair)
-                            .when(
-                                active || self.canvas_state.hovered_pin == Some((output, pin)),
-                                |row| row.bg(rgb(style::HIGHLIGHT)),
-                            )
+                            .when(highlight, |row| row.bg(rgb(style::HIGHLIGHT)))
                             .when(focused_watch, |row| row.bg(rgb(0x594520)).rounded_sm())
                             .when(self.problem.pin == Some((output, pin)), |row| {
                                 row.bg(rgb(0x75383e)).text_color(rgb(0xffdfd4))
@@ -1650,14 +1744,79 @@ impl Editor {
                                     cx.notify();
                                 }),
                             )
-                            .children(if output { [text, icon] } else { [icon, text] }),
+                            .children(if output {
+                                [text.into_any_element(), icon.into_any_element()]
+                            } else {
+                                [icon.into_any_element(), text.into_any_element()]
+                            }),
                     );
                 }
                 pins = pins.child(column);
             }
             card = card.child(pins);
+            if get {
+                card = card.child(
+                    div()
+                        .id("compact-get-title")
+                        .absolute()
+                        .left(px(95. * zoom))
+                        .top(px(14. * zoom))
+                        .w(px(49. * zoom))
+                        .h(px(36. * zoom))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .bg(rgb(0x2a392e))
+                        .text_color(rgb(style::COLLECTION_TINT))
+                        .text_size(px(17. * zoom))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .tooltip(|_, cx| cx.new(|_| Hint("Get Element · zero-based Rust indexing. Out of bounds panics.".into())).into())
+                        .child("GET"),
+                );
+            }
+            if builder {
+                card = card.child(
+                    div()
+                        .h(px(style::ADD_PIN_HEIGHT * zoom))
+                        .px(px(7. * zoom))
+                        .bg(rgb(style::BODY))
+                        .flex()
+                        .justify_end()
+                        .items_center()
+                        .child(
+                            div()
+                                .id("add-collection-pin")
+                                .px(px(5. * zoom))
+                                .py(px(2. * zoom))
+                                .rounded_sm()
+                                .bg(rgb(0x2e3930))
+                                .hover(|d| d.bg(rgb(0x405746)))
+                                .text_color(rgb(0xe2efdc))
+                                .text_size(px(11. * zoom))
+                                .cursor_pointer()
+                                .child("Add pin  ⊕")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.finish_literal(cx);
+                                        window.focus(&this.focus, cx);
+                                        this.selected = Some(id);
+                                        this.canvas_state.selection.clear();
+                                        if let Err(e) = this.edit_node_arguments(id, crate::graph::ArgumentEdit::Add) {
+                                            this.set_status(e.to_string());
+                                        }
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        ),
+                );
+            }
             if let Some(issue) = self.node_issues.get(&id) {
                 let message = issue.clone();
+                let tint = if issue.starts_with("Warning:") { 0xf4c775 } else { style::ISSUE };
                 let badge = (20. * zoom).max(14.).min(HEADER * zoom * 0.85);
                 card = card.child(
                     div()
@@ -1667,12 +1826,12 @@ impl Editor {
                         .items_center()
                         .justify_center()
                         .rounded(px(badge * 0.5))
-                        .bg(rgb(style::ISSUE))
+                        .bg(rgb(tint))
                         .text_color(rgb(style::BODY))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_size(px(badge * 0.7))
                         .absolute()
-                        .top(px(((HEADER + 2. * style::BORDER) * zoom - badge) * 0.5))
+                        .top(px(if get { 2. * zoom } else { ((HEADER + 2. * style::BORDER) * zoom - badge) * 0.5 }))
                         .right(px(6. * zoom))
                         .w(px(badge))
                         .h(px(badge))
@@ -1706,6 +1865,8 @@ impl Editor {
                                 && connected_pins.contains(&(false, Pin { node: id, slot: 1 }))
                             {
                                 format!("{} arms · wired input", node.match_arms.len())
+                            } else if node.kind == Kind::Text {
+                                node.value.replace('\n', " ↵ ")
                             } else {
                                 node.value.clone()
                             };

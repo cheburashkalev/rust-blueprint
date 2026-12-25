@@ -155,7 +155,12 @@ impl Editor {
             stamp,
         );
         let hits = if self.has_canvas() || !loc.name.is_empty() {
-            index::graph_hits(&self.graph, loc)
+            let inferred = self.graph_pin_types();
+            let views = super::pin_display::PinViews::new(self, &inferred);
+            index::graph_hits_with(&self.graph, loc, |pin, output| {
+                views.get(pin, output)
+                    .map(|view| (view.compact(), view.data_type().map(str::to_owned)))
+            })
         } else {
             Vec::new()
         };

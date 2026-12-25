@@ -461,7 +461,10 @@ impl Editor {
                 );
             }
             if let Some(ty) = &input.ty {
-                inputs.row("Type", self.type_choices(ty.clone(), None, cx));
+                let nominal = self.entry_parameter_nominal(input.name.read(cx).value());
+                inputs.row("Type", self.signature_parameter_type(
+                    ty.clone(), function.module_path(), nominal, cx,
+                ));
             }
         }
         if !entrypoint {

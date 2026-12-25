@@ -50,14 +50,14 @@ fn bp112_boundary_keeps_fanout_and_routes_without_synthetic_links() -> Result<()
     assert_eq!(inner.cards.len(), 2);
     assert!(root.endpoints(inside, [0.; 2], [0.; 2]).is_none());
     assert!(inner.direct(inside));
-    let wires = projected_wires(&g, None, &root, None, None, 0).wires;
+    let wires = projected_wires(&g, None, &root, None, None, 0, &g.inferred_pins()?, |_| None).wires;
     assert_eq!(wires.len(), 4);
     let start = root.ends[&(1, true, out)];
     assert_eq!(root.port_at(start), Some((true, out)));
     assert_eq!(root.port_point(true, out), Some(start));
     assert_eq!(inner.port_at(inner.ends[&(1, false, out)]), None);
     assert_eq!(wires.iter().filter(|w| w.0 == start).count(), 2);
-    assert_eq!(projected_wires(&g, None, &inner, None, None, 0).wires.len(), 5);
+    assert_eq!(projected_wires(&g, None, &inner, None, None, 0, &g.inferred_pins()?, |_| None).wires.len(), 5);
     g.folds.clear();
     assert_eq!(g, before);
     Ok(())

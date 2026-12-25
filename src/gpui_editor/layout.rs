@@ -1,41 +1,16 @@
 use super::canvas::node_size;
-use crate::graph::{Graph, NodeId};
-use std::collections::{BTreeMap, VecDeque};
+use crate::graph::Graph;
 
-pub(super) fn arrange(graph: &mut Graph) {
-    let mut incoming: BTreeMap<NodeId, usize> = graph.nodes.keys().map(|&id| (id, 0)).collect();
-    for link in &graph.links {
-        if let Some(count) = incoming.get_mut(&link.to.node) {
-            *count += 1;
-        }
-    }
-    let mut ready: VecDeque<_> = incoming
-        .iter()
-        .filter_map(|(&id, &count)| (count == 0).then_some(id))
-        .collect();
-    let mut depth = BTreeMap::new();
-    while let Some(id) = ready.pop_front() {
-        let next_depth = depth.get(&id).copied().unwrap_or(0_u16).saturating_add(1);
-        for link in graph.links.iter().filter(|link| link.from.node == id) {
-            depth
-                .entry(link.to.node)
-                .and_modify(|level: &mut u16| *level = (*level).max(next_depth))
-                .or_insert(next_depth);
-            if let Some(count) = incoming.get_mut(&link.to.node) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    ready.push_back(link.to.node);
-                }
-            }
-        }
-    }
-    let mut rows = BTreeMap::new();
-    for (id, node) in &mut graph.nodes {
-        let column = depth.get(id).copied().unwrap_or(0);
-        let y = rows.entry(column).or_insert(40.);
-        node.position = [40. + f32::from(column) * 300., *y];
-        *y += node_size(node)[1] + 40.;
-    }
+#[path = "arrange.rs"]
+mod formatter;
+pub(super) use formatter::{Mode as ArrangeMode, format as arrange_scoped};
+
+#[cfg(test)]
+use crate::graph::NodeId;
+#[cfg(test)]
+fn arrange(graph: &mut Graph) {
+    let visible = graph.nodes.keys().copied().collect();
+    arrange_scoped(graph, &visible, &Default::default(), ArrangeMode::Connected, []);
 }
 
 pub(super) fn fit(graph: &Graph, available: [f32; 2]) -> ([f32; 2], f32) {

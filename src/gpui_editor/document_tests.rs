@@ -3,6 +3,14 @@ use super::*;
 use crate::graph::{Kind, Node};
 
 #[test]
+fn migrate_return_parentheses_without_touching_comments() {
+    let new = "    return (x) + (y);\n";
+    assert!(super::return_parens_only("    return ((x) + (y));\n", new));
+    assert!(!super::return_parens_only("    return ((x) + (y)); // keep\n", new));
+    assert!(!super::return_parens_only("    return ((x) - (y));\n", new));
+}
+
+#[test]
 fn bp00_examples_reopen_every_saved_function_and_preserve_source() -> Result<()> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bp00");
     for relative in [
@@ -421,5 +429,52 @@ fn rename_preserves_layout_and_unconnected_cards_in_a_saved_canvas() -> Result<(
     assert!(
         matches!(&after.nodes[&local].local_binding, Some(LocalBinding::Named { name, .. }) if name == "quantity")
     );
+    Ok(())
+}
+
+#[test]
+fn multiline_text_and_added_tuple_argument_compile_and_reopen() -> Result<()> {
+    use crate::graph::{ArgumentEdit, Link, Pin};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("main.rs");
+    fs::write(&path, "fn main() { println!(\"{:?}\", (1_i64, 2_i64)); }\n")?;
+    let mut doc = Document::open(&path)?;
+    let mut graph = doc.select_graph(0)?;
+    let tuple = *graph.nodes.iter().find(|(_, node)| {
+        node.syntax.as_ref().is_some_and(|syntax| syntax.title == "Tuple")
+    }).context("Tuple not imported")?.0;
+    let shape = |graph: &Graph| graph.nodes[&tuple].syntax.as_ref().unwrap().inputs.len();
+    assert_eq!(shape(&graph), 2);
+    graph.edit_arguments(tuple, ArgumentEdit::Add)?;
+    assert_eq!(shape(&graph), 3);
+
+    let values = ["\nfirst\n\nquote \" and 🦀\n", ""];
+    for value in values {
+        let existing = graph.links.iter().find_map(|link| {
+            (link.to.node == tuple && link.to.slot == 2).then_some(link.from.node)
+        });
+        let text = if let Some(id) = existing {
+            id
+        } else {
+            let text = graph.add(Kind::Text, [480., 130.])?;
+            graph.connect(Link { from: Pin { node: text, slot: 0 }, to: Pin { node: tuple, slot: 2 } })?;
+            text
+        };
+        graph.nodes.get_mut(&text).context("text node")?.value = value.to_owned();
+        doc.save_graph(0, &graph)?;
+        let reopened = Document::open(&path)?;
+        let after = reopened.select_graph(0)?;
+        assert_eq!(after.nodes[&text].value, value);
+        assert_eq!(shape(&after), 3);
+        assert!(reopened.source.contains(&format!("{value:?}")), "{}", reopened.source);
+        let build = std::process::Command::new("rustc")
+            .args(["--edition=2024", "--crate-name=blueprint_text", "--emit=metadata"])
+            .arg(&path)
+            .arg("--out-dir")
+            .arg(dir.path())
+            .output()?;
+        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    }
     Ok(())
 }

@@ -191,6 +191,7 @@ impl<'a> Builder<'a> {
         (value, semicolon): (&syn::ExprMatch, bool),
     ) -> Result<Pin> {
         let next = self.with_value(flow, depth, (Kind::RustMatch(semicolon), "", &value.expr))?;
+        self.record(value.match_token.span.byte_range(), next);
         for (index, arm) in value.arms.iter().enumerate() {
             let pattern = self
                 .slice(
@@ -274,6 +275,12 @@ impl<'a> Builder<'a> {
         } else {
             self.add(flow, depth, Kind::Loop(kind, semicolon), "", 0)?
         };
+        if matches!(self.graph.nodes[&next.node].kind, Kind::Loop(LoopKind::For, _))
+            && let Expr::ForLoop(loop_) = expression
+            && let syn::Pat::Ident(binding) = &*loop_.pat
+        {
+            self.record(binding.ident.span().byte_range(), next);
+        }
         if let Some(label) = label {
             self.graph
                 .nodes

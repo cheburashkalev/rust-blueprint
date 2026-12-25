@@ -201,7 +201,9 @@ impl Connection {
                 .get(lines[line]..*offset)
                 .context("Invalid analyzer position")?;
             let mut params = params.clone();
-            params["position"] = json!({"line":line,"character":prefix.encode_utf16().count()});
+            if params.get("position").is_none() {
+                params["position"] = json!({"line":line,"character":prefix.encode_utf16().count()});
+            }
             params["textDocument"] = json!({"uri":file.as_str()});
             self.process
                 .send(json!({"id":self.next_id,"method":method,"params":params}))?;

@@ -19,7 +19,11 @@ enum Term {
 }
 
 fn names(node: &Node) -> Option<BTreeSet<String>> {
-    let signature = &node.function.as_ref()?.docs.signature;
+    let function = node.function.as_ref()?;
+    if function.generic_receiver().is_some() {
+        return Some(BTreeSet::from(["T".to_owned()]));
+    }
+    let signature = &function.docs.signature;
     if signature.is_empty() {
         return None;
     }
@@ -203,9 +207,31 @@ fn unify(left: &Term, right: &Term, bindings: &mut Bindings) -> Result<()> {
     Ok(())
 }
 
+fn dereference_term(mut term: Term) -> Term {
+    while let Term::Reference(_, inner) = term {
+        term = *inner;
+    }
+    term
+}
+
+fn slice_receiver_term(term: Term) -> Term {
+    match term {
+        Term::Reference(_, inner) => slice_receiver_term(*inner),
+        Term::Named(name, args) if super::types::is_vec_owner(&name) && !args.is_empty() => {
+            let mut args = args.into_iter();
+            match args.next() {
+                Some(element) => Term::Sequence(Box::new(element), None),
+                None => Term::Named(name, Vec::new()),
+            }
+        }
+        Term::Sequence(element, _) => Term::Sequence(element, None),
+        other => other,
+    }
+}
+
 #[derive(Default)]
 pub struct InferredPins {
-    labels: BTreeMap<(Pin, bool), String>,
+    pub(super) labels: BTreeMap<(Pin, bool), String>,
     unresolved: BTreeSet<(Pin, bool)>,
 }
 
@@ -226,12 +252,25 @@ impl Graph {
         self.infer_links(&self.links, None)
     }
 
+    pub fn inferred_pins_with(&self, semantic: &BTreeMap<Pin, String>) -> Result<InferredPins> {
+        self.infer_links_with(&self.links, None, semantic)
+    }
+
     pub(super) fn infer_links(
         &self,
         links: &[Link],
         hint: Option<(Pin, &str)>,
     ) -> Result<InferredPins> {
-        let indexed = self.index_labels(links, hint)?;
+        self.infer_links_with(links, hint, &BTreeMap::new())
+    }
+
+    fn infer_links_with(
+        &self,
+        links: &[Link],
+        hint: Option<(Pin, &str)>,
+        semantic: &BTreeMap<Pin, String>,
+    ) -> Result<InferredPins> {
+        let indexed = self.index_labels(links, hint, |pin| semantic.get(&pin).map(String::as_str))?;
         let mut terms = BTreeMap::new();
         for (&id, node) in &self.nodes {
             if node.kind == super::Kind::Select {
@@ -252,7 +291,14 @@ impl Graph {
                 .parameters
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (false, node.kind.inputs().len() + i, p.rust_type.as_str()))
+                .map(|(i, p)| {
+                    let ty = if p.name == "self" {
+                        f.generic_receiver().unwrap_or(p.rust_type.as_str())
+                    } else {
+                        p.rust_type.as_str()
+                    };
+                    (false, node.kind.inputs().len() + i, ty)
+                })
                 .chain(std::iter::once((
                     true,
                     usize::from(node.kind == super::Kind::RustCallExec),
@@ -318,6 +364,7 @@ impl Graph {
                     .get(&link.from)
                     .map(String::as_str)
                     .or_else(|| hint.filter(|(pin, _)| *pin == link.from).map(|(_, s)| s))
+                    .or_else(|| semantic.get(&link.from).map(String::as_str))
                     .or_else(|| o.declared_type());
                 if let Some(t) = ty
                     .or_else(|| {
@@ -336,6 +383,15 @@ impl Graph {
                     Term::Variable((link.from.node, format!("?{}", link.from.slot)))
                 }
             };
+            let receiver = target.function.as_ref()
+                .filter(|_| link.to.slot == target.kind.inputs().len())
+                .and_then(|f| f.generic_receiver());
+            let left = match receiver {
+                Some("[T]") => slice_receiver_term(left.resolved(&bindings, &mut 4096)?),
+                // Rust automatically dereferences a reference at the call site.
+                Some(_) => dereference_term(left.resolved(&bindings, &mut 4096)?),
+                None => left,
+            };
             unify(&left, &right, &mut bindings)?;
         }
         let mut result = InferredPins::default();
@@ -351,9 +407,116 @@ impl Graph {
         result
             .labels
             .extend(indexed.into_iter().map(|(pin, ty)| ((pin, true), ty)));
+        for (&pin, ty) in semantic {
+            result.labels.entry((pin, true)).or_insert_with(|| ty.clone());
+        }
+        // The live pattern binding takes precedence. Offline, only explicitly
+        // qualified standard enum types can provide a structural fallback:
+        // a locally named Result/Option alias can map its parameters arbitrarily.
+        for link in links.iter().filter(|link| link.to.slot == 1) {
+            let Some(node) = self.nodes.get(&link.to.node) else { continue };
+            if node.payload(3).is_none() {
+                continue;
+            }
+            let Some(source) = self.nodes.get(&link.from.node) else { continue };
+            let output = OutputType::from_node(source, link.from.slot);
+            let Some(raw) = result.label(link.from, true)
+                .or_else(|| output.as_ref()?.declared_type()) else { continue };
+            let Ok(Type::Path(path)) = syn::parse_str(raw) else { continue };
+            let Some(segment) = path.path.segments.last() else { continue };
+            let expected = if node.option_arm().is_some() { "Option" } else { "Result" };
+            if path.qself.is_some() || path.path.leading_colon.is_none() {
+                continue;
+            }
+            let module = if expected == "Option" { "option" } else { "result" };
+            let path: Vec<_> = path.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            if path.len() != 3 || !matches!(path[0].as_str(), "std" | "core")
+                || path[1] != module || path[2] != expected
+            {
+                continue;
+            }
+            let PathArguments::AngleBracketed(args) = &segment.arguments else { continue };
+            for slot in [3, 4] {
+                let Some((name, _)) = node.payload(slot) else { continue };
+                let index = usize::from(name == "error");
+                if let Some(GenericArgument::Type(ty)) = args.args.iter().nth(index) {
+                    let pin = Pin { node: link.to.node, slot };
+                    result.labels.entry((pin, true)).or_insert_with(|| ty.to_token_stream().to_string());
+                }
+            }
+        }
+        self.infer_collections(links, semantic, &mut result);
+        // Collection builders only gain a concrete output type after their items are inferred.
+        let index = self.index_labels(links, hint, |pin| result.label(pin, true))?;
+        for (pin, ty) in index {
+            result.labels.entry((pin, true)).or_insert(ty);
+        }
         Ok(result)
     }
 }
 #[cfg(test)]
 #[path = "inference_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod slice_membership_tests {
+    use super::*;
+    use anyhow::Context;
+
+    fn typed(graph: &mut Graph, expression: &str, ty: &str) -> Result<Pin> {
+        let mut node = Node::new(super::super::Kind::RustSyntax);
+        node.syntax = Some(super::super::RustSyntax {
+            title: "Fixture expression".into(),
+            rust_type: Some(ty.into()),
+            fragments: vec![expression.into()],
+            inputs: Vec::new(),
+            input_types: Vec::new(),
+            variadic: None,
+        });
+        Ok(Pin { node: graph.place(node, [0., 0.])?, slot: 0 })
+    }
+
+    #[test]
+    fn slice_contains_autoderef_binds_the_element_for_wires_and_compiles() -> Result<()> {
+        use super::super::Kind;
+        let mut graph = Graph::demo();
+        let mut method = Node::call(crate::rust_nodes::standard::slice_contains());
+        method.kind = Kind::RustCall;
+        for ty in ["Vec<i64>", "&std::vec::Vec<i64>", "&[i64]", "[i64; 2]"] {
+            assert_eq!(OutputType::resolved(ty).context("receiver")?.input_on(&method), Some((0, "self")));
+        }
+        for ty in ["other::Vec<i64>", "String", "std::collections::VecDeque<i64>"] {
+            assert_eq!(OutputType::resolved(ty).context("receiver")?.input_on(&method), None);
+        }
+        let source = typed(&mut graph, "vec![1_i64, 2]", "Vec<i64>")?;
+        let correct = typed(&mut graph, "&2_i64", "&i64")?;
+        let wrong = typed(&mut graph, "&2_u8", "&u8")?;
+        let method = graph.place(method, [0., 0.])?;
+        graph.connect(Link { from: source, to: Pin { node: method, slot: 0 } })?;
+        assert_eq!(graph.inferred_pins()?.label(Pin { node: method, slot: 1 }, false), Some("&i64"));
+        assert!(graph.connect(Link { from: wrong, to: Pin { node: method, slot: 1 } }).is_err());
+        graph.connect(Link { from: correct, to: Pin { node: method, slot: 1 } })?;
+        graph.connect(Link { from: Pin { node: method, slot: 0 }, to: Pin { node: NodeId(4), slot: 1 } })?;
+        let vector_slice = crate::rust_nodes::RustFunction::from_signature(
+            "std::vec::Vec::as_slice".to_owned(),
+            &syn::parse_quote!(fn as_slice(&self) -> &[T]),
+        ).context("as_slice signature")?;
+        let mut slice = Node::call(vector_slice);
+        slice.kind = Kind::RustCall;
+        let slice = graph.place(slice, [0., 0.])?;
+        graph.connect(Link { from: source, to: Pin { node: slice, slot: 0 } })?;
+        graph.connect(Link { from: Pin { node: slice, slot: 0 }, to: Pin { node: method, slot: 0 } })?;
+        assert_eq!(graph.inferred_pins()?.label(Pin { node: slice, slot: 0 }, true), Some("&[i64]"));
+        let source = crate::compiler::generate(&graph)?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("main.rs");
+        let exe = dir.path().join(if cfg!(windows) { "test.exe" } else { "test" });
+        std::fs::write(&path, &source)?;
+        let build = std::process::Command::new("rustc").arg(&path).arg("-o").arg(&exe).output()?;
+        assert!(build.status.success(), "{source}\n{}", String::from_utf8_lossy(&build.stderr));
+        let result = std::process::Command::new(exe).output()?;
+        assert!(result.status.success());
+        assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "true");
+        Ok(())
+    }
+}

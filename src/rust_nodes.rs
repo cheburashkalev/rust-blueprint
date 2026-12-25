@@ -85,6 +85,22 @@ impl RustFunction {
         })
     }
 
+    pub fn receiver_owner(&self) -> Option<&str> {
+        self.generic_receiver()
+            .or_else(|| self.path.rsplit_once("::").map(|(owner, _)| owner))
+    }
+
+    /// These documented APIs use the implementation's T in both the receiver
+    /// and the pin signatures. Rustdoc doesn't include impl parameters in the
+    /// function declaration of an inherent method.
+    pub fn generic_receiver(&self) -> Option<&'static str> {
+        match self.path.as_str() {
+            "std::primitive::slice::contains" => Some("[T]"),
+            "std::vec::Vec::as_slice" | "std::vec::Vec::as_mut_slice" => Some("std::vec::Vec<T>"),
+            _ => None,
+        }
+    }
+
     pub fn has_result(&self) -> bool {
         !matches!(self.returns.trim(), "" | "()" | "!")
     }

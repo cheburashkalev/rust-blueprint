@@ -18,6 +18,44 @@ fn link(from: NodeId, to: NodeId, slot: usize) -> Link {
 }
 
 #[test]
+fn option_payload_survives_arm_reordering() -> Result<()> {
+    let mut g = Graph::empty();
+    let source = add(&mut g, "fn key() -> ::std::option::Option<KeyEvent>")?;
+    let template = crate::graph::NODE_TEMPLATES.as_ref().context("templates")?
+        .iter().find(|t| t.label == "Match Option").context("option")?;
+    let id = g.place(template.node.clone(), [0., 0.])?;
+    g.connect(link(source, id, 1))?;
+    let print = g.add(crate::graph::Kind::Print, [0., 0.])?;
+    g.connect(Link { from: pin(id, 3), to: pin(print, 1) })?;
+    g.edit_arm(id, crate::graph::ArmEdit::Swap(0, 1))?;
+    assert_eq!(g.nodes[&id].payload(3), Some(("value", 2)));
+    assert_eq!(g.inferred_pins()?.label(pin(id, 3), true), Some("KeyEvent"));
+    assert!(g.links.iter().any(|l| l.from == pin(id, 3)));
+    Ok(())
+}
+
+#[test]
+fn result_payload_types_follow_the_scrutinee() -> Result<()> {
+    for (signature, value, error) in [
+        ("fn read() -> Result<Event>", None, None),
+        ("fn read() -> other::result::Result<Event, Fault>", None, None),
+        ("fn read() -> std::io::Result<Event>", None, None),
+        ("fn read() -> ::std::result::Result<Event, Fault>", Some("Event"), Some("Fault")),
+    ] {
+        let mut g = Graph::empty();
+        let source = add(&mut g, signature)?;
+        let template = crate::graph::NODE_TEMPLATES.as_ref().context("templates")?
+            .iter().find(|t| t.label == "Match Result").context("result")?;
+        let id = g.place(template.node.clone(), [0., 0.])?;
+        g.connect(link(source, id, 1))?;
+        let inferred = g.inferred_pins()?;
+        assert_eq!(inferred.label(pin(id, 3), true), value);
+        assert_eq!(inferred.label(pin(id, 4), true), error);
+    }
+    Ok(())
+}
+
+#[test]
 fn bp083_shared_parameter_replacement_and_disconnect() -> Result<()> {
     let mut g = Graph::empty();
     let a = add(&mut g, "fn a() -> i64")?;

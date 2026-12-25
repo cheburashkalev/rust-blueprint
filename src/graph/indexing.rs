@@ -30,7 +30,9 @@ impl IndexMode {
 
 impl RustSyntax {
     pub fn index_mode(&self) -> Option<IndexMode> {
-        if self.title != "Index" || self.inputs.len() != 2 || self.fragments.len() != 3 {
+        if !matches!(self.title.as_str(), "Index" | "Get Element")
+            || self.inputs.len() != 2 || self.fragments.len() != 3
+        {
             return None;
         }
         let start = self.fragments[0].trim_start();
@@ -89,7 +91,7 @@ impl Graph {
             IndexMode::Mutable => previous.trim_start()[1..].trim_start()[3..].trim_start(),
         };
         syntax.fragments[0] = format!("{}{base}", mode.prefix());
-        if let Err(e) = self.index_labels(&self.links, None) {
+        if let Err(e) = self.index_labels(&self.links, None, |_| None) {
             self.nodes
                 .get_mut(&id)
                 .unwrap()
@@ -102,10 +104,11 @@ impl Graph {
         Ok(())
     }
 
-    pub(super) fn index_labels(
+    pub(super) fn index_labels<'a>(
         &self,
         links: &[Link],
         hint: Option<(Pin, &str)>,
+        known: impl Fn(Pin) -> Option<&'a str>,
     ) -> Result<BTreeMap<Pin, String>> {
         let mut labels = BTreeMap::new();
         let mut pending = Vec::new();
@@ -193,6 +196,7 @@ impl Graph {
                     .get(&link.from)
                     .map(String::as_str)
                     .or_else(|| hint.filter(|(p, _)| *p == link.from).map(|(_, s)| s))
+                    .or_else(|| known(link.from))
                     .unwrap_or(output.label);
                 let Ok(mut ty) = syn::parse_str::<Type>(raw) else {
                     continue;

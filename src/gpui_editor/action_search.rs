@@ -41,6 +41,7 @@ fn aliases(title: &str) -> &'static str {
         "println!" => "print console format вывести печать форматирование",
         "Integer" => "int i64 integer число целое",
         "Text" => "str string строка текст",
+        "Empty String" => "string::new new string create string owned string пустая строка создать строку",
         "Boolean" => "bool true false флаг логический",
         "Literal" => "literal литерал",
         "Unit · ()" => "unit пустой кортеж",
@@ -71,7 +72,8 @@ fn aliases(title: &str) -> &'static str {
         "None" => "option отсутствует пусто",
         "Ok" => "result success успех результат",
         "Err" => "result failure ошибка результат",
-        "Array" => "массив",
+        "Make Array" | "Array" => "array list create build массив создать",
+        "Get Element" => "GET array vec slice index subscript [ ] получить элемент индекс",
         "Tuple" => "кортеж",
         "Index" => "индекс элемент",
         "Variable" => "переменная",
@@ -96,6 +98,20 @@ impl Choice {
             || format!("{}::{}", self.category, self.title),
             |f| f.path.clone(),
         );
+        let template_signature = |legacy_key| {
+            let ports = |output| {
+                (0..self.node.pin_count(output))
+                    .filter_map(|i| {
+                        if legacy_key {
+                            self.node.pin(i, output).map(|(name, signal)| format!("{name} {signal:?}"))
+                        } else {
+                            super::super::pin_display::PinView::new(&self.node, i, output, None)
+                                .map(|p| p.compact())
+                        }
+                    }).collect::<Vec<_>>().join(", ")
+            };
+            format!("{path} · ({}) → ({})", ports(false), ports(true))
+        };
         let signature = if let Some(definition) = &self.visual_macro {
             super::super::visual_macros::signature(definition)
         } else if let Some(f) = f {
@@ -107,19 +123,14 @@ impl Choice {
                 .join(", ");
             format!("{path}({params}) → {}", f.returns)
         } else {
-            let ports = |output| {
-                (0..self.node.pin_count(output))
-                    .filter_map(|i| self.node.pin(i, output))
-                    .map(|(name, signal)| format!("{name} {signal:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            format!("{path} · ({}) → ({})", ports(false), ports(true))
+            template_signature(false)
         };
         let docs = f.map_or("", |f| f.docs.summary.lines().next().unwrap_or_default());
+        // Existing favorites/recent IDs include the old internal signal spelling.
+        let legacy = (f.is_none() && self.visual_macro.is_none()).then(|| template_signature(true));
         let key = format!(
             "{}|{}|{}|{}",
-            self.tag, self.category, signature, self.node.struct_type
+            self.tag, self.category, legacy.as_deref().unwrap_or(&signature), self.node.struct_type
         );
         self.info.favorite = settings.favorite_actions.contains(&key);
         self.info.recent = settings.recent_actions.iter().position(|id| *id == key);

@@ -24,6 +24,7 @@ mod ui;
 #[derive(Default)]
 pub(super) struct Libraries {
     index: LibraryIndex,
+    pin_index_version: u64,
     manifest: Option<PathBuf>,
     job: Option<Receiver<Result<CargoLibraryBuild>>>,
     request: Option<Receiver<Result<registry::Reply>>>,
@@ -41,12 +42,15 @@ pub(super) struct Libraries {
 }
 
 impl Libraries {
+    pub(super) fn pin_index_version(&self) -> u64 {
+        self.pin_index_version
+    }
     pub(super) fn busy(&self) -> bool {
         self.job.is_some() || self.request.is_some()
     }
     pub(super) fn indexed_traits(
         &self,
-    ) -> impl Iterator<Item = (&String, &crate::rust_nodes::Documentation)> {
+    ) -> impl Iterator<Item = (&String, &crate::rust_nodes::Documentation)> + Clone {
         self.index
             .values()
             .flat_map(|library| library.types.iter())
@@ -56,6 +60,12 @@ impl Libraries {
                     .is_some_and(|url| url.contains("/trait."))
             })
     }
+    pub(super) fn indexed_types(
+        &self,
+    ) -> impl Iterator<Item = (&String, &crate::rust_nodes::Documentation)> + Clone {
+        self.index.values().flat_map(|library| library.types.iter())
+    }
+
     pub(super) fn indexed_calls(&self) -> impl Iterator<Item = &RustFunction> {
         self.index
             .values()
@@ -214,6 +224,9 @@ impl Editor {
             match result {
                 Ok(build) => {
                     self.libs.index = build.index;
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static PIN_INDEX_VERSION: AtomicU64 = AtomicU64::new(1);
+                    self.libs.pin_index_version = PIN_INDEX_VERSION.fetch_add(1, Ordering::Relaxed);
                     self.project = Some(build.project);
                     self.libs.message = format!(
                         "{} callable functions indexed. {}",

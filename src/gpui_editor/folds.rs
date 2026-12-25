@@ -160,6 +160,10 @@ impl View {
                 .then_some((output, pin))
         })
     }
+    pub(super) fn arrange_obstacles(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
+        self.cards.iter().filter(|c| !c.tunnel).map(|c| (c.pos, c.size))
+    }
+
     pub(super) fn visible(&self, id: NodeId) -> bool {
         !self.hidden.contains_key(&id)
     }
@@ -393,6 +397,7 @@ impl Editor {
         &self,
         mut surface: T,
         view: &View,
+        pins_view: &super::super::pin_display::PinViews<'_>,
         cx: &mut Context<Self>,
     ) -> T {
         let z = self.zoom;
@@ -439,17 +444,10 @@ impl Editor {
                 let output = side == 1;
                 let real_output = output != tunnel;
                 for (i, pin) in pins.iter().enumerate() {
-                    let Some(node) = self.graph.nodes.get(&pin.node) else {
-                        continue;
-                    };
-                    let Some((label, signal)) = node.pin(pin.slot, real_output) else {
-                        continue;
-                    };
-                    let title = if label.is_empty() {
-                        format!("{signal:?}")
-                    } else {
-                        label.to_owned()
-                    };
+                    let Some(port) = pins_view.get(*pin, real_output) else { continue };
+                    let signal = port.signal;
+                    let title = port.compact();
+                    let hint = port.tooltip();
                     let pin = *pin;
                     let icon = div()
                         .h(px(LINE * z))
@@ -516,11 +514,20 @@ impl Editor {
                         .w(px(20. * z))
                         .flex()
                         .justify_center()
-                        .child(if signal == Signal::Flow { "▶" } else { "●" });
+                        .when_some(port.tone, |icon, tone| icon.text_color(rgb(tone.rgb)))
+                        .child(if signal == Signal::Flow {
+                            "▶"
+                        } else if port.tone.is_some_and(|tone| tone.collection) {
+                            "▦"
+                        } else {
+                            "●"
+                        });
                     let name = div()
+                        .id((if output { "fold-pin-out-label" } else { "fold-pin-in-label" }, i))
                         .min_w_0()
                         .truncate()
-                        .child(format!("{title} · #{}", pin.node.0));
+                        .child(format!("{title} · #{}", pin.node.0))
+                        .tooltip(move |_, cx| cx.new(|_| style::Hint(hint.clone())).into());
                     let row = div()
                         .absolute()
                         .top(px((TOP - 1. + LINE * i as f32) * z))

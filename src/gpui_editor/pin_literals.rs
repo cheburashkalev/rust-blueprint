@@ -12,12 +12,14 @@ pub(super) enum Literal {
     Boolean,
     Number(String),
     Text(bool),
+    UntypedItem,
     Enum(Vec<String>),
 }
 pub(super) struct Edit {
     pin: Pin,
     original: String,
     kind: Literal,
+    inline: bool,
     input: Entity<TextInput>,
 }
 
@@ -34,6 +36,8 @@ impl Literal {
                 };
                 syn::parse_str::<syn::LitStr>(source).map_or_else(|_| raw.to_owned(), |s| s.value())
             }
+            Self::UntypedItem => syn::parse_str::<syn::LitStr>(raw)
+                .map_or_else(|_| raw.to_owned(), |s| s.value()),
             _ => raw.to_owned(),
         }
     }
@@ -48,6 +52,15 @@ impl Literal {
                 } else {
                     quoted
                 })
+            }
+            Self::UntypedItem => {
+                if let Ok(value) = text.parse::<bool>() {
+                    return Ok(value.to_string());
+                }
+                if let Ok(number) = Self::Number("number".into()).parse(text) {
+                    return Ok(number);
+                }
+                Ok(format!("{raw:?}"))
             }
             Self::Boolean => Ok(text
                 .parse::<bool>()
@@ -113,11 +126,20 @@ impl Literal {
 impl Editor {
     pub(super) fn literal_kind(&self, pin: Pin) -> Option<Literal> {
         let node = self.graph.nodes.get(&pin.node)?;
+        if style::collection_builder(node) {
+            return self.literal_kind_with_type(pin, self.graph_pin_types().label(pin, false));
+        }
+        self.literal_kind_with_type(pin, None)
+    }
+
+    pub(super) fn literal_kind_with_type(&self, pin: Pin, inferred: Option<&str>) -> Option<Literal> {
+        let node = self.graph.nodes.get(&pin.node)?;
+        let builder = style::collection_builder(node);
         let (_, signal) = node.pin(pin.slot, false)?;
         if signal == Signal::Flow {
             return None;
         }
-        let ty = node.input_type(pin.slot).unwrap_or("").replace(' ', "");
+        let ty = node.input_type(pin.slot).or(inferred.filter(|_| builder)).unwrap_or("").replace(' ', "");
         match ty.as_str() {
             "bool" => Some(Literal::Boolean),
             "f32" | "f64" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16"
@@ -145,6 +167,7 @@ impl Editor {
             {
                 Some(Literal::Number("number".into()))
             }
+            "" | "_" | "{unknown}" if builder => Some(Literal::UntypedItem),
             "" => None,
             _ => {
                 let doc = self.document.as_ref()?;
@@ -209,14 +232,28 @@ impl Editor {
             return;
         }
         let original = kind.display(old);
-        let input = cx.new(|cx| TextInput::property(original.clone(), cx));
+        let inline = style::wide_literal_pin(&self.graph.nodes[&pin.node], pin.slot)
+            && !matches!(&kind, Literal::Enum(_));
+        let zoom = self.zoom;
+        let input = cx.new(|cx| {
+            if inline {
+                TextInput::canvas_property(original.clone(), zoom, cx)
+            } else {
+                TextInput::property(original.clone(), cx)
+            }
+        });
         input.update(cx, |input, cx| input.focus_and_select_all(window, cx));
         self.canvas_state.literal = Some(Edit {
             pin,
             original,
             kind,
+            inline,
             input,
         });
+    }
+
+    pub(super) fn has_inline_literal(&self) -> bool {
+        self.canvas_state.literal.as_ref().is_some_and(|edit| edit.inline)
     }
 
     pub(in crate::gpui_editor) fn commit_blurred_literal(
@@ -254,14 +291,47 @@ impl Editor {
         &self,
         pin: Pin,
         kind: Literal,
+        wide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let (height, font, inset) = canvas_literal_size(self.zoom);
+        if let Some(edit) = self.canvas_state.literal.as_ref()
+            .filter(|edit| edit.inline && edit.pin == pin)
+        {
+            return div()
+                .id(("pin-literal", pin.slot))
+                .flex_1()
+                .min_w_0()
+                .h(px(height))
+                .child(edit.input.clone())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_action(cx.listener(|e, _: &super::super::Save, w, cx| {
+                    e.apply_literal(true, cx);
+                    w.focus(&e.focus, cx);
+                    e.save_current();
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, w, cx| {
+                    match event.keystroke.key.as_str() {
+                        "enter" => e.apply_literal(true, cx),
+                        "escape" => e.canvas_state.literal = None,
+                        _ => return,
+                    }
+                    w.focus(&e.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }));
+        }
         let raw = self.graph.nodes[&pin.node].default_at(pin.slot);
         let label = match (&kind, raw) {
             (Literal::Boolean, Some("true")) => "☑ true".into(),
             (Literal::Boolean, Some("false")) => "☐ false".into(),
             (Literal::Boolean, None) => "□ bool".into(),
             (Literal::Text(_), None) => "+ text".into(),
+            (Literal::UntypedItem, None) => "+ value".into(),
             (Literal::Number(ty), None) => format!("+ {ty}"),
             (Literal::Enum(_), value) => format!(
                 "{} ▾",
@@ -278,12 +348,28 @@ impl Editor {
             .line_height(px(14. * self.zoom))
             .px_1()
             .bg(rgb(0x161b22))
-            .hover(|d| d.bg(rgb(0x364e62)))
+            .when(!wide, |field| field.hover(|d| d.bg(rgb(0x364e62))))
             .text_color(rgb(0xdceaf8))
             .text_size(px((11. * self.zoom).max(10.)))
-            .truncate()
             .cursor_pointer()
-            .child(label)
+            .when(wide, |field| {
+                field
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(height))
+                    .flex()
+                    .items_center()
+                    .px(px(inset))
+                    .border_1()
+                    .border_color(rgb(0x56616b))
+                    .bg(rgb(0x101317))
+                    .line_height(px(height - 4.))
+                    .text_size(px(font))
+                    .cursor(CursorStyle::IBeam)
+                    .hover(|d| d.bg(rgb(0x202c37)).border_color(rgb(0x91baf1)))
+            })
+            .when(wide, |d| d.child(div().min_w_0().truncate().child(label.clone())))
+            .when(!wide, |d| d.truncate().child(label))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |e, _, w, cx| {
@@ -306,7 +392,7 @@ impl Editor {
     }
 
     pub(super) fn literal_popup(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let Some(edit) = &self.canvas_state.literal else {
+        let Some(edit) = self.canvas_state.literal.as_ref().filter(|edit| !edit.inline) else {
             return div();
         };
         let pin = edit.pin;

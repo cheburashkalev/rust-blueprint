@@ -363,10 +363,26 @@ impl Document {
         for (id, node) in &mut baseline.nodes {
             if let Some(edited) = graph.nodes.get(id) {
                 node.position = edited.position;
+                // The analyzer proved this constructor identity; its visual
+                // upgrade preserves the exact expression and existing spans.
+                if node.empty_string_card_source().is_none()
+                    && let Some(text) = edited.empty_string_card_source()
+                    && node.string_new_source() == Some(text)
+                    && !graph.links.iter().any(|l| l.to.node == *id)
+                {
+                    node.use_empty_string(text.to_owned());
+                }
             }
         }
         let (mut source, spans) = if baseline == *graph {
-            (self.source.clone(), stored_spans)
+            // Only migrate previously generated redundant return parentheses.
+            // Never rewrite unrelated formatting, comments or imported bodies.
+            let migration = (stored_spans.entries().next().is_some()
+                && self.source[function.item_range.clone()].contains("return ("))
+                .then(|| function.replace_body_with_spans(&self.source, graph).ok())
+                .flatten()
+                .filter(|(new, _)| return_parens_only(&self.source, new));
+            migration.unwrap_or_else(|| (self.source.clone(), stored_spans))
         } else {
             function.replace_body_with_spans(&self.source, graph)?
         };
@@ -582,6 +598,10 @@ impl Document {
     }
 
     pub(super) fn source_spans(&self, index: usize, graph: &Graph) -> Result<NodeSpans> {
+        self.live_snapshot(index, graph).map(|(_, spans)| spans)
+    }
+
+    pub(super) fn live_snapshot(&self, index: usize, graph: &Graph) -> Result<(String, NodeSpans)> {
         let function = self
             .functions
             .items
@@ -596,7 +616,7 @@ impl Document {
         if let Some(body) = body {
             spans.shift(body.start);
         }
-        Ok(spans)
+        Ok((source, spans))
     }
 
     pub(super) fn save_source(&mut self, source: &str) -> Result<()> {
@@ -663,6 +683,27 @@ impl Document {
 }
 #[path = "document_conflict.rs"]
 mod conflict;
+fn return_parens_only(old: &str, new: &str) -> bool {
+    let mut before = old.split_inclusive('\n');
+    let mut changed = false;
+    for line in new.split_inclusive('\n') {
+        let Some(previous) = before.next() else { return false };
+        if line == previous {
+            continue;
+        }
+        let Some((indent, tail)) = line.split_once("return ") else { return false };
+        let Some((expr, ending)) = tail.rsplit_once(';') else { return false };
+        if !indent.trim().is_empty() || !ending.trim().is_empty()
+            || previous != format!("{indent}return ({expr});{ending}")
+            || !matches!(syn::parse_str::<syn::Expr>(expr), Ok(syn::Expr::Binary(_)))
+        {
+            return false;
+        }
+        changed = true;
+    }
+    changed && before.next().is_none()
+}
+
 #[path = "document_persistence.rs"]
 mod persistence;
 #[path = "document_ports.rs"]

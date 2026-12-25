@@ -45,6 +45,8 @@ shortcuts! {
     COMMENT => AddComment, CANVAS, "C", ["c","с"];
     NOTE => NodeNote, CANVAS, "Shift+N", ["shift-n","shift-т"];
     FRAME => FrameSelection, CANVAS, "F", ["f", "а"];
+    ARRANGE => ArrangeGraph, CANVAS, "Alt+F", ["alt-f", "alt-а"];
+    ARRANGE_SELECTED => ArrangeSelected, CANVAS, "Shift+F", ["shift-f", "shift-а"];
     FIT => FrameGraph, CANVAS, "Home", ["home"];
     REMOVE => RemoveNode, CANVAS, "Del", ["delete"];
     UNDO => Undo, CANVAS, "Ctrl+Z", ["ctrl-z", "ctrl-я"];

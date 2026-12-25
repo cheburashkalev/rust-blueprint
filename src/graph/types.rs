@@ -37,6 +37,9 @@ pub(super) fn compatible(source: &Type, target: &Type, receiver: bool) -> bool {
             };
             same_length && compatible(&source.elem, &target.elem, false)
         }
+        (Type::Path(source), Type::Slice(target)) if receiver && source.qself.is_none() => {
+            vec_element(&source.path).is_some_and(|elem| compatible(elem, &target.elem, false))
+        }
         (Type::Array(source), Type::Slice(target)) => compatible(&source.elem, &target.elem, false),
         (Type::Slice(source), Type::Slice(target)) => compatible(&source.elem, &target.elem, false),
         (source, target) => !is_concrete(source) || !is_concrete(target),
@@ -95,6 +98,21 @@ fn paths_match(source: &Path, target: &Path, receiver: bool) -> bool {
         .filter_map(type_argument)
         .zip(target.args.iter().filter_map(type_argument))
         .all(|(source, target)| compatible(source, target, false))
+}
+
+pub(super) fn is_vec_owner(name: &str) -> bool {
+    matches!(name.trim_start_matches("::"), "Vec" | "std::vec::Vec" | "alloc::vec::Vec")
+}
+
+fn vec_element(path: &Path) -> Option<&Type> {
+    let name = path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::");
+    if !is_vec_owner(&name) {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &path.segments.last()?.arguments else {
+        return None;
+    };
+    args.args.iter().next().and_then(type_argument)
 }
 
 fn type_argument(argument: &GenericArgument) -> Option<&Type> {

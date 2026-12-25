@@ -1,5 +1,6 @@
 use super::{Document, Graph, Kind, NodeId, Path, PathBuf};
-use crate::graph::{LocalBinding, RustAction};
+use crate::graph::{LocalBinding, Pin, RustAction};
+use super::super::pin_display::PinView;
 use std::sync::{Arc, mpsc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +105,33 @@ impl Hit {
 }
 
 pub(super) fn graph_hits(g: &Graph, loc: Arc<Location>) -> Vec<Hit> {
+    let inferred = g.inferred_pins().unwrap_or_default();
+    let incoming = std::cell::OnceCell::<std::collections::BTreeMap<Pin, Pin>>::new();
+    graph_hits_with(g, loc, |pin, output| {
+        let describe = |p: Pin, output| {
+            PinView::new(g.nodes.get(&p.node)?, p.slot, output, inferred.label(p, output))
+        };
+        let view = describe(pin, output)?;
+        let view = if !output && view.type_text() == "?"
+            && let Some(&source) = incoming.get_or_init(|| {
+                g.links.iter().map(|link| (link.to, link.from)).collect()
+            }).get(&pin)
+            && let Some(ty) = describe(source, true).and_then(|v| v.data_type().map(str::to_owned))
+        {
+            let name = view.name;
+            return Some((format!("{name}: {ty}"), Some(ty)));
+        } else {
+            view
+        };
+        Some((view.compact(), view.data_type().map(str::to_owned)))
+    })
+}
+
+pub(super) fn graph_hits_with(
+    g: &Graph,
+    loc: Arc<Location>,
+    mut describe_pin: impl FnMut(Pin, bool) -> Option<(String, Option<String>)>,
+) -> Vec<Hit> {
     let mut hits = Vec::new();
     if !loc.name.is_empty() {
         hits.push(Hit::new(
@@ -143,7 +171,7 @@ pub(super) fn graph_hits(g: &Graph, loc: Arc<Location>) -> Vec<Hit> {
         }
         let mut types = std::collections::BTreeSet::new();
         if !n.struct_type.is_empty() {
-            types.insert(n.struct_type.as_str());
+            types.insert(n.struct_type.clone());
         }
         if let Some(binding) = &n.local_binding {
             add(
@@ -157,7 +185,7 @@ pub(super) fn graph_hits(g: &Graph, loc: Arc<Location>) -> Vec<Hit> {
             );
         }
         for arg in &n.entry_inputs {
-            types.insert(arg.rust_type.as_str());
+            types.insert(arg.rust_type.clone());
             add(Filter::Variable, format!("{}  {}", arg.name, arg.rust_type));
         }
         if let Kind::Loop(crate::graph::LoopKind::For, _) = n.kind {
@@ -186,19 +214,13 @@ pub(super) fn graph_hits(g: &Graph, loc: Arc<Location>) -> Vec<Hit> {
         }
         for out in [false, true] {
             for slot in 0..n.pin_count(out) {
-                let Some((label, signal)) = n.pin(slot, out) else {
+                let Some((label, ty)) = describe_pin(Pin { node: id, slot }, out) else {
                     continue;
                 };
                 let dir = if out { "Out" } else { "In" };
-                let ty = if out {
-                    crate::graph::OutputType::from_node(n, slot).map(|p| p.label)
-                } else {
-                    n.input_type(slot)
-                };
-                if let Some(ty) = ty.filter(|ty| !ty.is_empty() && *ty != label && *ty != "_") {
+                if let Some(ty) = ty {
                     types.insert(ty);
                 }
-                let ty = ty.filter(|ty| *ty != label).unwrap_or("");
                 let value = if out {
                     ""
                 } else {
@@ -206,7 +228,7 @@ pub(super) fn graph_hits(g: &Graph, loc: Arc<Location>) -> Vec<Hit> {
                 };
                 add(
                     Filter::Pin,
-                    format!("{label}  {ty}  {value}  ·  {dir} {slot}  ·  {signal:?}  ·  {name}"),
+                    format!("{label}  {value}  ·  {dir} {slot}  ·  {name}"),
                 );
             }
         }

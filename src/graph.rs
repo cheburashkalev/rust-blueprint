@@ -99,6 +99,8 @@ pub struct Node {
     pub http_handler: String,
     #[serde(default)]
     pub http_raw_json: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub print_debug: bool,
     pub kind: Kind,
     pub position: [f32; 2],
     pub value: String,
@@ -175,6 +177,8 @@ mod flow_edit;
 pub use flow_edit::ArmEdit;
 mod adapters;
 pub use adapters::{Adapter, Conversion};
+mod collection_types;
+pub use collection_types::CollectionShape;
 mod inference;
 mod pins;
 mod splice;
@@ -386,6 +390,7 @@ impl Node {
         Self {
             http_handler: String::new(),
             http_raw_json: false,
+            print_debug: false,
             kind,
             position: [0., 0.],
             value: value.into(),
@@ -472,6 +477,7 @@ impl Graph {
                 Node {
                     http_handler: String::new(),
                     http_raw_json: false,
+                    print_debug: false,
                     kind,
                     position,
                     value: value.into(),
@@ -633,10 +639,24 @@ impl Graph {
         );
         let replaces = links.len() + usize::from(moving.is_some()) < self.links.len();
         links.push(link);
-        let unresolved = signal != Signal::Flow
-            && self
-                .infer_links(&links, inferred.map(|ty| (link.from, ty)))?
-                .unresolved(link);
+        let unresolved = if signal == Signal::Flow {
+            false
+        } else {
+            let types = self.infer_links(&links, inferred.map(|ty| (link.from, ty)))?;
+            // The candidate topology has already replaced the old wire. Only
+            // reject unequivocal scalar mismatches; Rust decides coercions.
+            if self.nodes[&link.to.node].collection_shape().is_some()
+                && let Some(expected) = types.label(link.to, false)
+                && let Some(actual) = inferred.or_else(|| self.nodes[&link.from.node].pin_declared_type(link.from.slot, true))
+            {
+                let scalar = |ty: &str| matches!(ty, "bool" | "char" | "&str") || pins::primitive_number(ty);
+                ensure!(
+                    !scalar(actual) || !scalar(expected) || actual == expected,
+                    "Incompatible collection item types: {actual} to {expected}"
+                );
+            }
+            types.unresolved(link)
+        };
         Ok(ConnectionPlan {
             links,
             replaces,

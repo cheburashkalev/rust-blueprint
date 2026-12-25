@@ -652,7 +652,8 @@ impl Flow<'_> {
                     let value = emitter.connected(pin, (code, &indent))?;
                     let value = value.with_context(|| missing_input(node, id, 1))?;
                     start = code.len();
-                    write!(code, "{indent}println!(\"{{}}\", ")?;
+                    let format = if node.print_debug { "{:?}" } else { "{}" };
+                    write!(code, "{indent}println!(\"{format}\", ")?;
                     emitter.record_input(pin, code.len(), &value);
                     writeln!(code, "{value});")?;
                 }
@@ -919,6 +920,7 @@ impl Flow<'_> {
                     crate::rust_nodes::validate_expression(subject)
                         .with_context(|| format!("Invalid match input on node #{}", id.0))?;
                     let separator = code_separator(subject, &indent, " ");
+                    start = code.len();
                     write!(code, "{indent}match ")?;
                     emitter.record_input(Pin { node: id, slot: 1 }, code.len(), subject);
                     writeln!(code, "{subject}{separator}{{")?;
