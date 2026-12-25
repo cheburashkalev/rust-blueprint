@@ -89,7 +89,9 @@ pub(super) fn collection_builder(node: &Node) -> bool {
 
 pub(super) const ADD_PIN_HEIGHT: f32 = 28.;
 const GET_ROW: f32 = 31.;
-pub(super) const COLLECTION_FIELD_ZOOM: f32 = 0.60;
+pub(super) const INLINE_FIELD_ZOOM: f32 = 0.60;
+pub(super) const INLINE_FIELD_GAP: f32 = 5.;
+pub(super) const INLINE_FIELD_END: f32 = 7.;
 pub(super) const COLLECTION_TINT: u32 = 0xb7d796;
 
 pub(super) fn card_width(node: &Node) -> f32 {
@@ -106,12 +108,29 @@ pub(super) fn column_width(node: &Node, output: bool) -> f32 {
     match collection_card(node) {
         Some(CollectionCard::Get) => if output { 34. } else { 91. },
         Some(CollectionCard::MakeArray | CollectionCard::MakeVec) => if output { 86. } else { 132. },
-        None => card_width(node) * 0.5 - BORDER,
+        None => {
+            let body = card_width(node) - 2. * BORDER;
+            let input = if node.pin_count(true) == 0 {
+                body
+            } else if matches!(node.kind, Kind::Operator(_) | Kind::Add)
+                || (0..node.pin_count(false)).any(|slot| node.input_type(slot).is_some())
+            {
+                (body * 0.60).round()
+            } else {
+                body * 0.5
+            };
+            if output { body - input } else { input }
+        }
     }
 }
 
-pub(super) fn wide_literal_pin(node: &Node, slot: usize) -> bool {
-    collection_builder(node) || (slot == 1 && collection_card(node) == Some(CollectionCard::Get))
+pub(super) fn inline_field_visible(zoom: f32, output: bool, connected: bool, wiring: bool) -> bool {
+    !output && !connected && !wiring && zoom >= INLINE_FIELD_ZOOM
+}
+
+pub(super) fn inline_label_width(column: f32) -> f32 {
+    // Reserve the space for the glyph and the edit target even for very long labels.
+    (column - PIN_BOX - INLINE_FIELD_GAP - INLINE_FIELD_END - 56.).clamp(18., 60.)
 }
 
 pub(super) fn literal_height(zoom: f32) -> f32 {

@@ -966,8 +966,9 @@ impl Editor {
                 .is_some_and(|press| press.moved)
             || self.canvas_state.marquee.is_some();
         let cursor = self.canvas_state.cursor.clone();
-        let wiring =
-            self.canvas_state.connecting.is_some() || self.canvas_state.connecting_input.is_some();
+        let wiring = self.canvas_state.connecting.is_some()
+            || self.canvas_state.connecting_input.is_some()
+            || self.canvas_state.moving_wire.is_some();
         let mut surface = div()
             .id("graph-canvas")
             .on_hover(cx.listener(|this, inside: &bool, _, cx| {
@@ -1139,11 +1140,16 @@ impl Editor {
                         .find_map(|(&id, node)| {
                             style::pin_at(node, world)
                                 .filter(|&(output, slot)| {
-                                    output || !style::wide_literal_pin(node, slot)
-                                        || this.canvas_state.connecting.is_some()
+                                    if output || world[0] - node.position[0] <= style::BORDER + style::PIN_BOX {
+                                        return true;
+                                    }
+                                    let pin = Pin { node: id, slot };
+                                    let wiring = this.canvas_state.connecting.is_some()
                                         || this.canvas_state.connecting_input.is_some()
-                                        || this.canvas_state.moving_wire.is_some()
-                                        || world[0] - node.position[0] <= style::BORDER + style::PIN_BOX
+                                        || this.canvas_state.moving_wire.is_some();
+                                    let connected = this.graph.links.iter().any(|link| link.to == pin);
+                                    !style::inline_field_visible(this.zoom, output, connected, wiring)
+                                        || this.literal_kind_with_type(pin, None).is_none()
                                 })
                                 .map(|(output, slot)| (output, Pin { node: id, slot }))
                         })
@@ -1585,19 +1591,16 @@ impl Editor {
                             output,
                         ));
                     }
-                    let wide_pin = !output && style::wide_literal_pin(node, slot);
-                    let literal = if !output && !connected && !wiring
-                        && zoom >= if wide_pin { style::COLLECTION_FIELD_ZOOM } else { 0.85 }
-                    {
+                    let literal = if style::inline_field_visible(zoom, output, connected, wiring) {
                         self.literal_kind_with_type(pin, inferred.label(pin, false))
                     } else {
                         None
                     };
-                    let wide_field = wide_pin && literal.is_some();
+                    let inline_field = literal.is_some();
                     let pin_hint = hint.clone();
                     let icon = div()
                         .id("pin-glyph")
-                        .when(wide_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
+                        .when(inline_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
                             d.tooltip(move |_, cx| cx.new(|_| style::Hint(pin_hint.clone())).into())
                         })
                         .w(px(style::PIN_BOX * zoom))
@@ -1640,11 +1643,17 @@ impl Editor {
                         .min_w_0()
                         .overflow_hidden()
                         .flex()
-                        .when(wide_field, |d| d.items_center().gap(px(5. * zoom)).pr(px(7. * zoom)))
-                        .when(!wide_field, |d| d.flex_col())
+                        .when(inline_field, |d| d.items_center()
+                            .gap(px(style::INLINE_FIELD_GAP * zoom)).pr(px(style::INLINE_FIELD_END * zoom)))
+                        .when(!inline_field, |d| d.flex_col())
                         .when(output, |d| d.items_end())
-                        .when((detailed || signal == Signal::Flow || wide_field) && !display.is_empty(), |d| {
-                            d.child(div().max_w_full().truncate()
+                        .when((detailed || signal == Signal::Flow || inline_field) && !display.is_empty(), |d| {
+                            let label_hint = hint.clone();
+                            d.child(div().id("pin-label").max_w_full().truncate()
+                                .when(inline_field, |label| {
+                                    label.max_w(px(style::inline_label_width(column_width) * zoom))
+                                        .tooltip(move |_, cx| cx.new(|_| Hint(label_hint.clone())).into())
+                                })
                                 .when_some(main_label_tint, |d, tint| d.text_color(rgb(tint)))
                                 .child(display))
                         })
@@ -1661,11 +1670,11 @@ impl Editor {
                                 )
                             },
                         )
-                        .when_some(literal, |d, kind| d.child(self.literal_chip(pin, kind, wide_field, cx)));
+                        .when_some(literal, |d, kind| d.child(self.literal_field(pin, kind, cx)));
                     column = column.child(
                         div()
                             .id((if output { "pin-out" } else { "pin-in" }, slot))
-                            .when(!wide_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
+                            .when(!inline_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
                                 d.tooltip(move |_, cx| cx.new(|_| style::Hint(hint.clone())).into())
                             })
                             .h(px(row_h * zoom))

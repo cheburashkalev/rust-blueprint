@@ -170,20 +170,50 @@ fn all_pin_type_labels_are_legible_on_normal_and_highlighted_rows() {
 }
 
 #[test]
-fn collection_fields_keep_their_spacing_from_ports_and_the_get_title() -> Result<()> {
+fn inline_fields_keep_same_geometry_for_calls_operators_and_collections() -> Result<()> {
     let templates = crate::graph::NODE_TEMPLATES.as_ref().context("templates")?;
+    let mut nodes = Vec::new();
     for name in ["Make Array", "Make Vec", "Get Element"] {
         let node = &templates.iter().find(|t| t.label == name).context("node")?.node;
-        for zoom in [style::COLLECTION_FIELD_ZOOM, 0.8, 1., 1.2] {
+        nodes.push((name, node.clone()));
+    }
+    for (path, ty, field) in [
+        ("self::outside_axis", "i64", "limit"),
+        ("std::time::Duration::from_millis", "u64", "millis"),
+        ("self::debug", "&str", "very_long_parameter_label_for_a_string"),
+    ] {
+        let call = Node::call(RustFunction {
+            path: path.into(),
+            parameters: vec![Parameter { name: field.into(), rust_type: ty.into(), value: String::new() }],
+            returns: "Duration".into(),
+            method: false,
+            docs: Default::default(),
+        });
+        assert_eq!(node_size(&call)[0], style::WIDTH);
+        nodes.push((path, call));
+    }
+    nodes.push(("operator", Node::new(Kind::Operator(Operator::Add))));
+    for (name, node) in nodes {
+        let input = style::column_width(&node, false);
+        let output = style::column_width(&node, true);
+        assert!(input + output <= node_size(&node)[0] - 2. * style::BORDER);
+        for zoom in [style::INLINE_FIELD_ZOOM, 0.8, 1., 1.2] {
             let (height, font, inset) = canvas_literal_size(zoom);
             assert!(height >= 18. && font >= 12.);
-            assert!(height < style::row_height(node) * zoom);
-            let available = style::column_width(node, false) * zoom
-                - (style::PIN_BOX + 7.) * zoom - 2. * inset;
-            assert!(available >= 30., "{name} at {zoom}: {available}");
+            assert!(height < style::row_height(&node) * zoom);
+            let caption_and_gap = if name == "Get Element" { 0. } else {
+                style::inline_label_width(input) + style::INLINE_FIELD_GAP
+            };
+            let field = (input - style::PIN_BOX - style::INLINE_FIELD_END - caption_and_gap) * zoom;
+            assert!(field >= 30. && field - 2. * inset >= 22., "{name} at {zoom}: {field}");
+            assert!(style::inline_field_visible(zoom, false, false, false));
+            assert!(!style::inline_field_visible(zoom, true, false, false));
+            assert!(!style::inline_field_visible(zoom, false, true, false));
+            assert!(!style::inline_field_visible(zoom, false, false, true));
         }
+        assert!(!style::inline_field_visible(0.55, false, false, false));
         if name == "Get Element" {
-            assert_eq!(style::pin_at(node, [119., 30.]), None);
+            assert_eq!(style::pin_at(&node, [119., 30.]), None);
         }
     }
     Ok(())

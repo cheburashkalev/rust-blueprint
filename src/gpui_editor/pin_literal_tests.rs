@@ -90,6 +90,21 @@ fn bp07_literal_validation() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn canvas_field_keeps_toggle_variants_and_multiline_as_distinct_editors() -> Result<()> {
+    assert!(Literal::Number("u64".into()).edits_inline("300"));
+    assert!(Literal::Number("i64".into()).edits_inline("20"));
+    assert!(Literal::UntypedItem.edits_inline("value"));
+    assert!(Literal::Text(false).edits_inline("one line"));
+    assert!(!Literal::Boolean.edits_inline("true"));
+    assert!(!Literal::Enum(vec!["Mode::Slow".into()]).edits_inline("Mode::Slow"));
+    let text = "first\nsecond\n";
+    assert!(Literal::Text(true).multiline(text));
+    assert!(!Literal::Text(true).edits_inline(text));
+    assert_eq!(Literal::Text(true).display(&Literal::Text(true).parse(text)?), text);
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "uses the native Windows GPUI renderer"]
@@ -144,6 +159,9 @@ fn bp07_native_pin_editing() -> Result<()> {
                     to: Pin { node: id, slot: 0 },
                 })?;
                 e.set_graph(graph);
+                // A hidden Windows test window cannot supply a real fit-to-view size.
+                e.zoom = 1.;
+                e.pan = [0., 0.];
                 Ok(id)
             })??;
             let pin = |slot| Pin { node: id, slot };
@@ -189,6 +207,16 @@ fn bp07_native_pin_editing() -> Result<()> {
                 e.history(false);
                 assert_eq!(e.graph.nodes[&id].default_at(2), Some("42"));
                 e.history(true);
+                e.change_literal(pin(3), Some("first\nsecond\n"))?;
+                e.open_literal(pin(3), w, cx);
+                let edit = e.canvas_state.literal.as_ref().context("multiline editor")?;
+                assert!(!edit.inline && edit.kind.multiline(&edit.original));
+                edit.input.update(cx, |field, cx| field.set_value("new\nlines\n", cx));
+                Ok(())
+            })??;
+            key(cx, "ctrl-enter")?;
+            handle.update(cx, |e, w, cx| -> Result<()> {
+                assert_eq!(Literal::Text(false).display(e.graph.nodes[&id].default_at(3).context("saved text")?), "new\nlines\n");
                 e.open_literal(pin(1), w, cx);
                 e.change_literal(pin(3), Some("hi \"Rust\""))?;
                 assert!(e.change_literal(pin(4), Some("Data")).is_err());

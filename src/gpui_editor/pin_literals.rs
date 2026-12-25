@@ -24,6 +24,14 @@ pub(super) struct Edit {
 }
 
 impl Literal {
+    fn multiline(&self, displayed: &str) -> bool {
+        matches!(self, Self::Text(_) | Self::UntypedItem) && displayed.contains(['\n', '\r'])
+    }
+
+    fn edits_inline(&self, displayed: &str) -> bool {
+        !matches!(self, Self::Boolean | Self::Enum(_)) && !self.multiline(displayed)
+    }
+
     fn display(&self, raw: &str) -> String {
         match self {
             Self::Text(owned) => {
@@ -232,12 +240,14 @@ impl Editor {
             return;
         }
         let original = kind.display(old);
-        let inline = style::wide_literal_pin(&self.graph.nodes[&pin.node], pin.slot)
-            && !matches!(&kind, Literal::Enum(_));
+        let inline = kind.edits_inline(&original);
+        let multiline = kind.multiline(&original);
         let zoom = self.zoom;
         let input = cx.new(|cx| {
             if inline {
                 TextInput::canvas_property(original.clone(), zoom, cx)
+            } else if multiline {
+                TextInput::multiline_property(original.clone(), cx)
             } else {
                 TextInput::property(original.clone(), cx)
             }
@@ -287,11 +297,10 @@ impl Editor {
         }
     }
 
-    pub(super) fn literal_chip(
+    pub(super) fn literal_field(
         &self,
         pin: Pin,
         kind: Literal,
-        wide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (height, font, inset) = canvas_literal_size(self.zoom);
@@ -342,34 +351,25 @@ impl Editor {
             (Literal::Text(_), Some(value)) => format!("{:?}", kind.display(value)),
             (_, Some(value)) => value.to_owned(),
         };
+        let edits_inline = kind.edits_inline(&raw.map(|value| kind.display(value)).unwrap_or_default());
         div()
             .id(("pin-literal", pin.slot))
+            .flex_1()
+            .min_w_0()
+            .h(px(height))
+            .flex()
+            .items_center()
             .rounded_sm()
-            .line_height(px(14. * self.zoom))
-            .px_1()
-            .bg(rgb(0x161b22))
-            .when(!wide, |field| field.hover(|d| d.bg(rgb(0x364e62))))
+            .px(px(inset))
+            .border_1()
+            .border_color(rgb(0x56616b))
+            .bg(rgb(0x101317))
             .text_color(rgb(0xdceaf8))
-            .text_size(px((11. * self.zoom).max(10.)))
-            .cursor_pointer()
-            .when(wide, |field| {
-                field
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(height))
-                    .flex()
-                    .items_center()
-                    .px(px(inset))
-                    .border_1()
-                    .border_color(rgb(0x56616b))
-                    .bg(rgb(0x101317))
-                    .line_height(px(height - 4.))
-                    .text_size(px(font))
-                    .cursor(CursorStyle::IBeam)
-                    .hover(|d| d.bg(rgb(0x202c37)).border_color(rgb(0x91baf1)))
-            })
-            .when(wide, |d| d.child(div().min_w_0().truncate().child(label.clone())))
-            .when(!wide, |d| d.truncate().child(label))
+            .line_height(px(height - 4.))
+            .text_size(px(font))
+            .cursor(if edits_inline { CursorStyle::IBeam } else { CursorStyle::PointingHand })
+            .hover(|d| d.bg(rgb(0x202c37)).border_color(rgb(0x91baf1)))
+            .child(div().min_w_0().truncate().child(label))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |e, _, w, cx| {
@@ -406,7 +406,13 @@ impl Editor {
         } else {
             &[]
         };
-        let height = 56. + (choices.len() as f32 * 25.).min(156.);
+        let multiline = edit.kind.multiline(&edit.original);
+        let extra = if multiline {
+            20. * edit.original.lines().count().clamp(3, 8) as f32
+        } else {
+            (choices.len() as f32 * 25.).min(156.)
+        };
+        let height = 56. + extra;
         let mut popup =
             div()
                 .absolute()
@@ -422,15 +428,31 @@ impl Editor {
                     .clamp(0., (self.bounds[1] - height).max(0.))))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, w, cx| {
-                    if event.keystroke.key == "enter" {
-                        e.apply_literal(true, cx);
-                        w.focus(&e.focus, cx);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
+                .on_action(cx.listener(|e, _: &super::super::Save, w, cx| {
+                    e.apply_literal(true, cx);
+                    w.focus(&e.focus, cx);
+                    e.save_current();
+                    cx.stop_propagation();
+                    cx.notify();
                 }))
-                .child(edit.input.clone());
+                .on_key_down(cx.listener(move |e, event: &gpui::KeyDownEvent, w, cx| {
+                    match event.keystroke.key.as_str() {
+                        "enter" if !multiline || event.keystroke.modifiers.control => e.apply_literal(true, cx),
+                        "escape" => e.canvas_state.literal = None,
+                        _ => return,
+                    }
+                    w.focus(&e.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .when(!multiline, |d| d.child(edit.input.clone()));
+        if multiline {
+            popup = popup.child(
+                super::super::scroll::ScrollArea::new("pin-multiline", div().child(edit.input.clone()))
+                    .axis(gpui::Axis::Vertical)
+                    .max_h(px(160.)),
+            );
+        }
         if !choices.is_empty() {
             let mut list = div().max_h(px(156.)).flex().flex_col();
             for (i, option) in choices.iter().enumerate() {
@@ -467,7 +489,7 @@ impl Editor {
             div()
                 .text_size(px(11.))
                 .text_color(rgb(0xb3c3d5))
-                .child("Enter to apply · Esc to cancel"),
+                .child(if multiline { "Ctrl+Enter to apply · Esc to cancel" } else { "Enter to apply · Esc to cancel" }),
         )
     }
 }
