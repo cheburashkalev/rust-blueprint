@@ -1,6 +1,6 @@
 //! Inference is derived from the candidate links. Nothing is written back to
 //! the function signatures, including on undo, transfer or disconnection.
-use super::{Graph, Link, Node, NodeId, OutputType, Pin, Signal};
+use super::{Graph, Link, Node, NodeId, OutputType, Pin, Signal, collection_types::complete};
 use anyhow::{Result, ensure};
 use quote::ToTokens;
 use std::collections::{BTreeMap, BTreeSet};
@@ -242,6 +242,11 @@ impl InferredPins {
     pub fn signal(&self, pin: Pin, output: bool) -> Option<Signal> {
         self.label(pin, output).map(super::pins::rust_signal)
     }
+    /// An expression-backed input fact is for display, not wire validation.
+    pub fn observe_input(&mut self, pin: Pin, ty: String) {
+        self.labels.insert((pin, false), ty);
+    }
+
     pub(super) fn unresolved(&self, link: Link) -> bool {
         self.unresolved.contains(&(link.from, true)) || self.unresolved.contains(&(link.to, false))
     }
@@ -253,7 +258,25 @@ impl Graph {
     }
 
     pub fn inferred_pins_with(&self, semantic: &BTreeMap<Pin, String>) -> Result<InferredPins> {
-        self.infer_links_with(&self.links, None, semantic)
+        // A rendered type can be spelled differently from a Rustdoc
+        // declaration (e.g. io::Result<T> versus Result<T, Error>).
+        // Never let one such constraint discard every exact observation.
+        let observed = self.infer_links_with(&self.links, None, semantic);
+        let fell_back = observed.is_err();
+        let mut result = observed.or_else(|_| self.inferred_pins()).unwrap_or_default();
+        for (&pin, ty) in semantic {
+            let Some(node) = self.nodes.get(&pin.node) else { continue };
+            if node.pin(pin.slot, true).is_none_or(|(_, signal)| signal == Signal::Flow) {
+                continue;
+            }
+            let key = (pin, true);
+            if fell_back && complete(ty) && node.collection_shape() != Some(super::CollectionShape::Array) {
+                result.labels.insert(key, ty.clone());
+            } else if node.collection_shape() != Some(super::CollectionShape::Array) || !fell_back {
+                result.labels.entry(key).or_insert_with(|| ty.clone());
+            }
+        }
+        Ok(result)
     }
 
     pub(super) fn infer_links(
@@ -321,6 +344,19 @@ impl Graph {
                 Some(&BTreeSet::new()),
             )
         };
+        // Seed invocation variables from rust-analyzer, not just from links.
+        // This carries facts obtained via aliases or contextual Rust inference
+        // through ordinary generic calls, including their unconnected inputs.
+        for (&pin, ty) in semantic {
+            if let Some(pattern) = terms.get(&(pin, true))
+                && let Some(actual) = concrete(ty)
+            {
+                let mut tentative = bindings.clone();
+                if unify(pattern, &actual, &mut tentative).is_ok() {
+                    bindings = tentative;
+                }
+            }
+        }
         let mut unknowns = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let repeated = links
@@ -364,7 +400,7 @@ impl Graph {
                     .get(&link.from)
                     .map(String::as_str)
                     .or_else(|| hint.filter(|(pin, _)| *pin == link.from).map(|(_, s)| s))
-                    .or_else(|| semantic.get(&link.from).map(String::as_str))
+                    .or_else(|| semantic.get(&link.from).filter(|ty| complete(ty)).map(String::as_str))
                     .or_else(|| o.declared_type());
                 if let Some(t) = ty
                     .or_else(|| {
@@ -408,7 +444,11 @@ impl Graph {
             .labels
             .extend(indexed.into_iter().map(|(pin, ty)| ((pin, true), ty)));
         for (&pin, ty) in semantic {
-            result.labels.entry((pin, true)).or_insert_with(|| ty.clone());
+            if complete(ty) && self.nodes.get(&pin.node).and_then(|n| n.pin(pin.slot, true))
+                .is_some_and(|(_, signal)| signal != Signal::Flow)
+            {
+                result.labels.insert((pin, true), ty.clone());
+            }
         }
         // The live pattern binding takes precedence. Offline, only explicitly
         // qualified standard enum types can provide a structural fallback:
