@@ -1188,7 +1188,7 @@ fn variable_get_uses_one_row_and_a_port_only_hitbox() -> Result<()> {
     assert!(node_size(&wide)[0] > size[0] && node_size(&wide)[0] <= style::WIDTH);
     let view = PinView::new(&wide, 0, true, None).context("mutable Get outlet")?;
     assert!(view.mutable_borrow.is_some());
-    assert_eq!(getter_tooltip(long_name, &view), format!("{long_name}: &mut i64"));
+    assert_eq!(variable_tooltip(long_name, &view), format!("{long_name}: &mut i64"));
     let vec = variable_get_test_node("items", "::std::vec::Vec<i64>")?;
     let view = PinView::new(&vec, 0, true, None).context("collection Get outlet")?;
     assert!(view.tone.is_some_and(|tone| tone.collection));
@@ -1197,7 +1197,9 @@ fn variable_get_uses_one_row_and_a_port_only_hitbox() -> Result<()> {
     let field = Node::field_get("value", "i64");
     let call = Node::call(RustFunction::from_signature("value".into(), &syn::parse_str("fn value() -> i64")?)
         .context("call signature")?);
-    for other in [&set, &field, &call] {
+    assert_eq!(style::variable_get_name(&set), None);
+    assert_eq!(style::variable_set_name(&set), Some("value"));
+    for other in [&field, &call] {
         assert_eq!(style::variable_get_name(other), None);
         assert!(style::header_height(other) > 0.);
     }
@@ -1303,7 +1305,7 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                     assert_eq!(view.tone.map(|t|t.rgb),Some(expected));
                     assert_eq!(view.tone.is_some_and(|t|t.collection),collection);
                     assert_eq!(view.mutable_borrow.is_some(),mutable);
-                    assert!(getter_tooltip(name,&view).starts_with(name));
+                    assert!(variable_tooltip(name,&view).starts_with(name));
                 }
                 e.pan=[120.,25.];
                 e.zoom=1.;
@@ -1323,4 +1325,40 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
             Ok(())
         }
     )
+}
+
+#[test]
+fn variable_set_groups_existing_exec_and_value_ports_without_a_data_output() -> Result<()> {
+    use crate::graph::LocalBinding;
+    let set = Symbol::Value { name: "count".into(), ty: Some("i64".into()), mutable: true }.template(true)?;
+    let mut declaration = Node::new(Kind::RustLet);
+    declaration.local_binding = Some(LocalBinding::Named {
+        name: "caption".into(), rust_type: "::std::string::String".into(), mutable: true, by_ref: false,
+    });
+    for (node, name) in [(&set, "count"), (&declaration, "caption")] {
+        assert_eq!(style::variable_set_name(node), Some(name));
+        assert_eq!(node.pin_count(false),2);
+        assert_eq!(node.pin_count(true),1);
+        assert_eq!(node.pin(0,true).context("output")?.1, Signal::Flow);
+        let [width,height]=node_size(node);
+        let a=pin_offset(node,0,false);
+        let b=pin_offset(node,0,true);
+        let value=pin_offset(node,1,false);
+        assert_eq!(a[1],b[1]);
+        assert_eq!(a[0],value[0]);
+        assert!(a[1]<value[1] && value[1]<height);
+        assert_eq!(style::pin_at(node,a),Some((false,0)));
+        assert_eq!(style::pin_at(node,b),Some((true,0)));
+        assert_eq!(style::pin_at(node,value),Some((false,1)));
+        assert_eq!(style::pin_at(node,[width/2.,a[1]]),None);
+        assert_eq!(style::pin_at(node,[width/2.,value[1]]),None);
+        assert_eq!(style::pin_at(node,[width-4.,value[1]]),None);
+        assert_eq!(style::variable_set_socket(node,1,true),None);
+        assert!(!style::shows_value_footer(node));
+    }
+    assert_eq!(style::variable_set_name(&Node::field_set("amount","i64")),None);
+    assert_eq!(style::variable_set_name(&Node::new(Kind::SetMembers)),None);
+    assert_eq!(style::variable_set_name(&Node::new(Kind::RustLetElse)),None);
+    assert_eq!(style::variable_set_name(&variable_get_test_node("count","i64")?),None);
+    Ok(())
 }

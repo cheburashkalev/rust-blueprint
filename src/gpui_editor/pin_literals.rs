@@ -616,3 +616,7 @@ impl Editor {
         )
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "variable_set_native_tests.rs"]
+mod variable_set_native_tests;

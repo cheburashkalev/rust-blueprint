@@ -110,19 +110,75 @@ pub(super) fn variable_get_name(node: &Node) -> Option<&str> {
     (syntax.variadic.is_none() && !name.is_empty() && node.value.trim() == name).then_some(name)
 }
 
+pub(super) const VARIABLE_SET_EXEC: f32 = 23.;
+pub(super) const VARIABLE_SET_VALUE: f32 = 47.;
+const VARIABLE_SET_WIDTH: f32 = 212.;
+
+pub(super) fn variable_set_name(node: &Node) -> Option<&str> {
+    use crate::graph::LocalBinding;
+    if !matches!(node.kind, Kind::RustLet | Kind::VariableSet)
+        || node.function.is_some()
+        || !node.struct_type.is_empty()
+        || node.pin_count(false) != 2
+        || node.pin_count(true) != 1
+        || node.pin(0, false)?.1 != Signal::Flow
+        || node.pin(0, true)?.1 != Signal::Flow
+        || node.pin(1, false)?.1 == Signal::Flow
+    {
+        return None;
+    }
+    let name = match node.kind {
+        Kind::RustLet => {
+            let Some(LocalBinding::Named { name, .. }) = &node.local_binding else { return None };
+            name.as_str()
+        }
+        Kind::VariableSet => {
+            let syntax = node.syntax.as_ref()?;
+            let name = syntax.title.strip_prefix("Set \u{b7} ")?.trim();
+            let [prefix, suffix] = syntax.fragments.as_slice() else { return None };
+            if syntax.inputs != ["Value"]
+                || syntax.variadic.is_some()
+                || !matches!(suffix.trim(), "" | ";")
+                || prefix.trim().strip_suffix('=')?.trim() != name
+            {
+                return None;
+            }
+            name
+        }
+        _ => return None,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// The rectangle of a Set socket, relative to the inner border of the card.
+pub(super) fn variable_set_socket(
+    node: &Node, slot: usize, output: bool,
+) -> Option<[f32; 4]> {
+    variable_set_name(node)?;
+    match (output, slot) {
+        (false, 0) => Some([0., 0., PIN_BOX, VARIABLE_SET_EXEC]),
+        (true, 0) => Some([VARIABLE_SET_WIDTH - 2. * BORDER - PIN_BOX, 0., PIN_BOX, VARIABLE_SET_EXEC]),
+        (false, 1) => Some([0., VARIABLE_SET_EXEC, PIN_BOX, VARIABLE_SET_VALUE]),
+        _ => None,
+    }
+}
+
 pub(super) fn card_radius(node: &Node) -> f32 {
     if variable_get_name(node).is_some() {
         VARIABLE_GET_ROW * 0.5 + BORDER
+    } else if variable_set_name(node).is_some() {
+        10.
     } else {
         RADIUS
     }
 }
 
 pub(super) fn shows_value_footer(node: &Node) -> bool {
-    !node.value.is_empty() && variable_get_name(node).is_none()
+    !node.value.is_empty() && variable_get_name(node).is_none() && variable_set_name(node).is_none()
 }
 
 pub(super) fn card_width(node: &Node) -> f32 {
+    if variable_set_name(node).is_some() { return VARIABLE_SET_WIDTH; }
     if let Some(name) = variable_get_name(node) {
         return (name.chars().take(26).count() as f32 * 7.2 + PIN_BOX + 24.).clamp(122., 216.);
     }
@@ -224,6 +280,14 @@ pub(super) fn collection_type(ty: &str) -> bool {
 }
 
 pub(super) fn pin_at(node: &Node, point: [f32; 2]) -> Option<(bool, usize)> {
+    if variable_set_name(node).is_some() {
+        let [x, y] = [point[0] - node.position[0] - BORDER, point[1] - node.position[1] - BORDER];
+        return [(false, 0), (false, 1), (true, 0)].into_iter().find(|&(output, slot)| {
+            variable_set_socket(node, slot, output).is_some_and(|[left, top, width, height]| {
+                (left..left+width).contains(&x) && (top..top+height).contains(&y)
+            })
+        });
+    }
     let x = point[0] - node.position[0];
     let y = point[1] - node.position[1] - header_height(node) - BORDER;
     let width = card_width(node);
@@ -304,6 +368,9 @@ pub(super) fn header_color(node: &Node) -> u32 {
 }
 
 pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {
+    if variable_set_name(node).is_some() {
+        return [VARIABLE_SET_WIDTH, VARIABLE_SET_EXEC + VARIABLE_SET_VALUE + 2. * BORDER];
+    }
     let rows = f32::from(
         u16::try_from(node.pin_count(false).max(node.pin_count(true))).unwrap_or(u16::MAX),
     );
@@ -334,7 +401,7 @@ pub(in crate::gpui_editor) fn pin_offset(node: &Node, slot: usize, output: bool)
 }
 
 pub(super) fn header_height(node: &Node) -> f32 {
-    if variable_get_name(node).is_some() || collection_card(node) == Some(CollectionCard::Get) { 0. } else { HEADER }
+    if variable_get_name(node).is_some() || variable_set_name(node).is_some() || collection_card(node) == Some(CollectionCard::Get) { 0. } else { HEADER }
 }
 
 pub(super) fn row_height(node: &Node) -> f32 {
@@ -352,6 +419,9 @@ pub(super) fn output_gap(node: &Node, output: bool) -> f32 {
 }
 
 pub(in crate::gpui_editor) fn pin_y(node: &Node, slot: usize, output: bool) -> f32 {
+    if let Some([_, top, _, height]) = variable_set_socket(node, slot, output) {
+        return BORDER + top + height * 0.5;
+    }
     let row = f32::from(u16::try_from(slot).unwrap_or(u16::MAX));
     BORDER + header_height(node) + output_gap(node, output) + row_height(node) * (row + 0.5)
 }
