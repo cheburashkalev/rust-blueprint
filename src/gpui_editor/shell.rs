@@ -209,6 +209,7 @@ impl Editor {
                     window.focus(&self.focus, cx);
                 }
                 Command::Save => {
+                    self.apply_argument(cx)?;
                     self.finish_literal(cx);
                     self.save_current()
                 }
@@ -1986,8 +1987,12 @@ impl Render for Editor {
                 cx.notify();
             }))
             .on_action(cx.listener(|e, _: &Save, _, cx| {
-                e.save_current();
-                cx.notify();
+                let result = e.apply_argument(cx);
+                if result.is_ok() {
+                    e.finish_literal(cx);
+                    e.save_current();
+                }
+                e.property_result(result, cx);
             }))
             .on_action(cx.listener(|e, _: &Run, _, cx| {
                 e.execute(false, cx);

@@ -94,7 +94,38 @@ pub(super) const INLINE_FIELD_GAP: f32 = 5.;
 pub(super) const INLINE_FIELD_END: f32 = 7.;
 pub(super) const COLLECTION_TINT: u32 = 0xb7d796;
 
+const VARIABLE_GET_ROW: f32 = 29.;
+
+pub(super) fn variable_get_name(node: &Node) -> Option<&str> {
+    if node.function.is_some()
+        || !crate::compiler::is_variable_read(node)
+        || node.pin_count(false) != 0
+        || node.pin_count(true) != 1
+        || node.pin(0, true)?.1 == Signal::Flow
+    {
+        return None;
+    }
+    let syntax = node.syntax.as_ref()?;
+    let name = syntax.title.strip_prefix("Get \u{b7} ")?.trim();
+    (syntax.variadic.is_none() && !name.is_empty() && node.value.trim() == name).then_some(name)
+}
+
+pub(super) fn card_radius(node: &Node) -> f32 {
+    if variable_get_name(node).is_some() {
+        VARIABLE_GET_ROW * 0.5 + BORDER
+    } else {
+        RADIUS
+    }
+}
+
+pub(super) fn shows_value_footer(node: &Node) -> bool {
+    !node.value.is_empty() && variable_get_name(node).is_none()
+}
+
 pub(super) fn card_width(node: &Node) -> f32 {
+    if let Some(name) = variable_get_name(node) {
+        return (name.chars().take(26).count() as f32 * 7.2 + PIN_BOX + 24.).clamp(122., 216.);
+    }
     if collection_card(node) == Some(CollectionCard::Get) {
         return 180.;
     }
@@ -105,6 +136,9 @@ pub(super) fn card_width(node: &Node) -> f32 {
 }
 
 pub(super) fn column_width(node: &Node, output: bool) -> f32 {
+    if variable_get_name(node).is_some() {
+        return if output { PIN_BOX } else { 0. };
+    }
     match collection_card(node) {
         Some(CollectionCard::Get) => if output { 34. } else { 91. },
         Some(CollectionCard::MakeArray | CollectionCard::MakeVec) => if output { 86. } else { 132. },
@@ -279,7 +313,7 @@ pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {
             + row_height(node) * rows
             + if collection_builder(node) { ADD_PIN_HEIGHT } else { 0. }
             + 2. * BORDER
-            + if node.value.is_empty() {
+            + if !shows_value_footer(node) {
                 0.
             } else {
                 VALUE_HEIGHT
@@ -300,11 +334,17 @@ pub(in crate::gpui_editor) fn pin_offset(node: &Node, slot: usize, output: bool)
 }
 
 pub(super) fn header_height(node: &Node) -> f32 {
-    if collection_card(node) == Some(CollectionCard::Get) { 0. } else { HEADER }
+    if variable_get_name(node).is_some() || collection_card(node) == Some(CollectionCard::Get) { 0. } else { HEADER }
 }
 
 pub(super) fn row_height(node: &Node) -> f32 {
-    if collection_card(node) == Some(CollectionCard::Get) { GET_ROW } else { ROW }
+    if variable_get_name(node).is_some() {
+        VARIABLE_GET_ROW
+    } else if collection_card(node) == Some(CollectionCard::Get) {
+        GET_ROW
+    } else {
+        ROW
+    }
 }
 
 pub(super) fn output_gap(node: &Node, output: bool) -> f32 {

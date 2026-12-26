@@ -21,6 +21,7 @@ type Nominals = BTreeMap<Pin, Nominal>;
 #[derive(Default)]
 struct AnalysisResult {
     types: Types,
+    input_types: Types,
     nominals: Nominals,
     input_nominals: Nominals,
     empty_strings: BTreeSet<NodeId>,
@@ -33,6 +34,7 @@ pub(super) struct Analysis {
     requested: bool,
     pending: Option<(u64, mpsc::Receiver<AnalysisResult>)>,
     types: Types,
+    input_types: Types,
     nominals: Nominals,
     input_nominals: Nominals,
     converted: BTreeSet<(PathBuf, usize, NodeId)>,
@@ -43,6 +45,7 @@ impl Analysis {
         self.generation = self.generation.wrapping_add(1);
         self.requested = false;
         self.types.clear();
+        self.input_types.clear();
         self.nominals.clear();
         self.input_nominals.clear();
         // Let one outstanding request finish before queuing the next snapshot.
@@ -83,10 +86,15 @@ impl Editor {
     }
 
     pub(super) fn graph_pin_types(&self) -> InferredPins {
-        self.graph
+        let mut types = self.graph
             .inferred_pins_with(&self.semantic_pins.types)
-            .or_else(|_| self.graph.inferred_pins())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for (&pin, ty) in &self.semantic_pins.input_types {
+            if types.label(pin, false).is_none() {
+                types.observe_input(pin, ty.clone());
+            }
+        }
+        types
     }
 
     pub(super) fn refresh_pin_analysis(&mut self, cx: &mut Context<Self>) {
@@ -108,7 +116,9 @@ impl Editor {
         for link in &self.graph.links {
             let pin = link.from;
             let Some(node) = self.graph.nodes.get(&pin.node) else { continue };
-            if node.kind != Kind::Start && node.pin_count(true) == 1
+            if node.kind != Kind::Start
+                && (0..node.pin_count(true)).filter(|&i| node.pin(i, true)
+                    .is_some_and(|(_, signal)| signal != Signal::Flow)).count() == 1
                 && node.pin_declared_type(pin.slot, true).is_some_and(pin_palette::needs_definition)
                 && let std::collections::btree_map::Entry::Vacant(slot) = candidates.entry(pin.node)
             {
@@ -138,18 +148,24 @@ impl Editor {
             .filter(|_| !detached.is_empty())
             .map(|start| (doc.source.clone(), start, detached));
         let input_sites = nominal_inputs(&self.graph);
+        let calls = contextual_arguments(&self.graph);
+        let local_parameters = function.map(|caller| local_parameter_locations(
+            &self.graph, caller, &doc.functions, &doc.source,
+        )).unwrap_or_default();
+        let parameter_proof = (!local_parameters.is_empty()).then(|| (doc.source.clone(), local_parameters));
         if candidates.is_empty() && constructors.is_empty() && probes.is_none()
-            && entry.is_none() && input_sites.is_empty()
+            && entry.is_none() && input_sites.is_empty() && calls.is_empty() && parameter_proof.is_none()
         {
             return;
         }
         let mut restore_source = None;
-        let (source, spans) = if candidates.is_empty() && constructors.is_empty() && input_sites.is_empty() {
+        let (source, spans) = if candidates.is_empty() && constructors.is_empty() && input_sites.is_empty() && calls.is_empty() {
             (doc.source.clone(), NodeSpans::default())
         } else if let Ok(snapshot) = doc.live_snapshot(self.function, &self.graph) {
             snapshot
-        } else if let Some((sketch, targets)) = collection_probe(&self.graph)
-            && let Ok(snapshot) = doc.live_snapshot(self.function, &sketch)
+        } else if let Some((snapshot, targets)) = collection_probe(&self.graph)
+            .into_iter().chain(pattern_receiver_probe(&self.graph))
+            .find_map(|(sketch, targets)| Some((doc.live_snapshot(self.function, &sketch).ok()?, targets)))
         {
             restore_source = Some(doc.source.clone());
             candidates = targets;
@@ -182,6 +198,11 @@ impl Editor {
                     resolve_with_nominals(&snapshot, &path, &source, &spans, &candidates, true)
                         .unwrap_or_default();
                 facts.retain(|pin, _| !proof_only.contains(pin));
+                let (mut input_types, mut input_nominals) = if restore_source.is_none() {
+                    resolve_argument_facts(&snapshot, &path, &source, &spans, &calls)
+                } else {
+                    (Types::new(), Nominals::new())
+                };
                 if restore_source.is_some() {
                     facts.retain(|_, ty| is_concrete(ty) && !ty.contains('!'));
                 }
@@ -194,14 +215,21 @@ impl Editor {
                     {
                         facts.extend(inferred);
                         nominals.extend(nominal);
+                        let (arguments, identities) = resolve_argument_facts(&snapshot, &path, &probe, &spans, &calls);
+                        input_types.extend(arguments);
+                        input_nominals.extend(identities);
                     }
                     // Do not leave the language server looking at the virtual probe.
                     let _ = snapshot.request_many(&path, &source, &[]);
                 }
                 let empty_strings =
                     super::empty_string::resolve(&snapshot, &path, &source, &spans, &constructors);
-                let mut input_nominals = resolve_nominal_locations(&snapshot, &path, &source, &input_locations);
+                input_nominals.extend(resolve_nominal_locations(&snapshot, &path, &source, &input_locations));
                 let mut changed_overlay = false;
+                if let Some((original, locations)) = parameter_proof {
+                    input_nominals.extend(resolve_nominal_locations(&snapshot, &path, &original, &locations));
+                    changed_overlay = true;
+                }
                 if let Some((text, locations)) = input_probe {
                     input_nominals.extend(resolve_nominal_locations(&snapshot, &path, &text, &locations));
                     changed_overlay = !locations.is_empty();
@@ -215,6 +243,7 @@ impl Editor {
                 }
                 let _ = tx.send(AnalysisResult {
                     types: facts,
+                    input_types,
                     nominals,
                     input_nominals,
                     empty_strings,
@@ -240,9 +269,13 @@ impl Editor {
         self.semantic_pins.pending = None;
         if latest {
             self.semantic_pins.nominals = facts.nominals;
+            let nominal_changed = self.semantic_pins.input_nominals != facts.input_nominals;
             self.semantic_pins.input_nominals = facts.input_nominals;
-            if self.semantic_pins.types != facts.types {
+            if nominal_changed || self.semantic_pins.types != facts.types
+                || self.semantic_pins.input_types != facts.input_types
+            {
                 self.semantic_pins.types = facts.types;
+                self.semantic_pins.input_types = facts.input_types;
                 self.reload_actions();
             }
             self.apply_empty_strings(facts.empty_strings);
@@ -284,6 +317,8 @@ impl Editor {
 #[derive(Clone, Debug)]
 enum Target {
     Expression(Pin),
+    Invocation(Pin),
+    Fields(BTreeMap<String, Pin>),
     ForItem {
         pin: Pin,
         binding: String,
@@ -330,6 +365,35 @@ fn entry_nominal_locations(
         let offset = *bindings.get(&input.name)?;
         Some((Pin { node, slot: index + 1 }, offset))
     }).take(64).collect()
+}
+
+fn local_parameter_locations(
+    graph: &Graph,
+    caller: &crate::project::reverse::Function,
+    functions: &crate::project::reverse::Functions,
+    source: &str,
+) -> Vec<(Pin, usize)> {
+    // Look at the actual declaration, not a possibly incompatible default.
+    // This also works for a new local call with its String field still empty.
+    let definitions: BTreeMap<_, _> = functions.items.iter().filter_map(|callee| {
+        let call = callee.call_from(caller)?;
+        (!call.method).then_some((call.path, (callee, call.parameters)))
+    }).collect();
+    let mut locations = Vec::new();
+    for (&id, node) in &graph.nodes {
+        let Some(call) = node.function.as_ref().filter(|f| !f.method) else { continue };
+        let Some((callee, parameters)) = definitions.get(&call.path) else { continue };
+        let offsets: BTreeMap<_, _> = callee.parameter_binding_offsets(source).collect();
+        for (i, parameter) in call.parameters.iter().enumerate() {
+            if pin_palette::needs_definition(&parameter.rust_type)
+                && parameters.get(i).is_some_and(|p| p.name == parameter.name && p.rust_type == parameter.rust_type)
+                && let Some(&offset) = offsets.get(&parameter.name)
+            {
+                locations.push((Pin { node: id, slot: node.kind.inputs().len() + i }, offset));
+            }
+        }
+    }
+    locations
 }
 
 fn resolve_nominal_locations(
@@ -463,30 +527,71 @@ fn collection_probe(graph: &Graph) -> Option<(Graph, Targets)> {
     changed.then_some((sketch, targets))
 }
 
+fn pattern_receiver_probe(graph: &Graph) -> Option<(Graph, Targets)> {
+    let incoming: BTreeMap<_, _> = graph.links.iter().map(|link| (link.to, link.from)).collect();
+    let mut sketch = graph.clone();
+    let mut receivers = Targets::new();
+    for (&id, node) in &graph.nodes {
+        let Some((receiver, pattern)) = super::canvas::pin_literals::standard_replace_pattern(node) else { continue };
+        if node.default_at(pattern).is_some() || incoming.contains_key(&Pin { node: id, slot: pattern }) {
+            continue;
+        }
+        let Some(&from) = incoming.get(&Pin { node: id, slot: receiver }) else { continue };
+        let source = &graph.nodes[&from.node];
+        if source.kind == Kind::Start || (0..source.pin_count(true)).filter(|&i| {
+            source.pin(i, true).is_some_and(|(_, signal)| signal != Signal::Flow)
+        }).count() != 1 {
+            continue;
+        }
+        // Temporary text only makes this invocation parseable. Query the
+        // original receiver, not the placeholder or the Pattern type.
+        sketch.nodes.get_mut(&id)?.set_default(pattern, Some("\"\"".into())).ok()?;
+        let target = if source.kind == Kind::RustCallExec {
+            Target::Invocation(from)
+        } else {
+            Target::Expression(from)
+        };
+        receivers.insert(from.node, target);
+    }
+    (!receivers.is_empty()).then_some((sketch, receivers))
+}
+
 fn candidates(graph: &Graph) -> Targets {
     use syn::parse::Parser;
 
-    let inferred = graph.inferred_pins().unwrap_or_default();
-    let mut targets: Targets = graph
-        .links
-        .iter()
-        .filter_map(|link| {
-            let pin = link.from;
-            let node = graph.nodes.get(&pin.node)?;
-            if node.pin(pin.slot, true)?.1 == Signal::Flow
-                || node.kind == Kind::Start
-                || node.pin_count(true) != 1
-            {
-                return None;
-            }
-            let ty = inferred
-                .label(pin, true)
-                .or_else(|| node.pin_declared_type(pin.slot, true));
-            (node.collection_shape().is_some()
-                || ty.is_none_or(|ty| ty.is_empty() || !is_concrete(ty)))
-            .then_some((pin.node, Target::Expression(pin)))
-        })
-        .collect();
+    let used: BTreeSet<_> = graph.links.iter().map(|link| link.from).collect();
+    let mut targets: Targets = graph.nodes.iter().filter_map(|(&id, node)| {
+        if node.kind == Kind::Start {
+            return None;
+        }
+        if node.kind == Kind::BreakStruct {
+            let fields: BTreeMap<_, _> = node.struct_fields.iter().enumerate().filter_map(|(slot, field)| {
+                let pin = Pin { node: id, slot };
+                used.contains(&pin).then_some((field.name.clone(), pin))
+            }).collect();
+            return (!fields.is_empty()).then_some((id, Target::Fields(fields)));
+        }
+        // NodeSpans identify a node, not an output. A single data output
+        // remains unambiguous even when the node also has an Exec output.
+        let mut values = (0..node.pin_count(true))
+            .filter(|&slot| node.pin(slot, true).is_some_and(|(_, signal)| signal != Signal::Flow));
+        let pin = Pin { node: id, slot: values.next()? };
+        if values.next().is_some() {
+            return None;
+        }
+        if !used.contains(&pin) && node.kind != Kind::RustCallExec {
+            return None;
+        }
+        let raw = node.pin_declared_type(pin.slot, true);
+        // Rustdoc types are signatures, not instantiated invocation types.
+        // A syntactically valid T, Self, alias or associated type is not
+        // evidence that this exact call has that type.
+        (node.function.is_some() || node.syntax.is_some()
+            || raw.is_none_or(|ty| !is_concrete(ty)))
+            .then_some((id, if node.kind == Kind::RustCallExec {
+                Target::Invocation(pin)
+            } else { Target::Expression(pin) }))
+    }).collect();
     let inputs: BTreeMap<_, _> = graph
         .links
         .iter()
@@ -543,6 +648,156 @@ fn candidates(graph: &Graph) -> Targets {
     targets
 }
 
+struct CallArguments {
+    name: String,
+    method: bool,
+    count: usize,
+    inputs: Vec<(usize, usize)>,
+}
+
+fn contextual_arguments(graph: &Graph) -> BTreeMap<NodeId, CallArguments> {
+    use syn::visit::Visit;
+    // The filter only decides what to ask rust-analyzer about. A short
+    // capitalized type or impl parameter is never substituted by spelling.
+    struct NeedsContext<'a>(&'a [String], bool);
+    impl<'ast> Visit<'ast> for NeedsContext<'_> {
+        fn visit_type_path(&mut self, path: &'ast syn::TypePath) {
+            if path.qself.is_some() || path.path.get_ident().is_some_and(|name| {
+                let name = name.to_string();
+                name == "Self" || self.0.contains(&name) || (name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase())
+            }) {
+                self.1 = true;
+            }
+            syn::visit::visit_type_path(self, path);
+        }
+        fn visit_type_infer(&mut self, _: &'ast syn::TypeInfer) {
+            self.1 = true;
+        }
+    }
+    graph.nodes.iter().filter_map(|(&id, node)| {
+        let f = node.function.as_ref()?;
+        let name = syn::parse_str::<syn::ExprPath>(&f.path).ok()?.path.segments.last()?.ident.to_string();
+        let first = node.kind.inputs().len();
+        use syn::parse::Parser;
+        let signature = |input: syn::parse::ParseStream<'_>| {
+            let _: syn::Visibility = input.parse()?;
+            input.parse::<syn::Signature>()
+        };
+        let parameters = signature.parse_str(f.docs.signature.trim().trim_end_matches([',', ';']))
+            .ok().map(|s| s.generics.type_params().map(|p| p.ident.to_string()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let inputs: Vec<_> = f.parameters.iter().enumerate().filter_map(|(i, p)| {
+            if p.name == "self" {
+                return None; // the part already carried by the receiver wire
+            }
+            let ty = syn::parse_str::<syn::Type>(&p.rust_type).ok()?;
+            let mut needs = NeedsContext(&parameters, false);
+            needs.visit_type(&ty);
+            needs.1.then_some((i, first + i))
+        }).collect();
+        (!inputs.is_empty()).then_some((id, CallArguments {
+            name, method: f.method, count: f.parameters.len(), inputs,
+        }))
+    }).collect()
+}
+
+fn invocation_range(source: &str, span: &Range<usize>, id: NodeId) -> Option<Range<usize>> {
+    use syn::{Expr, Stmt, spanned::Spanned};
+    expression_range(source, span, id).or_else(|| {
+        // Exec calls can discard their return value. Hover the invocation,
+        // not the semicolon, even if no wire consumes the value yet.
+        let Stmt::Expr(expr @ (Expr::Call(_) | Expr::MethodCall(_)), Some(_)) =
+            syn::parse_str::<Stmt>(source.get(span.clone())?).ok()? else { return None };
+        let local = expr.span().byte_range();
+        Some(span.start + local.start..span.start + local.end)
+    })
+}
+
+fn argument_ranges(source: &str, span: &Range<usize>, id: NodeId, call: &CallArguments) -> Option<Vec<(Pin, Range<usize>)>> {
+    use syn::{Expr, spanned::Spanned};
+    let range = invocation_range(source, span, id)?;
+    let expr = syn::parse_str::<Expr>(source.get(range.clone())?).ok()?;
+    let mut inner = &expr;
+    while let Expr::Paren(p) = inner {
+        inner = &p.expr;
+    }
+    let arguments: Vec<_> = match inner {
+        Expr::MethodCall(m) if call.method && m.method == call.name.as_str() => {
+            std::iter::once(&*m.receiver).chain(m.args.iter()).collect()
+        }
+        Expr::Call(c) if !call.method && matches!(&*c.func,
+            Expr::Path(p) if p.path.segments.last().is_some_and(|seg| seg.ident == call.name.as_str())) => c.args.iter().collect(),
+        _ => return None,
+    };
+    if arguments.len() != call.count {
+        return None;
+    }
+    Some(call.inputs.iter().filter_map(|&(index, slot)| {
+        let local = arguments.get(index)?.span().byte_range();
+        Some((Pin { node: id, slot }, range.start + local.start..range.start + local.end))
+    }).collect())
+}
+
+fn resolve_argument_facts(
+    snapshot: &Snapshot, path: &Path, source: &str, spans: &NodeSpans, calls: &BTreeMap<NodeId, CallArguments>,
+) -> (Types, Nominals) {
+    let mut by_pin = BTreeMap::<Pin, BTreeSet<(usize, usize)>>::new();
+    for (span, id) in spans.entries() {
+        if let Some(call) = calls.get(&id)
+            && let Some(ranges) = argument_ranges(source, span, id, call)
+        {
+            for (pin, range) in ranges {
+                by_pin.entry(pin).or_default().insert((range.start, range.end));
+            }
+        }
+    }
+    let lines = crate::project::SourceLocation::line_starts(source);
+    let position = |offset: usize| -> Option<Value> {
+        let line = lines.partition_point(|start| *start <= offset).checked_sub(1)?;
+        Some(json!({"line":line, "character":source.get(lines[line]..offset)?.encode_utf16().count()}))
+    };
+    let mut requests = Vec::new();
+    let mut checks = Vec::new();
+    for (pin, ranges) in by_pin {
+        for (a, b) in ranges {
+            let (Some(start), Some(end)) = (position(a), position(b)) else { continue };
+            let range = json!({"start":start, "end":end});
+            requests.push((a, "textDocument/hover", json!({"position":range})));
+            checks.push((pin, range, b));
+        }
+    }
+    if requests.is_empty() {
+        return (Types::new(), Nominals::new());
+    }
+    let Ok(replies) = request_pin_batches(snapshot, path, source, &requests) else { return (Types::new(), Nominals::new()) };
+    let mut found = BTreeMap::<Pin, Option<String>>::new();
+    let mut definitions = Vec::new();
+    let mut identity_pins = Vec::new();
+    for ((pin, range, definition_at), reply) in checks.into_iter().zip(replies) {
+        let ty = (reply.get("range") == Some(&range)).then(|| hover_type(&reply)).flatten();
+        if ty.as_deref().is_some_and(pin_palette::needs_definition) {
+            definitions.push((definition_at, "textDocument/typeDefinition", json!({})));
+            identity_pins.push(pin);
+        }
+        found.entry(pin).and_modify(|old| { if *old != ty { *old = None; } }).or_insert(ty);
+    }
+    let types: Types = found.into_iter().filter_map(|(p, ty)| Some((p, ty?))).collect();
+    let mut identities = Nominals::new();
+    if !definitions.is_empty()
+        && let Ok(replies) = request_pin_batches(snapshot, path, source, &definitions)
+    {
+        for (pin, reply) in identity_pins.into_iter().zip(replies) {
+            let proof = pin_palette::definition(&reply);
+            identities.entry(pin).and_modify(|old| {
+                old.string &= proof.string;
+                old.vec &= proof.vec;
+            }).or_insert(proof);
+        }
+        identities.retain(|pin, proof| types.contains_key(pin) && (proof.string || proof.vec));
+    }
+    (types, identities)
+}
+
 enum Probe {
     Expression(String),
     EntryFor { parameter: String, pattern: String },
@@ -557,6 +812,7 @@ fn detached_probes(graph: &Graph) -> Vec<(Pin, Probe)> {
         .flat_map(|link| [link.from.node, link.to.node])
         .collect();
     let inputs: BTreeMap<_, _> = graph.links.iter().map(|l| (l.to, l.from)).collect();
+    let used: BTreeSet<_> = graph.links.iter().map(|l| l.from).collect();
     graph
         .nodes
         .iter()
@@ -581,6 +837,18 @@ fn detached_probes(graph: &Graph) -> Vec<(Pin, Probe)> {
                         pattern: node.value.trim().into(),
                     },
                 ));
+            }
+            let output = Pin { node: id, slot: 0 };
+            if matches!(node.kind, Kind::RustCall | Kind::RustFunctionResult)
+                && node.function.is_some() && node.pin_count(true) == 1
+                && !used.contains(&output)
+            {
+                // This expression has no generated anchor yet. A closed
+                // chain of calls, literals and entry bindings can still be
+                // checked in the function's lexical scope, without making a
+                // placement or execution assumption about local values.
+                let expr = crate::compiler::analysis_value_expression(graph, output)?;
+                return Some((output, Probe::Expression(expr)));
             }
             if node.kind != Kind::RustExpr
                 || node.pin_declared_type(0, true).is_some()
@@ -855,6 +1123,26 @@ fn find_match_binding<'a>(
     matched.next().is_none().then_some(first)
 }
 
+fn projection_member(text: &str) -> Option<String> {
+    // A Break Struct node can emit more than one distinct projection. The
+    // compiler maps the whole expression; use the actual top-level member
+    // rather than guessing an output slot by span order.
+    let expr = syn::parse_str::<syn::Expr>(text).ok()?;
+    let mut inner = &expr;
+    loop {
+        inner = match inner {
+            syn::Expr::Paren(p) => &p.expr,
+            syn::Expr::Group(g) => &g.expr,
+            syn::Expr::Reference(r) => &r.expr,
+            syn::Expr::Field(field) => return Some(match &field.member {
+                syn::Member::Named(name) => name.to_string(),
+                syn::Member::Unnamed(index) => index.index.to_string(),
+            }),
+            _ => return None,
+        };
+    }
+}
+
 struct Query<'a> {
     pin: Pin,
     range: Range<usize>,
@@ -916,12 +1204,10 @@ fn resolve_with_nominals(
     candidates: &Targets,
     with_nominals: bool,
 ) -> anyhow::Result<(Types, Nominals)> {
-    // Large graphs remain responsive. We never start one process per node.
-    const LIMIT: usize = 128;
     let mut queries = Vec::new();
     if candidates
         .values()
-        .any(|target| !matches!(target, Target::Expression(_)))
+        .any(|target| matches!(target, Target::ForItem { .. } | Target::Match { .. }))
     {
         let mut indexed_spans = BTreeMap::<NodeId, Vec<&Range<usize>>>::new();
         for (range, id) in spans.entries() {
@@ -973,36 +1259,48 @@ fn resolve_with_nominals(
                         }
                     }
                 }
-                Target::Expression(_) => {}
-            }
-            if queries.len() >= LIMIT {
-                break;
+                Target::Expression(_) | Target::Invocation(_) | Target::Fields(_) => {}
             }
         }
     }
+    let mut occurrences = BTreeMap::<Pin, (Option<Range<usize>>, Vec<Range<usize>>)>::new();
     for (span, id) in spans.entries() {
-        if queries.len() >= LIMIT {
-            break;
-        }
-        let Some(Target::Expression(pin)) = candidates.get(&id) else {
-            continue;
+        let Some(target) = candidates.get(&id) else { continue };
+        let range = if matches!(target, Target::Invocation(_)) {
+            invocation_range(source, span, id)
+        } else {
+            expression_range(source, span, id)
         };
-        let Some(range) = expression_range(source, span, id) else {
-            continue;
+        let Some(range) = range else { continue };
+        let pin = match target {
+            Target::Expression(pin) | Target::Invocation(pin) => *pin,
+            Target::Fields(fields) => {
+                let Some(name) = projection_member(source.get(range.clone()).unwrap_or("")) else { continue };
+                let Some(&pin) = fields.get(&name) else { continue };
+                pin
+            }
+            _ => continue,
         };
-        if !queries.iter().any(|(p, r, _, _)| p == pin && r == &range) {
-            queries.push((*pin, range, None, false));
+        let (definition, uses) = occurrences.entry(pin).or_default();
+        if source.get(span.clone()).is_some_and(|s| s.trim_start().starts_with("let ")) {
+            *definition = Some(range);
+        } else if !uses.contains(&range) {
+            uses.push(range);
         }
     }
-    let mut queries: Vec<_> = queries
-        .into_iter()
-        .take(LIMIT)
-        .map(|(pin, range, binding, restore)| Query {
-            pin,
-            range,
-            binding,
-            restore,
-        })
+    for (pin, (definition, uses)) in occurrences {
+        if let Some(range) = definition {
+            // A materialized node always has one value. Its initializer is
+            // the source of truth, not every later use of the local.
+            queries.push((pin, range, None, false));
+        } else {
+            // Each-use nodes are allowed to instantiate differently. Query
+            // all occurrences before claiming one shared displayed type.
+            queries.extend(uses.into_iter().map(|range| (pin, range, None, false)));
+        }
+    }
+    let mut queries: Vec<_> = queries.into_iter()
+        .map(|(pin, range, binding, restore)| Query { pin, range, binding, restore })
         .collect();
     let analysis_source = restore_match_patterns(source, &mut queries);
     let lines = crate::project::SourceLocation::line_starts(&analysis_source);
@@ -1035,7 +1333,7 @@ fn resolve_with_nominals(
     if requests.is_empty() {
         return Ok((Types::new(), Nominals::new()));
     }
-    let reply = snapshot.request_many(path, &analysis_source, &requests);
+    let reply = request_pin_batches(snapshot, path, &analysis_source, &requests);
     if reply.is_err() && matches!(analysis_source, std::borrow::Cow::Owned(_)) {
         let _ = snapshot.request_many(path, source, &[]);
     }
@@ -1083,6 +1381,27 @@ fn resolve_with_nominals(
     nominals.retain(|pin, known| (known.string || known.vec)
         && found.get(pin).is_some_and(|ty| ty.is_some()));
     Ok((found.into_iter().filter_map(|(p, ty)| Some((p, ty?))).collect(), nominals))
+}
+
+// Keep individual LSP requests bounded without silently ignoring the rest
+// of a large graph. Each batch uses the same immutable analysis overlay.
+fn request_pin_batches(
+    snapshot: &Snapshot, path: &Path, source: &str, requests: &[(usize, &str, Value)],
+) -> anyhow::Result<Vec<Value>> {
+    let mut replies = Vec::with_capacity(requests.len());
+    for batch in requests.chunks(128) {
+        match snapshot.request_many(path, source, batch) {
+            Ok(batch) => replies.extend(batch),
+            Err(error) if replies.is_empty() => return Err(error),
+            Err(_) => {
+                // Keep completed pins; every unobserved occurrence must
+                // still look unknown, not accidentally agree with its peers.
+                replies.resize(requests.len(), Value::Null);
+                break;
+            }
+        }
+    }
+    Ok(replies)
 }
 
 pub(super) fn is_concrete(ty: &str) -> bool {
@@ -2228,3 +2547,8 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
         )
     }
 }
+
+
+#[cfg(test)]
+#[path = "semantic_pin_context_tests.rs"]
+mod context_tests;

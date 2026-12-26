@@ -8,7 +8,7 @@ mod comments;
 #[path = "folds.rs"]
 mod folds;
 #[path = "pin_literals.rs"]
-mod pin_literals;
+pub(in crate::gpui_editor) mod pin_literals;
 #[path = "promote.rs"]
 mod promote;
 pub(super) use comments::enclosed;
@@ -42,6 +42,12 @@ use gpui::{
 use std::{cell::Cell, rc::Rc};
 
 fn debug_symbol(shape: &'static [(f32, f32)], color: u32, filled: bool) -> impl IntoElement {
+    vector_symbol(shape, color, filled, px(2.))
+}
+
+fn vector_symbol(
+    shape: &'static [(f32, f32)], color: u32, filled: bool, stroke: Pixels,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -49,7 +55,7 @@ fn debug_symbol(shape: &'static [(f32, f32)], color: u32, filled: bool) -> impl 
             let mut path = if filled {
                 PathBuilder::fill()
             } else {
-                PathBuilder::stroke(px(2.))
+                PathBuilder::stroke(stroke)
             };
             path.move_to(at(shape[0]));
             for &p in &shape[1..] {
@@ -63,6 +69,62 @@ fn debug_symbol(shape: &'static [(f32, f32)], color: u32, filled: bool) -> impl 
     )
     .absolute()
     .size_full()
+}
+
+fn pin_mark(
+    glyph: &'static str,
+    borrow: Option<super::pin_display::MutableBorrow>,
+    tint: u32,
+    zoom: f32,
+    connected: bool,
+) -> gpui::AnyElement {
+    let Some(borrow) = borrow else { return glyph.into_any_element() };
+    const DIAMOND: &[(f32, f32)] = &[(0.5, 0.08), (0.92, 0.5), (0.5, 0.92), (0.08, 0.5)];
+    let size = px(13. * zoom);
+    let units = |fraction: f32| size * fraction;
+    div()
+        .relative()
+        .size(size)
+        .flex_shrink_0()
+        .child(vector_symbol(DIAMOND, tint, connected, px((1.4 * zoom).max(0.7))))
+        .when(borrow.collection, |icon| {
+            let dot = rgb(if connected { style::BODY } else { tint });
+            icon.children([0.33, 0.52].into_iter().flat_map(|y| {
+                [0.33, 0.52].into_iter().map(move |x| {
+                    div().absolute().left(units(x)).top(units(y)).size(units(0.15)).bg(dot)
+                })
+            }))
+        })
+        .into_any_element()
+}
+
+fn pin_tints(
+    signal: Signal,
+    aggregate: bool,
+    tone: Option<super::pin_palette::Tone>,
+) -> (u32, u32) {
+    let fallback = if aggregate { style::COLLECTION_TINT } else { color(signal) };
+    (fallback, tone.map_or(fallback, |tone| tone.rgb))
+}
+
+fn getter_tooltip(name: &str, view: &super::pin_display::PinView<'_>) -> String {
+    let ty = view.data_type().unwrap_or("Type undetermined");
+    format!("{name}: {ty}")
+}
+
+fn getter_background(tint: u32) -> gpui::Background {
+    // A soft type-colored top sheen, fading into the dark single-row card.
+    let channel = |shift: u32| {
+        let neutral = (0x51565e_u32 >> shift) & 0xff;
+        let accent = (tint >> shift) & 0xff;
+        (neutral * 3 + accent * 2) / 5
+    };
+    let top = (channel(16) << 16) | (channel(8) << 8) | channel(0);
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(rgb(top), 0.),
+        gpui::linear_color_stop(rgb(0x191c20), 0.67),
+    )
 }
 
 fn watch_marker(zoom: f32) -> impl IntoElement {
@@ -1149,7 +1211,7 @@ impl Editor {
                                         || this.canvas_state.moving_wire.is_some();
                                     let connected = this.graph.links.iter().any(|link| link.to == pin);
                                     !style::inline_field_visible(this.zoom, output, connected, wiring)
-                                        || this.literal_kind_with_type(pin, None).is_none()
+                                        || this.literal_kind(pin).is_none()
                                 })
                                 .map(|(output, slot)| (output, Pin { node: id, slot }))
                         })
@@ -1286,7 +1348,7 @@ impl Editor {
                     return;
                 }
                 let delta = event.delta.pixel_delta(px(24.));
-                if this.has_inline_literal() {
+                if this.has_inline_literal(cx) {
                     this.finish_literal(cx);
                     window.focus(&this.focus, cx);
                 }
@@ -1419,6 +1481,7 @@ impl Editor {
             let title = style::title(node);
             let form = style::collection_card(node);
             let get = form == Some(CollectionCard::Get);
+            let variable_get = style::variable_get_name(node);
             let builder = style::collection_builder(node);
             let row_h = style::row_height(node);
             let title_hint = node
@@ -1440,7 +1503,7 @@ impl Editor {
                 .top(px(node.position[1] * zoom + pan[1]))
                 .w(px(width * zoom))
                 .h(px(height * zoom))
-                .rounded(px(style::RADIUS * zoom))
+                .rounded(px(style::card_radius(node) * zoom))
                 .p(px(style::BORDER * zoom))
                 .bg(rgb(if debug_stopped {
                     0xe74d56
@@ -1503,7 +1566,7 @@ impl Editor {
                         cx.notify();
                     }),
                 )
-                .when(!get, |card| card.child(
+                .when(!get && variable_get.is_none(), |card| card.child(
                     div()
                         .id("card-title")
                         .tooltip(move |_, cx| cx.new(|_| style::Hint(title_hint.clone())).into())
@@ -1544,6 +1607,34 @@ impl Editor {
                         }),
                 ));
             let mut pins = div().flex().justify_between().bg(rgb(style::BODY));
+            if let Some(name) = variable_get
+                && let Some(view) = pin_views.get(Pin { node: id, slot: 0 }, true)
+            {
+                let aggregate = view.tone.is_some_and(|tone| tone.collection)
+                    || style::collection_type(view.type_text());
+                let signal = inferred.signal(Pin { node: id, slot: 0 }, true).unwrap_or(view.signal);
+                let (_, tint) = pin_tints(signal, aggregate, view.tone);
+                let hint = getter_tooltip(name, &view);
+                let left = if self.node_issues.contains_key(&id) { 27. } else { 10. };
+                pins = pins
+                    .rounded(px(row_h * 0.5 * zoom))
+                    .overflow_hidden()
+                    .bg(getter_background(tint))
+                    .child(
+                        div()
+                            .id("variable-get-name")
+                            .flex_1()
+                            .min_w_0()
+                            .pl(px(left * zoom))
+                            .pr(px(1. * zoom))
+                            .h(px(row_h * zoom))
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
+                            .child(div().truncate().min_w_0().child(name.to_owned())),
+                    );
+            }
             for output in [false, true] {
                 let column_width = style::column_width(node, output);
                 let mut column = div().w(px(column_width * zoom))
@@ -1562,10 +1653,9 @@ impl Editor {
                     let aggregate = (builder && output) || (get && !output && slot == 0)
                         || view.tone.is_some_and(|tone| tone.collection)
                         || style::collection_type(view.type_text());
-                    let previous_tint = if aggregate { style::COLLECTION_TINT } else { color(signal) };
-                    let tint = view.tone.map_or(previous_tint, |tone| tone.rgb);
+                    let (previous_tint, tint) = pin_tints(signal, aggregate, view.tone);
                     let connected = connected_pins.contains(&(output, pin));
-                    let hint = view.tooltip();
+                    let hint = variable_get.map_or_else(|| view.tooltip(), |name| getter_tooltip(name, &view));
                     let glyph = if aggregate {
                         if connected { "▦" } else { "▥" }
                     } else {
@@ -1591,13 +1681,16 @@ impl Editor {
                             output,
                         ));
                     }
-                    let literal = if style::inline_field_visible(zoom, output, connected, wiring) {
-                        self.literal_kind_with_type(pin, inferred.label(pin, false))
-                    } else {
-                        None
-                    };
-                    let inline_field = literal.is_some();
+                    let can_show_value = style::inline_field_visible(zoom, output, connected, wiring);
+                    let literal = can_show_value.then(|| self.literal_kind_with_type(pin, inferred.label(pin, false))).flatten();
+                    let saved_read_only = (can_show_value && literal.is_none()).then(|| node.default_at(slot)).flatten();
+                    let inline_field = literal.is_some() || saved_read_only.is_some();
                     let pin_hint = hint.clone();
+                    let icon_tint = if view.tone.is_none() && self.problem.pin == Some((output, pin)) {
+                        0xffdfd4
+                    } else {
+                        tint
+                    };
                     let icon = div()
                         .id("pin-glyph")
                         .when(inline_field && self.canvas_state.wire_menu.is_none() && !live_hint, |d| {
@@ -1611,7 +1704,7 @@ impl Editor {
                         .relative()
                         .h(px(row_h * zoom))
                         .when(view.tone.is_some(), |icon| icon.text_color(rgb(tint)))
-                        .child(glyph)
+                        .child(pin_mark(glyph, view.mutable_borrow, icon_tint, zoom, connected))
                         .when(watched, |icon| icon.child(watch_marker(zoom)));
                     let active = (self.canvas_state.connecting == Some(pin) && output)
                         || (self.canvas_state.connecting_input == Some(pin) && !output);
@@ -1632,7 +1725,7 @@ impl Editor {
                             "Vec".into()
                         };
                         (name, view.data_type().map(str::to_owned), None)
-                    } else if get {
+                    } else if get || variable_get.is_some() {
                         (String::new(), None, None)
                     } else {
                         let (label, tint) = view.main_canvas_label(literal.is_some(), type_tint);
@@ -1670,7 +1763,16 @@ impl Editor {
                                 )
                             },
                         )
-                        .when_some(literal, |d, kind| d.child(self.literal_field(pin, kind, cx)));
+                        .when_some(literal, |d, kind| d.child(self.literal_field(pin, kind, cx)))
+                        .when_some(saved_read_only.map(str::to_owned), |d, raw| d.child(
+                            div().id(("saved-pin-value", slot)).min_w_0().truncate()
+                                .text_color(rgb(style::MUTED))
+                                .tooltip(move |_, cx| {
+                                    let caption = format!("Saved value (read-only): {raw}");
+                                    cx.new(|_| Hint(caption)).into()
+                                })
+                                .child("Read only")
+                        ));
                     column = column.child(
                         div()
                             .id((if output { "pin-out" } else { "pin-in" }, slot))
@@ -1840,8 +1942,11 @@ impl Editor {
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_size(px(badge * 0.7))
                         .absolute()
-                        .top(px(if get { 2. * zoom } else { ((HEADER + 2. * style::BORDER) * zoom - badge) * 0.5 }))
-                        .right(px(6. * zoom))
+                        .top(px(if get { 2. * zoom } else {
+                            ((if variable_get.is_some() { row_h } else { HEADER } + 2. * style::BORDER) * zoom - badge) * 0.5
+                        }))
+                        .when(variable_get.is_some(), |d| d.left(px(5. * zoom)))
+                        .when(variable_get.is_none(), |d| d.right(px(6. * zoom)))
                         .w(px(badge))
                         .h(px(badge))
                         .cursor_pointer()
@@ -1859,7 +1964,7 @@ impl Editor {
                         .child("!"),
                 );
             }
-            if !node.value.is_empty() {
+            if style::shows_value_footer(node) {
                 card = card.child(
                     div()
                         .h(px(style::VALUE_HEIGHT * zoom))
@@ -1892,7 +1997,7 @@ impl Editor {
                         .top(px(node.position[1] * zoom + pan[1] - 2.))
                         .w(px(width * zoom + 4.))
                         .h(px(height * zoom + 4.))
-                        .rounded(px(style::RADIUS * zoom + 2.))
+                        .rounded(px(style::card_radius(node) * zoom + 2.))
                         .border_2()
                         .border_color(rgb(0xe74d56)),
                 );

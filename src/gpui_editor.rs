@@ -1124,3 +1124,7 @@ impl Editor {
         .detach();
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "gpui_editor/generated_parens_native_tests.rs"]
+mod generated_parens_native_tests;

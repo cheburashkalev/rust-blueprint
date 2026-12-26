@@ -1,3 +1,6 @@
+#[path = "details_arguments.rs"]
+mod argument_defaults;
+
 use super::inspector::{Properties, action, checkbox};
 use super::{
     Editor,
@@ -21,6 +24,7 @@ pub(super) struct PanelState {
     pub(super) picker: Option<super::picker::Picker>,
     pub(super) signature: Option<super::signature::SignatureState>,
     selected: Option<NodeId>,
+    arguments: std::collections::BTreeMap<crate::graph::Pin, argument_defaults::Draft>,
     pub(super) fields: Vec<(Field, Entity<TextInput>, Subscription)>,
     pub(super) extension_fields: Vec<(
         super::extensions::ExtensionKey,
@@ -40,11 +44,9 @@ pub(super) enum Field {
     JsonName(Option<String>),
     ReturnType,
     EventLimit,
-    Argument(usize),
     LoopLabel,
     JumpLabel,
     MatchPattern(usize),
-    InputDefault(usize),
 }
 
 pub(super) fn button(
@@ -170,15 +172,6 @@ impl Editor {
                                 return;
                             }
                         },
-                        Field::Argument(index) => {
-                            if let Some(argument) = node
-                                .function
-                                .as_mut()
-                                .and_then(|function| function.parameters.get_mut(index))
-                            {
-                                argument.value = value;
-                            }
-                        }
                         Field::ReturnType => node.return_type = value,
                         Field::EventLimit => unreachable!(),
                         Field::LoopLabel => node.loop_label = value,
@@ -188,13 +181,6 @@ impl Editor {
                                 return;
                             };
                             arm.pattern = value;
-                        }
-                        Field::InputDefault(slot) => {
-                            if value.trim().is_empty() {
-                                node.input_defaults.remove(&slot);
-                            } else {
-                                node.input_defaults.insert(slot, value);
-                            }
                         }
                         Field::JsonName(_) => {}
                     }
@@ -313,12 +299,15 @@ impl Editor {
 
     pub(super) fn edit_node_arguments(&mut self, id: NodeId, edit: ArgumentEdit) -> anyhow::Result<()> {
         self.graph.edit_arguments(id, edit)?;
+        self.panel.arguments.retain(|pin, _| pin.node != id);
         self.panel.fields.clear();
         self.record_change("Edit arguments", Vec::new());
         Ok(())
     }
 
     fn detail_properties(&mut self, cx: &mut Context<Self>) -> Properties {
+        // An edited field may still need to commit after losing focus.
+        self.panel.arguments.retain(|pin, _| self.graph.nodes.contains_key(&pin.node));
         if self.panel.selected != self.selected {
             self.panel.local_properties = None;
             self.panel.fields.clear();
@@ -476,7 +465,7 @@ impl Editor {
             group.value("Type", node.struct_type.clone());
             group.value(
                 "Behavior",
-                "Each Make node stores its own field expressions. Connected pins override these values; Default is not required.",
+                "Each Make node stores its own field values. Connected pins override these values; Default is not required.",
             );
             for (index, name) in syntax.inputs.iter().enumerate() {
                 let slot = node.kind.inputs().len() + index;
@@ -484,13 +473,9 @@ impl Editor {
                     .input_types
                     .get(index)
                     .map_or("Rust expression", String::as_str);
-                group.row(
+                group.argument_row(
                     format!("{name} : {rust_type}"),
-                    self.field(
-                        Field::InputDefault(slot),
-                        node.default_at(slot).unwrap_or_default().to_owned(),
-                        cx,
-                    ),
+                    self.argument_control(crate::graph::Pin { node: id, slot }, cx),
                 );
                 let status = if self
                     .graph
@@ -498,11 +483,11 @@ impl Editor {
                     .iter()
                     .any(|link| link.to == crate::graph::Pin { node: id, slot })
                 {
-                    "Connected pin overrides the expression"
+                    "Connected pin overrides the default"
                 } else if node.default_at(slot).is_some() {
-                    "Expression used for this instance"
+                    "Default used for this instance"
                 } else {
-                    "Enter an expression or connect a value"
+                    "Enter a value or connect a pin"
                 };
                 group.row(format!("{name} input"), div().min_w_0().child(status));
             }
@@ -818,19 +803,22 @@ impl Editor {
             );
         }
         if let Some(function) = &node.function {
-            content
-                .group("Function")
-                .value("Return type", function.returns.clone());
+            let inferred = self.graph_pin_types();
+            let out = crate::graph::Pin { node: id, slot: usize::from(node.kind == Kind::RustCallExec) };
+            let returns = super::pin_display::PinViews::new(self, &inferred).get(out, true).and_then(|view| view.data_type().map(str::to_owned))
+                .unwrap_or_else(|| function.returns.clone());
+            content.group("Function").value("Return type", returns);
             for (index, argument) in function.parameters.iter().enumerate() {
+                let pin = crate::graph::Pin { node: id, slot: node.kind.inputs().len() + index };
+                let ty = super::pin_display::PinViews::new(self, &inferred).get(pin, false).map(|view| view.type_text().to_owned())
+                    .unwrap_or_else(|| argument.rust_type.clone());
                 if argument.name == "self" {
-                    content
-                        .group("Receiver")
-                        .value("Target", argument.rust_type.clone());
+                    content.group("Receiver").value("Target", ty);
                     continue;
                 }
-                content.group("Arguments").row(
-                    format!("{} ({})", argument.name, argument.rust_type),
-                    self.field(Field::Argument(index), argument.value.clone(), cx),
+                content.group("Arguments").argument_row(
+                    format!("{} ({ty})", argument.name),
+                    self.argument_control(pin, cx),
                 );
             }
         }
@@ -945,13 +933,9 @@ impl Editor {
             }
             _ => None,
         } {
-            content.group("Flow Control").row(
+            content.group("Flow Control").argument_row(
                 label,
-                self.field(
-                    Field::InputDefault(1),
-                    node.default_at(1).unwrap_or_default().into(),
-                    cx,
-                ),
+                self.argument_control(crate::graph::Pin { node: id, slot: 1 }, cx),
             );
         }
         if node.kind == Kind::BreakStruct {
@@ -1009,13 +993,9 @@ impl Editor {
             group.value("Behavior", hint);
             for slot in node.kind.inputs().len()..node.pin_count(false) {
                 if let Some((name, _)) = node.pin(slot, false) {
-                    group.row(
+                    group.argument_row(
                         name,
-                        self.field(
-                            Field::InputDefault(slot),
-                            node.default_at(slot).unwrap_or_default().into(),
-                            cx,
-                        ),
+                        self.argument_control(crate::graph::Pin { node: id, slot }, cx),
                     );
                 }
             }
@@ -1028,15 +1008,11 @@ impl Editor {
         }
         if node.kind == Kind::Select {
             let group = content.group("Select");
-            group.value("Evaluation","Only the selected alternative runs. Connected pins override these Rust expressions.");
+            group.value("Evaluation","Only the selected alternative runs. Connected pins override these defaults.");
             for (slot, label) in ["Condition", "True", "False"].into_iter().enumerate() {
-                group.row(
+                group.argument_row(
                     label,
-                    self.field(
-                        Field::InputDefault(slot),
-                        node.default_at(slot).unwrap_or_default().into(),
-                        cx,
-                    ),
+                    self.argument_control(crate::graph::Pin { node: id, slot }, cx),
                 );
             }
         }

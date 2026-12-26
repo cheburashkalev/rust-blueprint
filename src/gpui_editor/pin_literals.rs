@@ -8,67 +8,113 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{Entity, Focusable, Window};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Literal {
+pub(in crate::gpui_editor) enum Literal {
     Boolean,
     Number(String),
     Text(bool),
-    UntypedItem,
+    TextPattern,
+    Char,
     Enum(Vec<String>),
 }
 pub(super) struct Edit {
     pin: Pin,
     original: String,
     kind: Literal,
-    inline: bool,
+    original_source: Option<String>,
+    _changes: gpui::Subscription,
     input: Entity<TextInput>,
 }
 
+impl Edit {
+    fn inline(&self, cx: &gpui::App) -> bool {
+        !matches!(self.kind, Literal::Enum(_))
+            && !self.input.read(cx).is_multiline()
+    }
+}
+
 impl Literal {
+    pub(in crate::gpui_editor) fn is_text(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::TextPattern)
+    }
+
+    pub(in crate::gpui_editor) fn preserves_newlines(&self) -> bool {
+        self.is_text() || matches!(self, Self::Char)
+    }
+
     fn multiline(&self, displayed: &str) -> bool {
-        matches!(self, Self::Text(_) | Self::UntypedItem) && displayed.contains(['\n', '\r'])
+        self.preserves_newlines() && displayed.contains(['\n', '\r'])
     }
 
     fn edits_inline(&self, displayed: &str) -> bool {
         !matches!(self, Self::Boolean | Self::Enum(_)) && !self.multiline(displayed)
     }
 
-    fn display(&self, raw: &str) -> String {
+    /// Decode only representations that this typed editor owns. Arbitrary
+    /// existing Rust stays verbatim in the graph and is never editable text.
+    pub(in crate::gpui_editor) fn stored_text(&self, raw: &str) -> Option<String> {
         match self {
-            Self::Text(owned) => {
-                let source = if *owned {
-                    raw.strip_prefix("String::from(")
-                        .and_then(|s| s.strip_suffix(')'))
-                        .unwrap_or(raw)
-                } else {
-                    raw
+            Self::Text(owned) => string_literal_value(raw, *owned),
+            Self::TextPattern => string_literal_value(raw, false),
+            Self::Boolean => syn::parse_str::<syn::LitBool>(raw).ok().map(|v| v.value.to_string()),
+            Self::Char => syn::parse_str::<syn::LitChar>(raw).ok()
+                .filter(|v| v.suffix().is_empty()).map(|v| v.value().to_string()),
+            Self::Number(ty) => {
+                let expr = syn::parse_str::<syn::Expr>(raw).ok()?;
+                let (lit, minus) = match expr {
+                    syn::Expr::Lit(v) => (v.lit, ""),
+                    syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => {
+                        let syn::Expr::Lit(v) = *u.expr else { return None };
+                        (v.lit, "-")
+                    }
+                    _ => return None,
                 };
-                syn::parse_str::<syn::LitStr>(source).map_or_else(|_| raw.to_owned(), |s| s.value())
+                let (value, suffix) = match &lit {
+                    syn::Lit::Int(v) => (v.base10_digits(), v.suffix()),
+                    syn::Lit::Float(v) => (v.base10_digits(), v.suffix()),
+                    _ => return None,
+                };
+                if !(suffix.is_empty() || suffix == ty || ty == "number") {
+                    return None;
+                }
+                let value = format!("{minus}{value}");
+                self.parse(&value).ok().map(|_| value)
             }
-            Self::UntypedItem => syn::parse_str::<syn::LitStr>(raw)
-                .map_or_else(|_| raw.to_owned(), |s| s.value()),
-            _ => raw.to_owned(),
+            Self::Enum(options) => options.iter().find(|option| option.as_str() == raw.trim()).cloned(),
         }
     }
 
-    fn parse(&self, raw: &str) -> Result<String> {
+    pub(in crate::gpui_editor) fn caption(&self, source: Option<&str>) -> String {
+        if let Some(raw) = source {
+            return self.stored_text(raw).map_or_else(|| "Replace value…".into(), |value| {
+                if value.is_empty() { "\"\"".into() } else { value.escape_debug().to_string() }
+            });
+        }
+        match self {
+            Self::TextPattern => "+ text (&str)".into(),
+            Self::Text(_) => "+ text".into(),
+            Self::Char => "+ char".into(),
+            Self::Boolean => "Set true".into(),
+            Self::Number(ty) => format!("+ {ty}"),
+            Self::Enum(_) => "Choose value".into(),
+        }
+    }
+
+    pub(in crate::gpui_editor) fn parse(&self, raw: &str) -> Result<String> {
         let text = raw.trim();
         match self {
-            Self::Text(owned) => {
+            Self::Text(_) | Self::TextPattern => {
                 let quoted = format!("{raw:?}");
-                Ok(if *owned {
-                    format!("String::from({quoted})")
+                Ok(if matches!(self, Self::Text(true)) {
+                    format!("::std::string::String::from({quoted})")
                 } else {
                     quoted
                 })
             }
-            Self::UntypedItem => {
-                if let Ok(value) = text.parse::<bool>() {
-                    return Ok(value.to_string());
-                }
-                if let Ok(number) = Self::Number("number".into()).parse(text) {
-                    return Ok(number);
-                }
-                Ok(format!("{raw:?}"))
+            Self::Char => {
+                let mut characters = raw.chars();
+                let ch = characters.next().context("Enter one character")?;
+                ensure!(characters.next().is_none(), "Enter one character without quotes");
+                Ok(format!("{ch:?}"))
             }
             Self::Boolean => Ok(text
                 .parse::<bool>()
@@ -131,30 +177,85 @@ impl Literal {
     }
 }
 
+fn string_literal_value(raw: &str, owned: bool) -> Option<String> {
+    let raw = raw.trim();
+    if !owned {
+        return syn::parse_str::<syn::LitStr>(raw).ok().map(|s| s.value());
+    }
+    let syn::Expr::Call(call) = syn::parse_str::<syn::Expr>(raw).ok()? else { return None };
+    let syn::Expr::Path(path) = *call.func else { return None };
+    let path = quote::ToTokens::to_token_stream(&path).to_string().replace(' ', "");
+    if !matches!(path.as_str(), "String::from" | "::std::string::String::from"
+        | "std::string::String::from" | "::alloc::string::String::from" | "alloc::string::String::from")
+        || call.args.len() != 1 { return None; }
+    let syn::Expr::Lit(arg) = call.args.first()? else { return None };
+    let syn::Lit::Str(text) = &arg.lit else { return None };
+    Some(text.value())
+}
+
+fn string_kind(raw: &str, nominal: super::super::pin_palette::Nominal) -> Option<Literal> {
+    let ty = syn::parse_str::<syn::Type>(raw).ok()?;
+    if matches!(&ty, syn::Type::Reference(r) if r.mutability.is_none()
+        && matches!(&*r.elem, syn::Type::Path(p) if p.qself.is_none() && p.path.is_ident("str")))
+    {
+        return Some(Literal::Text(false));
+    }
+    (super::super::pin_palette::tone(raw, nominal)
+        .is_some_and(|tone| !tone.collection && tone.rgb == super::super::pin_palette::STRING))
+        .then_some(Literal::Text(true))
+}
+
+pub(in crate::gpui_editor) fn standard_replace_pattern(node: &crate::graph::Node) -> Option<(usize, usize)> {
+    let function = node.function.as_ref()?;
+    let names = function.parameters.iter().map(|p| p.name.as_str());
+    if function.path != "str::replace" || !function.method || !names.eq(["self", "from", "to"])
+        || !function.docs.url.as_deref().is_some_and(|url| url.starts_with("https://doc.rust-lang.org/")
+            && url.ends_with("/std/primitive.str.html#method.replace"))
+    {
+        return None;
+    }
+    let receiver = node.kind.inputs().len();
+    Some((receiver, receiver + 1))
+}
+
 impl Editor {
-    pub(super) fn literal_kind(&self, pin: Pin) -> Option<Literal> {
-        let node = self.graph.nodes.get(&pin.node)?;
-        if style::collection_builder(node) {
-            return self.literal_kind_with_type(pin, self.graph_pin_types().label(pin, false));
-        }
-        self.literal_kind_with_type(pin, None)
+    pub(in crate::gpui_editor) fn literal_kind(&self, pin: Pin) -> Option<Literal> {
+        self.literal_kind_with_type(pin, self.graph_pin_types().label(pin, false))
     }
 
-    pub(super) fn literal_kind_with_type(&self, pin: Pin, inferred: Option<&str>) -> Option<Literal> {
+    pub(in crate::gpui_editor) fn literal_kind_with_type(&self, pin: Pin, inferred: Option<&str>) -> Option<Literal> {
         let node = self.graph.nodes.get(&pin.node)?;
-        let builder = style::collection_builder(node);
         let (_, signal) = node.pin(pin.slot, false)?;
         if signal == Signal::Flow {
             return None;
         }
-        let ty = node.input_type(pin.slot).or(inferred.filter(|_| builder)).unwrap_or("").replace(' ', "");
+        let raw = inferred.or_else(|| node.input_type(pin.slot)).unwrap_or("");
+        if let Some(kind) = string_kind(raw, self.pin_nominal(pin, false)) {
+            return Some(kind);
+        }
+        if standard_replace_pattern(node).is_some_and(|(receiver, slot)| {
+            slot == pin.slot && node.default_at(slot).is_none()
+                && !self.graph.links.iter().any(|link| link.to == pin)
+                && self.graph.links.iter().find(|link| link.to == Pin { node: pin.node, slot: receiver })
+                    .is_some_and(|link| {
+                        let types = self.graph_pin_types();
+                        let source = link.from;
+                        types.label(source, true)
+                            .or_else(|| self.graph.nodes.get(&source.node)?.pin_declared_type(source.slot, true))
+                            .and_then(|ty| string_kind(ty, self.pin_nominal(source, true)))
+                            .is_some()
+                    })
+        }) {
+            // An explicit textual default is one legal choice of Pattern.
+            // Keep the signature generic until the user makes that choice.
+            return Some(Literal::TextPattern);
+        }
+        let ty = raw.replace(' ', "");
         match ty.as_str() {
             "bool" => Some(Literal::Boolean),
+            "char" => Some(Literal::Char),
             "f32" | "f64" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16"
             | "u32" | "u64" | "u128" | "usize" => Some(Literal::Number(ty)),
-            "String" | "std::string::String" | "alloc::string::String" => Some(Literal::Text(true)),
-            "&str" | "implAsRef<str>" => Some(Literal::Text(false)),
-            _ if ty.starts_with("&'") && ty.ends_with("str") => Some(Literal::Text(false)),
             "" if matches!(
                 node.kind,
                 Kind::Operator(
@@ -175,7 +276,6 @@ impl Editor {
             {
                 Some(Literal::Number("number".into()))
             }
-            "" | "_" | "{unknown}" if builder => Some(Literal::UntypedItem),
             "" => None,
             _ => {
                 let doc = self.document.as_ref()?;
@@ -197,15 +297,17 @@ impl Editor {
         }
     }
 
-    pub(super) fn change_literal(&mut self, pin: Pin, text: Option<&str>) -> Result<()> {
-        ensure!(
-            !self.graph.links.iter().any(|l| l.to == pin),
-            "Disconnect this input before editing"
-        );
-        let kind = self
-            .literal_kind(pin)
-            .context("Input has no literal editor")?;
-        let value = text.map(|t| kind.parse(t)).transpose()?;
+    pub(in crate::gpui_editor) fn change_literal(&mut self, pin: Pin, text: Option<&str>) -> Result<()> {
+        ensure!(!self.graph.links.iter().any(|link| link.to == pin), "Disconnect this input before editing");
+        let kind = self.literal_kind(pin).context("Connect a value or wait for a concrete type")?;
+        let value = if let Some(text) = text {
+            Some(kind.parse(text)?)
+        } else {
+            ensure!(self.graph.nodes.get(&pin.node).and_then(|node| node.default_at(pin.slot))
+                .is_none_or(|raw| kind.stored_text(raw).is_some()),
+                "Saved expressions are read-only; replace with a typed value or connect a wire");
+            None
+        };
         let node = self
             .graph
             .nodes
@@ -228,9 +330,11 @@ impl Editor {
         let Some(kind) = self.literal_kind(pin) else {
             return;
         };
-        let old = self.graph.nodes[&pin.node]
-            .default_at(pin.slot)
-            .unwrap_or("");
+        if self.graph.links.iter().any(|link| link.to == pin) {
+            return;
+        }
+        let stored = self.graph.nodes[&pin.node].default_at(pin.slot).map(str::to_owned);
+        let old = stored.as_deref().unwrap_or("");
         if kind == Literal::Boolean {
             let next = if old == "true" { "false" } else { "true" };
             if let Err(err) = self.change_literal(pin, Some(next)) {
@@ -239,15 +343,24 @@ impl Editor {
             window.focus(&self.focus, cx);
             return;
         }
-        let original = kind.display(old);
+        let original = kind.stored_text(old).unwrap_or_default();
         let inline = kind.edits_inline(&original);
         let multiline = kind.multiline(&original);
         let zoom = self.zoom;
         let input = cx.new(|cx| {
             if inline {
-                TextInput::canvas_property(original.clone(), zoom, cx)
+                if kind.preserves_newlines() {
+                    TextInput::canvas_text_property(original.clone(), zoom, cx)
+                        .with_placeholder(if kind.is_text() { "Plain text" } else { "One character" })
+                } else {
+                    TextInput::canvas_property(original.clone(), zoom, cx)
+                }
             } else if multiline {
-                TextInput::multiline_property(original.clone(), cx)
+                if kind.preserves_newlines() {
+                    TextInput::multiline_canvas_text(original.clone(), cx)
+                } else {
+                    TextInput::multiline_property(original.clone(), cx)
+                }
             } else {
                 TextInput::property(original.clone(), cx)
             }
@@ -257,13 +370,14 @@ impl Editor {
             pin,
             original,
             kind,
-            inline,
+            original_source: stored,
+            _changes: cx.subscribe(&input, |_, _, _: &super::super::input::Change, cx| cx.notify()),
             input,
         });
     }
 
-    pub(super) fn has_inline_literal(&self) -> bool {
-        self.canvas_state.literal.as_ref().is_some_and(|edit| edit.inline)
+    pub(super) fn has_inline_literal(&self, cx: &gpui::App) -> bool {
+        self.canvas_state.literal.as_ref().is_some_and(|edit| edit.inline(cx))
     }
 
     pub(in crate::gpui_editor) fn commit_blurred_literal(
@@ -287,8 +401,16 @@ impl Editor {
         if let Some(edit) = self.canvas_state.literal.take() {
             let text = edit.input.read(cx).value();
             if text == edit.original
-                && !(explicit && text.is_empty() && matches!(edit.kind, Literal::Text(_)))
+                && !(explicit && text.is_empty() && edit.kind.is_text()
+                    && edit.original_source.as_deref().and_then(|raw| edit.kind.stored_text(raw)).is_none())
             {
+                return;
+            }
+            if self.literal_kind(edit.pin).as_ref() != Some(&edit.kind)
+                || self.graph.nodes.get(&edit.pin.node).and_then(|node| node.default_at(edit.pin.slot))
+                    != edit.original_source.as_deref()
+            {
+                self.canvas_state.error = Some("Input changed; reopen its field before editing".into());
                 return;
             }
             if let Err(err) = self.change_literal(edit.pin, Some(text)) {
@@ -305,7 +427,7 @@ impl Editor {
     ) -> impl IntoElement {
         let (height, font, inset) = canvas_literal_size(self.zoom);
         if let Some(edit) = self.canvas_state.literal.as_ref()
-            .filter(|edit| edit.inline && edit.pin == pin)
+            .filter(|edit| edit.inline(cx) && edit.pin == pin)
         {
             return div()
                 .id(("pin-literal", pin.slot))
@@ -335,23 +457,14 @@ impl Editor {
                 }));
         }
         let raw = self.graph.nodes[&pin.node].default_at(pin.slot);
-        let label = match (&kind, raw) {
-            (Literal::Boolean, Some("true")) => "☑ true".into(),
-            (Literal::Boolean, Some("false")) => "☐ false".into(),
-            (Literal::Boolean, None) => "□ bool".into(),
-            (Literal::Text(_), None) => "+ text".into(),
-            (Literal::UntypedItem, None) => "+ value".into(),
-            (Literal::Number(ty), None) => format!("+ {ty}"),
-            (Literal::Enum(_), value) => format!(
-                "{} ▾",
-                value
-                    .and_then(|v| v.rsplit("::").next())
-                    .unwrap_or("Select")
-            ),
-            (Literal::Text(_), Some(value)) => format!("{:?}", kind.display(value)),
-            (_, Some(value)) => value.to_owned(),
+        let stored = raw.and_then(|value| kind.stored_text(value));
+        let legacy = raw.filter(|_| stored.is_none()).map(str::to_owned);
+        let label = if legacy.is_some() && kind == Literal::Boolean {
+            "Replace with true".into()
+        } else {
+            kind.caption(raw)
         };
-        let edits_inline = kind.edits_inline(&raw.map(|value| kind.display(value)).unwrap_or_default());
+        let edits_inline = kind.edits_inline(stored.as_deref().unwrap_or_default());
         div()
             .id(("pin-literal", pin.slot))
             .flex_1()
@@ -369,6 +482,12 @@ impl Editor {
             .text_size(px(font))
             .cursor(if edits_inline { CursorStyle::IBeam } else { CursorStyle::PointingHand })
             .hover(|d| d.bg(rgb(0x202c37)).border_color(rgb(0x91baf1)))
+            .when_some(legacy.clone(), |field, source| field.tooltip(move |_, cx| {
+                cx.new(|_| style::Hint(format!("Saved expression (read-only): {source}"))).into()
+            }))
+            .when(legacy.is_none() && kind.is_text(), |field| field.tooltip(|_, cx| {
+                cx.new(|_| style::Hint("Plain text · no quotes needed · Shift+Enter for a new line".into())).into()
+            }))
             .child(div().min_w_0().truncate().child(label))
             .on_mouse_down(
                 MouseButton::Left,
@@ -392,7 +511,7 @@ impl Editor {
     }
 
     pub(super) fn literal_popup(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let Some(edit) = self.canvas_state.literal.as_ref().filter(|edit| !edit.inline) else {
+        let Some(edit) = self.canvas_state.literal.as_ref().filter(|edit| !edit.inline(cx)) else {
             return div();
         };
         let pin = edit.pin;
@@ -406,9 +525,9 @@ impl Editor {
         } else {
             &[]
         };
-        let multiline = edit.kind.multiline(&edit.original);
+        let multiline = edit.input.read(cx).is_multiline();
         let extra = if multiline {
-            20. * edit.original.lines().count().clamp(3, 8) as f32
+            20. * edit.input.read(cx).value().lines().count().clamp(3, 8) as f32
         } else {
             (choices.len() as f32 * 25.).min(156.)
         };
@@ -484,6 +603,10 @@ impl Editor {
                 super::super::scroll::ScrollArea::new("pin-choices", list)
                     .axis(gpui::Axis::Vertical),
             );
+        }
+        if edit.kind.is_text() {
+            popup = popup.child(div().text_size(px(11.)).text_color(rgb(0xb3c3d5))
+                .child("Plain text (no quotes needed)"));
         }
         popup.child(
             div()

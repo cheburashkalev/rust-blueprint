@@ -179,3 +179,60 @@ fn bp083_exec_and_value_calls_share_no_slot_offsets() -> Result<()> {
     assert_eq!(loaded.inferred_pins()?.label(pin(id, 0), true), Some("i64"));
     Ok(())
 }
+
+
+#[test]
+fn an_observed_instantiation_flows_through_more_than_one_generic_call() -> Result<()> {
+    let mut graph = Graph::empty();
+    let first = add(&mut graph, "fn source() -> Alias")?;
+    let pack = add(&mut graph, "fn pack<Element>(value: Element) -> (Vec<Element>, Element)")?;
+    let pass = add(&mut graph, "fn pass<T>(value: T) -> T")?;
+    graph.connect(link(first, pack, 1))?;
+    graph.connect(link(pack, pass, 1))?;
+    let before = serde_json::to_vec(&graph)?;
+    let data = BTreeMap::from([(pin(first, 1), "bool".into())]);
+    let inferred = graph.inferred_pins_with(&data)?;
+    assert_eq!(inferred.label(pin(pack, 1), false), Some("bool"));
+    assert_eq!(inferred.label(pin(pass, 1), false), Some("(Vec<bool>, bool)"));
+    assert_eq!(inferred.label(pin(pass, 1), true), Some("(Vec<bool>, bool)"));
+    assert_eq!(serde_json::to_vec(&graph)?, before);
+    graph.links.clear();
+    let inferred = graph.inferred_pins_with(&BTreeMap::from([(
+        pin(pack, 1), "(Vec<i64>, i64)".into(),
+    )]))?;
+    assert_eq!(inferred.label(pin(pack, 1), false), Some("i64"));
+    assert_eq!(inferred.label(pin(pass, 1), true), None);
+    Ok(())
+}
+
+#[test]
+fn one_unrepresentable_semantic_constraint_does_not_erase_other_proven_types() -> Result<()> {
+    let mut graph = Graph::empty();
+    let make = add(&mut graph, "fn make<T>() -> T")?;
+    let use_value = add(&mut graph, "fn consume(value: Alias)")?;
+    let separate = add(&mut graph, "fn unrelated() -> DeclaredAlias")?;
+    graph.connect(link(make, use_value, 1))?;
+    let data = BTreeMap::from([
+        (pin(make, 1), "bool".into()),
+        (pin(separate, 1), "Vec<i64>".into()),
+    ]);
+    let inferred = graph.inferred_pins_with(&data)?;
+    assert_eq!(inferred.label(pin(separate, 1), true), Some("Vec<i64>"));
+    assert_eq!(inferred.label(pin(make, 1), true), Some("bool"));
+    graph.validate()?; // no compatibility rule or on-disk signature was changed
+    Ok(())
+}
+
+
+#[test]
+fn partial_observations_do_not_overwrite_a_resolved_generic_pin() -> Result<()> {
+    let mut graph = Graph::empty();
+    let make = add(&mut graph, "fn make<T>() -> Vec<T>")?;
+    let consume = add(&mut graph, "fn consume(values: Vec<i64>)")?;
+    graph.connect(link(make, consume, 1))?;
+    let facts = BTreeMap::from([(pin(make, 1), "Vec<_>".into())]);
+    assert_eq!(graph.inferred_pins_with(&facts)?.label(pin(make, 1), true), Some("Vec<i64>"));
+    graph.links.clear();
+    assert_eq!(graph.inferred_pins_with(&facts)?.label(pin(make, 1), true), Some("Vec<_>"));
+    Ok(())
+}

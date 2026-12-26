@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use syn::spanned::Spanned;
 
 use super::{CompilerExtension, NodeSpans, missing_input};
 use crate::{
@@ -13,6 +14,14 @@ use crate::{
 };
 
 type OperandRanges = Vec<(std::ops::Range<usize>, Pin)>;
+
+// These sites delimit a whole value. Opaque template fragments and nested
+// operands retain their original grouping.
+#[derive(Clone, Copy)]
+pub(super) enum ValueSite {
+    Grouped,
+    Complete,
+}
 
 pub struct Values<'a> {
     pub graph: &'a Graph,
@@ -24,6 +33,9 @@ pub struct Values<'a> {
     spans: &'a RefCell<NodeSpans>,
     // Byte offsets within expressions, before the enclosing statement is written.
     children: RefCell<BTreeMap<NodeId, OperandRanges>>,
+    // A shared expression can occur both grouped and ungrouped in one statement.
+    // Keep operand ranges in the grouped coordinates and normalize on lookup.
+    generated_widths: RefCell<BTreeMap<NodeId, usize>>,
 }
 
 impl<'a> Values<'a> {
@@ -43,6 +55,7 @@ impl<'a> Values<'a> {
             extension,
             spans,
             children: Default::default(),
+            generated_widths: Default::default(),
         }
     }
 
@@ -92,6 +105,7 @@ impl<'a> Values<'a> {
             }
             if ready {
                 let expression = self.expression(pin, node)?;
+                let expression = self.at_site(pin, expression, ValueSite::Complete);
                 let start = code.len();
                 write!(code, "{indent}let v{} = ", id.0)?;
                 self.record_children(id, code.len(), &expression);
@@ -123,6 +137,15 @@ impl<'a> Values<'a> {
         &mut self,
         pin: Pin,
         target: (&mut String, &str),
+    ) -> Result<Option<String>> {
+        self.inline_or_connected_at(pin, target, ValueSite::Grouped)
+    }
+
+    pub(super) fn inline_or_connected_at(
+        &mut self,
+        pin: Pin,
+        target: (&mut String, &str),
+        site: ValueSite,
     ) -> Result<Option<String>> {
         if let Some(root) = self.inputs.get(&pin)
             && let Some(node) = self.graph.nodes.get(&root.node)
@@ -156,7 +179,7 @@ impl<'a> Values<'a> {
                 | Kind::Operator(_)
                 | Kind::Boolean
                 | Kind::Variant(Variant::None) => {
-                    return self.inline_value(*root).map(Some);
+                    return self.inline_value(*root).map(|value| Some(self.at_site(*root, value, site)));
                 }
                 _ => {}
             }
@@ -265,10 +288,27 @@ impl<'a> Values<'a> {
     }
 
     pub(super) fn inline_input(&self, pin: Pin) -> Result<Option<String>> {
+        self.inline_input_at(pin, ValueSite::Grouped)
+    }
+
+    pub(super) fn inline_input_at(&self, pin: Pin, site: ValueSite) -> Result<Option<String>> {
         match self.inputs.get(&pin) {
-            Some(source) => self.inline_value(*source).map(Some),
+            Some(&source) => self.inline_value(source).map(|value| Some(self.at_site(source, value, site))),
             None => Ok(self.fallback(pin)),
         }
+    }
+
+    fn at_site(&self, pin: Pin, mut value: String, site: ValueSite) -> String {
+        if matches!(site, ValueSite::Complete)
+            && self.generated_widths.borrow().get(&pin.node) == Some(&value.len())
+        {
+            // Only the pair inserted by our built-in operator or Select renderer.
+            // The operands are still grouped, preserving the graph's tree even
+            // for a - (b - c), chained comparisons, and cast/comparison tokens.
+            value.pop();
+            value.remove(0);
+        }
+        value
     }
 
     pub(super) fn record_input(&self, pin: Pin, start: usize, value: &str) {
@@ -284,11 +324,15 @@ impl<'a> Values<'a> {
 
     pub(super) fn record_children(&self, id: NodeId, start: usize, value: &str) {
         let children = self.children.borrow();
+        let generated_widths = self.generated_widths.borrow();
         let mut spans = self.spans.borrow_mut();
         let mut pending = vec![(id, start, value)];
         while let Some((parent, base, text)) = pending.pop() {
             if let Some(parts) = children.get(&parent) {
+                let removed_prefix =
+                    usize::from(generated_widths.get(&parent) == Some(&(text.len() + 2)));
                 for (range, from) in parts {
+                    let range = range.start - removed_prefix..range.end - removed_prefix;
                     if let Some(child) = text.get(range.clone()) {
                         spans.insert(base + range.start..base + range.end, from.node);
                         if !self.emitted.contains(&from.node)
@@ -427,9 +471,28 @@ impl<'a> Values<'a> {
                 self.syntax_expression(id, node)?
             }
             Kind::Select => {
-                let mut text = String::new();
-                let mut parts = Vec::new();
-                for (slot, prefix) in ["(if (", ") { ", " } else { "].into_iter().enumerate() {
+                let condition_pin = Pin { node: id, slot: 0 };
+                let condition = self
+                    .inline_input(condition_pin)?
+                    .with_context(|| missing_input(node, id, 0))?;
+                let condition_len = condition.len();
+                let condition = match self.inputs.get(&condition_pin) {
+                    Some(&from) if matches!(self.graph.nodes[&from.node].kind, Kind::Operator(_)) => {
+                        self.at_site(from, condition, ValueSite::Complete)
+                    }
+                    _ => condition,
+                };
+                let needs_wrapper = condition_len == condition.len();
+                // Keep old grouping for conditions we did not construct. For
+                // example an opaque condition can contain a struct expression.
+                let mut text = if needs_wrapper { "(if (".to_owned() } else { "(if ".to_owned() };
+                let start = text.len();
+                text.push_str(&condition);
+                let mut parts = vec![(0, start..text.len())];
+                if needs_wrapper {
+                    text.push(')');
+                }
+                for (slot, prefix) in [(1, " { "), (2, " } else { ")] {
                     let value = self
                         .inline_input(Pin { node: id, slot })?
                         .with_context(|| missing_input(node, id, slot))?;
@@ -440,6 +503,7 @@ impl<'a> Values<'a> {
                 }
                 text.push_str(" })");
                 self.track_slots(id, parts);
+                self.generated_widths.borrow_mut().insert(id, text.len());
                 text
             }
             Kind::Operator(operator) => {
@@ -476,7 +540,9 @@ impl<'a> Values<'a> {
                     } else if operator.is_unary() {
                         let start = 2 + operator.symbol().len();
                         self.track_slots(id, vec![(0, start..start + left.len())]);
-                        format!("({}({left}))", operator.symbol())
+                        let grouped = format!("({}({left}))", operator.symbol());
+                        self.generated_widths.borrow_mut().insert(id, grouped.len());
+                        grouped
                     } else {
                         let right = operand(1)?;
                         let right_start = 6 + left.len() + operator.symbol().len();
@@ -487,7 +553,9 @@ impl<'a> Values<'a> {
                                 (1, right_start..right_start + right.len()),
                             ],
                         );
-                        format!("(({left}) {} ({right}))", operator.symbol())
+                        let grouped = format!("(({left}) {} ({right}))", operator.symbol());
+                        self.generated_widths.borrow_mut().insert(id, grouped.len());
+                        grouped
                     }
                 }
             }
@@ -602,6 +670,17 @@ impl<'a> Values<'a> {
             let syntax = node.syntax.as_ref().context("Missing Rust syntax data")?;
             if let Some((first, rest)) = syntax.fragments.split_first() {
                 let mut source = first.clone();
+                let whole_arguments = if matches!(node.kind, Kind::RustInvoke | Kind::RustCallExec)
+                    && (1..node.pin_count(false)).any(|slot| {
+                        self.inputs.get(&Pin { node: id, slot })
+                            .and_then(|from| self.graph.nodes.get(&from.node))
+                            .is_some_and(|node| matches!(node.kind, Kind::Operator(_) | Kind::Select))
+                    })
+                {
+                    delimited_call_arguments(&syntax.fragments)
+                } else {
+                    BTreeSet::new()
+                };
                 let mut children = Vec::new();
                 for (slot, fragment) in rest.iter().enumerate() {
                     let slot = slot
@@ -614,9 +693,18 @@ impl<'a> Values<'a> {
                         ));
                     let pin = Pin { node: id, slot };
                     let start = source.len();
+                    let site = if node.kind == Kind::VariableSet
+                        && slot == 1
+                        && has_assignment_rhs(&syntax.fragments)
+                            || slot.checked_sub(1).is_some_and(|index| whole_arguments.contains(&index))
+                    {
+                        ValueSite::Complete
+                    } else {
+                        ValueSite::Grouped
+                    };
                     source.push_str(
                         &self
-                            .inline_input(pin)?
+                            .inline_input_at(pin, site)?
                             .with_context(|| missing_input(node, id, slot))?,
                     );
                     if let Some(&from) = self.inputs.get(&pin) {
@@ -635,6 +723,39 @@ impl<'a> Values<'a> {
             }
         })
     }
+}
+
+fn delimited_call_arguments(fragments: &[String]) -> BTreeSet<usize> {
+    let Some((first, rest)) = fragments.split_first() else { return BTreeSet::new() };
+    let mut example = first.clone();
+    let mut holes = Vec::new();
+    for fragment in rest {
+        let start = example.len();
+        example.push_str("__blueprint_argument");
+        holes.push(start..example.len());
+        example.push_str(fragment);
+    }
+    let args = match syn::parse_str::<syn::Stmt>(&example) {
+        Ok(syn::Stmt::Expr(syn::Expr::Call(call), _)) => call.args,
+        Ok(syn::Stmt::Expr(syn::Expr::MethodCall(call), _)) => call.args,
+        _ => return BTreeSet::new(),
+    };
+    // Never ungroup a receiver or a hole embedded in another expression.
+    args.iter()
+        .filter_map(|arg| holes.iter().position(|range| arg.span().byte_range() == *range))
+        .collect()
+}
+
+fn has_assignment_rhs(fragments: &[String]) -> bool {
+    let [prefix, suffix] = fragments else { return false };
+    // Prove that the hole is the entire right side, not a receiver, operand,
+    // or another subexpression in an older/custom serialized template.
+    matches!(suffix.trim(), "" | ";")
+        && matches!(
+            syn::parse_str::<syn::Expr>(&format!("{prefix} __blueprint_rhs")),
+            Ok(syn::Expr::Assign(assign))
+                if matches!(&*assign.right, syn::Expr::Path(path) if path.path.is_ident("__blueprint_rhs"))
+        )
 }
 
 type CallSource = (String, Vec<(usize, std::ops::Range<usize>)>);

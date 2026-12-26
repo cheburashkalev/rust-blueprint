@@ -89,7 +89,16 @@ impl Group {
         self.columns(name.clone(), name, control);
     }
 
+    pub fn argument_row(&mut self, name: impl Into<String>, control: impl IntoElement) {
+        let name = name.into();
+        self.split_columns(name.clone(), name, control, 0.38);
+    }
+
     pub fn columns(&mut self, terms: String, left: impl IntoElement, right: impl IntoElement) {
+        self.split_columns(terms, left, right, 0.53);
+    }
+
+    fn split_columns(&mut self, terms: String, left: impl IntoElement, right: impl IntoElement, label_share: f32) {
         let row = div()
             .flex()
             .items_center()
@@ -99,7 +108,7 @@ impl Group {
             .border_color(rgb(0x18181a))
             .child(
                 div()
-                    .w(gpui::relative(0.53))
+                    .w(gpui::relative(label_share))
                     .max_w(px(275.))
                     .min_w_0()
                     .flex_shrink_0()

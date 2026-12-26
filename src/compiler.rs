@@ -11,6 +11,7 @@ use crate::graph::{
 mod api_nodes;
 mod json_ops;
 mod values;
+use values::ValueSite;
 pub use values::{Values, is_variable_read};
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -165,6 +166,47 @@ pub fn debug_inline_offset(graph: &Graph, pin: Pin, output: bool) -> Option<Stri
     Values::new(graph, &inputs, None, None, &spans)
         .inline_value(source)
         .ok()
+}
+
+/// Inline a bounded value graph for language analysis, never to execute it.
+pub fn analysis_value_expression(graph: &Graph, pin: Pin) -> Option<String> {
+    let inputs: BTreeMap<_, _> = graph.links.iter().map(|link| (link.to, link.from)).collect();
+    let mut pending = vec![pin];
+    let mut remaining = 32usize;
+    while let Some(pin) = pending.pop() {
+        remaining = remaining.checked_sub(1)?;
+        let node = graph.nodes.get(&pin.node)?;
+        if node.entry_input(pin.slot).is_some()
+            || matches!(node.kind, Kind::Literal | Kind::Integer | Kind::Text | Kind::Boolean | Kind::Unit)
+        {
+            continue;
+        }
+        if !matches!(node.kind, Kind::RustCall | Kind::RustFunctionResult) {
+            return None;
+        }
+        let f = node.function.as_ref()?;
+        if !f.method && syn::parse_str::<syn::ExprPath>(&f.path).ok()?.path.segments.len() < 2 {
+            return None;
+        }
+        for slot in 0..node.pin_count(false) {
+            if let Some(&from) = inputs.get(&Pin { node: pin.node, slot }) {
+                if pending.len() >= remaining {
+                    return None;
+                }
+                pending.push(from);
+            } else {
+                match syn::parse_str::<syn::Expr>(node.default_at(slot)?).ok()? {
+                    syn::Expr::Lit(_) => {},
+                    syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_))
+                        && matches!(*u.expr, syn::Expr::Lit(_)) => {},
+                    _ => return None,
+                }
+            }
+        }
+    }
+    let spans = RefCell::default();
+    let expr = Values::new(graph, &inputs, None, None, &spans).inline_value(pin).ok()?;
+    (expr.len() <= 4096).then_some(expr)
 }
 
 fn debug_expression_has_calls(expression: &syn::Expr) -> bool {
@@ -724,7 +766,7 @@ impl Flow<'_> {
                         let slot = 2 + index;
                         let value_pin = Pin { node: id, slot };
                         let value = emitter
-                            .inline_or_connected(value_pin, (code, &indent))?
+                            .inline_or_connected_at(value_pin, (code, &indent), ValueSite::Complete)?
                             .with_context(|| missing_input(node, id, slot))?;
                         write!(code, "{indent}{target_name}.{} = ", field.name)?;
                         emitter.record_input(value_pin, code.len(), &value);
@@ -760,15 +802,8 @@ impl Flow<'_> {
                                     writeln!(code, "{indent};")?;
                                 }
                                 let value = emitter
-                                    .inline_or_connected(pin, (code, &indent))?
+                                    .inline_or_connected_at(pin, (code, &indent), ValueSite::Complete)?
                                     .context("Missing return value")?;
-                                let value = if value.starts_with('(') && value.ends_with(')')
-                                    && matches!(syn::parse_str::<syn::Expr>(&value), Ok(syn::Expr::Paren(p)) if matches!(*p.expr, syn::Expr::Binary(_)))
-                                {
-                                    value[1..value.len()-1].to_owned()
-                                } else {
-                                    value
-                                };
                                 write!(code, "{indent}return ")?;
                                 emitter.record_input(pin, code.len(), &value);
                                 writeln!(code, "{value};")?;
@@ -804,8 +839,13 @@ impl Flow<'_> {
                             continue;
                         }
                     };
+                    let site = if matches!(action, RustAction::Assign(_) | RustAction::Return(_) | RustAction::Break(_)) {
+                        ValueSite::Complete
+                    } else {
+                        ValueSite::Grouped
+                    };
                     let value =
-                        emitter.inline_or_connected(Pin { node: id, slot: 1 }, (code, &indent))?;
+                        emitter.inline_or_connected_at(Pin { node: id, slot: 1 }, (code, &indent), site)?;
                     anyhow::ensure!(
                         value.is_some() || !required,
                         "{}",
@@ -834,7 +874,7 @@ impl Flow<'_> {
                         .inline_input(Pin { node: id, slot: 2 })?
                         .with_context(|| missing_input(node, id, 2))?;
                     let value = emitter
-                        .inline_input(Pin { node: id, slot: 1 })?
+                        .inline_input_at(Pin { node: id, slot: 1 }, ValueSite::Complete)?
                         .with_context(|| missing_input(node, id, 1))?;
                     let separator = code_separator(&target, &indent, " ");
                     write!(code, "{indent}")?;
@@ -849,8 +889,10 @@ impl Flow<'_> {
                     writeln!(code)?;
                 }
                 Kind::RustLet | Kind::RustLetElse => {
+                    // let-else forbids a top-level &&/|| initializer.
+                    let site = if node.kind == Kind::RustLetElse { ValueSite::Grouped } else { ValueSite::Complete };
                     let value = emitter
-                        .inline_or_connected(Pin { node: id, slot: 1 }, (code, &indent))?
+                        .inline_or_connected_at(Pin { node: id, slot: 1 }, (code, &indent), site)?
                         .with_context(|| missing_input(node, id, 1))?;
                     let declaration = node
                         .local_binding
@@ -879,7 +921,7 @@ impl Flow<'_> {
                 }
                 Kind::RustIf | Kind::RustElseIf => {
                     let condition =
-                        emitter.inline_or_connected(Pin { node: id, slot: 1 }, (code, &indent))?;
+                        emitter.inline_or_connected_at(Pin { node: id, slot: 1 }, (code, &indent), ValueSite::Complete)?;
                     let condition = condition.as_deref().unwrap_or(&node.value);
                     let separator = code_separator(condition, &indent, " ");
                     let prefix = if node.kind == Kind::RustElseIf {
@@ -952,8 +994,9 @@ impl Flow<'_> {
                         header = match kind {
                             LoopKind::Infinite => "loop".into(),
                             LoopKind::While | LoopKind::For => {
+                                let site = if kind == LoopKind::While { ValueSite::Complete } else { ValueSite::Grouped };
                                 let value = emitter
-                                    .inline_input(Pin { node: id, slot: 1 })?
+                                    .inline_input_at(Pin { node: id, slot: 1 }, site)?
                                     .with_context(|| missing_input(node, id, 1))?;
                                 if kind == LoopKind::While {
                                     emitter.record_input(

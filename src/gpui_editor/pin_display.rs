@@ -2,11 +2,16 @@ use super::{Editor, pin_palette::{self, Tone}};
 use crate::graph::{InferredPins, Node, Pin, Signal};
 use std::{borrow::Cow, cell::OnceCell, collections::BTreeMap};
 
+#[path = "pin_borrow.rs"]
+mod borrow;
+pub(super) use borrow::MutableBorrow;
+
 pub(super) struct PinView<'a> {
     pub(super) name: &'a str,
     pub(super) signal: Signal,
     ty: Option<Cow<'a, str>>,
     pub(super) tone: Option<Tone>,
+    pub(super) mutable_borrow: Option<MutableBorrow>,
 }
 
 impl<'a> PinView<'a> {
@@ -26,7 +31,23 @@ impl<'a> PinView<'a> {
             .flatten()
             .map(Cow::Borrowed);
         let tone = ty.as_deref().and_then(|raw| pin_palette::tone(raw, Default::default()));
-        Some(Self { name, signal, ty, tone })
+        let receiver = node.function.as_ref().filter(|f| {
+            f.method && !output && slot == node.kind.inputs().len()
+        });
+        let declared = node.pin_declared_type(slot, output);
+        let mutable_borrow = if signal == Signal::Flow {
+            None
+        } else if let Some(method) = receiver {
+            method.parameters.first()
+                .filter(|parameter| parameter.name == "self")
+                .and_then(|parameter| borrow::receiver_borrow(&parameter.rust_type))
+        } else if declared.is_some_and(borrow::explicit_not_mutable) {
+            None
+        } else {
+            declared.and_then(borrow::direct_borrow)
+                .or_else(|| ty.as_deref().and_then(borrow::direct_borrow))
+        };
+        Some(Self { name, signal, ty, tone, mutable_borrow })
     }
 
     pub(super) fn data_type(&self) -> Option<&str> {
@@ -121,6 +142,12 @@ impl<'a> PinViews<'a> {
         let node = self.editor.graph.nodes.get(&pin.node)?;
         let hint = self.inferred.label(pin, output);
         let mut view = PinView::new(node, pin.slot, output, hint)?;
+        if view.mutable_borrow.is_none()
+            && view.signal != Signal::Flow
+            && let Some(declared) = node.pin_declared_type(pin.slot, output)
+        {
+            view.mutable_borrow = borrow::alias_borrow(self.editor, node, pin, output, declared);
+        }
         let mut nominal = self.editor.pin_nominal(pin, output);
         if output && pin.slot == 0 {
             nominal.string |= node.empty_string_card_source().is_some()
@@ -143,8 +170,12 @@ impl<'a> PinViews<'a> {
             && let Some(ty) = self.editor.field_pin_type(pin, receiver, self.inferred)
         {
             view.tone = pin_palette::tone(&ty, nominal);
+            view.mutable_borrow = borrow::direct_borrow(&ty);
             view.ty = Some(Cow::Owned(self.editor.display_pin_type(&ty).unwrap_or(ty)));
-        } else if !output && view.type_text() == "?"
+        } else if !output && hint.is_none()
+            && (view.type_text() == "?" || node.function.as_ref().is_some_and(|function| {
+                function.method && pin.slot == node.kind.inputs().len()
+            }))
             && let Some(source) = self.source(pin).and_then(|pin| self.get(pin, true))
             && let Some(ty) = source.ty
         {

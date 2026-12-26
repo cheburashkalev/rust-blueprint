@@ -375,13 +375,16 @@ impl Document {
             }
         }
         let (mut source, spans) = if baseline == *graph {
-            // Only migrate previously generated redundant return parentheses.
-            // Never rewrite unrelated formatting, comments or imported bodies.
-            let migration = (stored_spans.entries().next().is_some()
-                && self.source[function.item_range.clone()].contains("return ("))
+            // An explicit save may clean up older generated operator wrappers
+            // in just this function, never rewrite imported or unrelated code.
+            let text = &self.source[function.item_range.clone()];
+            let may_have_old_wrappers = ["= (", "return (", "while (", "if (", "break ("]
+                .iter()
+                .any(|prefix| text.contains(prefix));
+            let migration = (may_have_old_wrappers && stored_spans.entries().next().is_some())
                 .then(|| function.replace_body_with_spans(&self.source, graph).ok())
                 .flatten()
-                .filter(|(new, _)| return_parens_only(&self.source, new));
+                .filter(|(new, _)| generated_parens_only(&self.source, new));
             migration.unwrap_or_else(|| (self.source.clone(), stored_spans))
         } else {
             function.replace_body_with_spans(&self.source, graph)?
@@ -683,25 +686,60 @@ impl Document {
 }
 #[path = "document_conflict.rs"]
 mod conflict;
-fn return_parens_only(old: &str, new: &str) -> bool {
-    let mut before = old.split_inclusive('\n');
-    let mut changed = false;
-    for line in new.split_inclusive('\n') {
-        let Some(previous) = before.next() else { return false };
-        if line == previous {
-            continue;
-        }
-        let Some((indent, tail)) = line.split_once("return ") else { return false };
-        let Some((expr, ending)) = tail.rsplit_once(';') else { return false };
-        if !indent.trim().is_empty() || !ending.trim().is_empty()
-            || previous != format!("{indent}return ({expr});{ending}")
-            || !matches!(syn::parse_str::<syn::Expr>(expr), Ok(syn::Expr::Binary(_)))
-        {
-            return false;
-        }
-        changed = true;
+fn generated_parens_only(before: &str, after: &str) -> bool {
+    use quote::ToTokens;
+    use syn::visit_mut::{self, VisitMut};
+
+    if before.len() <= after.len() {
+        return false;
     }
-    changed && before.next().is_none()
+
+    // Compare exact token bytes including comments, whitespace, and literals.
+    // Only individual punctuation tokens can be deleted.
+    fn tokens(source: &str) -> impl Iterator<Item = (rustc_lexer::TokenKind, &str)> {
+        rustc_lexer::tokenize(source).scan(0usize, move |offset, token| {
+            let start = *offset;
+            *offset += token.len;
+            Some((token.kind, &source[start..*offset]))
+        })
+    }
+    let mut target = tokens(after).peekable();
+    let (mut opened, mut closed) = (0, 0);
+    for token in tokens(before) {
+        if target.peek() == Some(&token) {
+            target.next();
+        } else {
+            match token.0 {
+                rustc_lexer::TokenKind::OpenParen => opened += 1,
+                rustc_lexer::TokenKind::CloseParen => closed += 1,
+                _ => return false,
+            }
+        }
+    }
+    if opened == 0 || opened != closed || target.next().is_some() {
+        return false;
+    }
+
+    // Ignore transparent expression parentheses only when the *parsed tree*
+    // stays identical. Dropping a required grouping changes that tree.
+    struct IgnoreParens;
+    impl VisitMut for IgnoreParens {
+        fn visit_expr_mut(&mut self, expr: &mut syn::Expr) {
+            while matches!(expr, syn::Expr::Paren(paren) if paren.attrs.is_empty()) {
+                let parent = std::mem::replace(expr, syn::Expr::Verbatim(Default::default()));
+                if let syn::Expr::Paren(parent) = parent {
+                    *expr = *parent.expr;
+                }
+            }
+            visit_mut::visit_expr_mut(self, expr);
+        }
+    }
+    let (Ok(mut before), Ok(mut after)) = (syn::parse_file(before), syn::parse_file(after)) else {
+        return false;
+    };
+    IgnoreParens.visit_file_mut(&mut before);
+    IgnoreParens.visit_file_mut(&mut after);
+    before.into_token_stream().to_string() == after.into_token_stream().to_string()
 }
 
 #[path = "document_persistence.rs"]

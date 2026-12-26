@@ -236,7 +236,7 @@ fn same_type(a: &str, b: &str) -> bool {
         .eq(b.chars().filter(|c| !c.is_whitespace()))
 }
 
-fn complete(raw: &str) -> bool {
+pub(super) fn complete(raw: &str) -> bool {
     use syn::visit::Visit;
     struct Infer(bool);
     impl<'ast> Visit<'ast> for Infer {

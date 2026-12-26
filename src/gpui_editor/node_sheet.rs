@@ -925,3 +925,402 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
     drop(demo_dir);
     result.take().context("No reference frame")?
 }
+
+
+#[cfg(windows)]
+#[test]
+#[ignore = "renders the user's saved scratch graph in hidden GPUI; set BLUEPRINT_BORROW_TINT_SNAKE"]
+fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Result<()> {
+    use crate::gpui_editor::{pin_display::PinViews, pin_palette::{self, INT64}};
+    use gpui::{AnyWindowHandle, AppContext, WindowOptions};
+    use std::{path::PathBuf, time::{Duration, Instant}};
+
+    let path = PathBuf::from(std::env::var_os("BLUEPRINT_BORROW_TINT_SNAKE")
+        .context("path to the saved scratch Snake main.rs")?).canonicalize()?;
+    let original = std::fs::read(&path)?;
+    super::super::run_window_test(
+        |cx| cx.open_window(
+            WindowOptions { show: false, focus: false, ..Default::default() },
+            |w, cx| cx.new(|cx| Editor::new(w, cx)),
+        ),
+        move |cx, handle| {
+            handle.update(cx, |e, _, cx| -> Result<()> {
+                e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                let deadline = Instant::now() + Duration::from_secs(80);
+                for _ in 0..3 {
+                    e.refresh_pin_analysis(cx);
+                    while e.pin_analysis_busy() {
+                        e.poll_pin_analysis();
+                        anyhow::ensure!(Instant::now() < deadline, "analyzer timed out");
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                    if e.graph_pin_types().label(Pin {node: NodeId(88), slot: 2}, true) == Some("&i64") {
+                        break;
+                    }
+                }
+                let inferred = e.graph_pin_types();
+                let pins = PinViews::new(e, &inferred);
+                let expected = pin_palette::tone("i64", Default::default()).context("i64 tone")?;
+                let geometry = projected_wires(
+                    &e.graph, None, &folds::View::new(&e.graph, None), None, None, 0,
+                    &inferred, |pin| pins.get(pin, true)?.tone.map(|tone| tone.rgb),
+                );
+                for id in [NodeId(88), NodeId(100)] {
+                    let pin = Pin {node: id, slot: 2};
+                    let item = pins.get(pin, true).context("Item")?;
+                    assert_eq!(item.type_text(), "&i64");
+                    assert_eq!(item.tone, Some(expected));
+                    assert_eq!(item.main_canvas_label(false, item.tone.map(|tone| tone.label_rgb(false))),
+                        ("&i64", Some(INT64)));
+                    let iterable = pins.get(Pin {node: id, slot: 1}, false).context("Iterable")?;
+                    assert!(style::collection_type(iterable.type_text()));
+                    let node = &e.graph.nodes[&id];
+                    let point = pin_offset(node, 2, true);
+                    let colors: Vec<_> = geometry.wires.iter().filter(|wire| wire.0 == point)
+                        .map(|wire| wire.2).collect();
+                    assert!(!colors.is_empty(), "no wire from {id:?}");
+                    assert!(colors.iter().all(|&rgb| rgb == INT64), "{id:?}: {colors:?}");
+                }
+                assert_eq!(e.live_source()?.as_bytes(), original);
+                assert_eq!(std::fs::read(&path)?, original);
+                e.zoom = 1.;
+                e.pan = [-5600., -4370.];
+                Ok(())
+            })??;
+            let window: AnyWindowHandle = handle.into();
+            window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn mutable_borrow_marks_outer_types_without_changing_pin_type_or_color() -> Result<()> {
+    use crate::gpui_editor::{pin_display::PinView, pin_palette};
+    let mut entry = Node::new(Kind::Start);
+    let cases = [
+        ("&mut i64", Some(false)), ("& 'a mut i64", Some(false)),
+        ("(&'a mut Vec<i64>)", Some(true)), ("&mut [i64]", Some(true)),
+        ("&i64", None), ("i64", None), ("*mut i64", None), ("Vec<&mut i64>", None),
+        ("&Vec<&mut i64>", None), ("&mut _", None), ("{unknown}", None),
+    ];
+    entry.entry_inputs = cases.iter().map(|(ty, _)| EntryInput {
+        name: "value".into(), rust_type: (*ty).into(),
+    }).collect();
+    for (i,(ty, expected)) in cases.into_iter().enumerate() {
+        let view = PinView::new(&entry, i+1, true, None).context("entry pin")?;
+        assert_eq!(view.mutable_borrow.map(|b| b.collection), expected, "{ty}");
+        assert_eq!(view.type_text(), if ty == "{unknown}" { "?" } else { ty });
+        if ty == "&mut i64" {
+            assert_eq!(view.tone.map(|tone| tone.rgb), Some(pin_palette::INT64));
+        }
+    }
+    assert!(PinView::new(&entry, 0, true, Some("&mut i64")).context("Exec")?.mutable_borrow.is_none());
+
+    for (sig, expected) in [
+        ("fn test(&mut self)", true), ("fn test(&'a mut self)", true),
+        ("fn test(&self)", false), ("fn test(mut self)", false),
+        ("fn test(self: &mut Self)", true), ("fn test(self: Box<Self>)", false),
+        ("fn test(self: std::pin::Pin<&mut Self>)", false),
+    ] {
+        let call = Node::call(RustFunction::from_signature("Counter::test".into(), &syn::parse_str(sig)?)
+            .context("method metadata")?);
+        let pin = call.kind.inputs().len();
+        // Even a mutable object feeding a shared/owned receiver doesn't change its mode.
+        let view = PinView::new(&call, pin, false, Some("&mut Counter")).context("receiver")?;
+        assert_eq!(view.mutable_borrow.is_some(), expected, "{sig}");
+    }
+    let print = Node::new(Kind::Print);
+    let view = PinView::new(&print, 1, false, Some("&'a mut i64")).context("semantic hint")?;
+    assert!(view.mutable_borrow.is_some());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "hidden Windows GPUI canvas with editable and connected borrow pins; needs BLUEPRINT_MUTABLE_BORROW_PROJECT"]
+fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
+    use crate::gpui_editor::{Document, Settings, input, pin_display::PinViews, run_window_test, shortcuts};
+    use gpui::{AnyWindowHandle, WindowOptions};
+    use std::{path::PathBuf, time::{Duration, Instant}};
+
+    let path = PathBuf::from(std::env::var_os("BLUEPRINT_MUTABLE_BORROW_PROJECT")
+        .context("scratch fixture root")?).canonicalize()?;
+    let manifest = path.join("Cargo.toml");
+    let source = path.join("src").join("main.rs");
+    let original = std::fs::read(&source)?;
+    run_window_test(
+        |cx| {
+            input::init(cx);
+            shortcuts::bind(cx);
+            cx.open_window(WindowOptions { show: false, focus: false, ..Default::default() }, |w,cx| {
+                cx.new(|cx| {
+                    let mut e = Editor::new(w,cx);
+                    e.settings = Settings::default();
+                    e.welcome = false;
+                    e
+                })
+            })
+        },
+        move |cx, handle| {
+            let window = AnyWindowHandle::from(handle);
+            let (source_pin, mutable_call, shared_receiver, mutable_receiver) = handle.update(cx, |e, _, cx| -> Result<_> {
+                let project = crate::project::CargoProject::open_blueprint(&manifest)?;
+                e.target = project.preferred_target(&manifest);
+                e.project = Some(project);
+                let doc = Document::open(&source)?;
+                let index = doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
+                e.install_document(doc, Some(index))?;
+                // Exercise the real Check/Run entry with compilable actual Rust.
+                for check in [true,false] {
+                    e.execute(check,cx);
+                    anyhow::ensure!(e.job.is_some(), "Cargo did not start: {}",e.status);
+                    let deadline=Instant::now()+Duration::from_secs(70);
+                    while e.job.is_some() {
+                        e.poll_jobs(cx);
+                        anyhow::ensure!(Instant::now()<deadline, "Cargo timed out");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    if check {
+                        assert_eq!(e.checks.cargo, crate::gpui_editor::checks::Phase::Passed);
+                    } else {
+                        assert!(e.console.lines().any(|l|l.trim()=="14") && e.console.contains("exit code: 0"),"{}",e.console);
+                    }
+                }
+                assert_eq!(std::fs::read(&source)?,original);
+                let doc=Document::open(&source)?;
+                let index=doc.functions.items.iter().position(|f|f.name=="modes").context("modes")?;
+                e.install_document(doc,Some(index))?;
+                let create = |graph: &mut Graph, path: &str, signature: &str, pos| -> Result<Pin> {
+                    let callee = RustFunction::from_signature(path.into(), &syn::parse_str(signature)?)
+                        .context("callee")?;
+                    let call = Node::call(callee);
+                    let slot = call.kind.inputs().len();
+                    Ok(Pin{node:graph.place(call,pos)?,slot})
+                };
+                let mutable_call=create(&mut e.graph,"self::adjust","fn adjust(value: &mut i64,n: &i64, extra:i64)",[340.,50.])?;
+                let shared_receiver=create(&mut e.graph,"Counter::read","fn read(&self) -> i64",[340.,235.])?;
+                let mutable_receiver=create(&mut e.graph,"Counter::bump","fn bump(&mut self, by:i64)",[340.,420.])?;
+                for (pin, expected) in [(mutable_call,true),(shared_receiver,false),(mutable_receiver,true)] {
+                    let inferred=e.graph_pin_types();
+                    let view=PinViews::new(e,&inferred).get(pin,false).context("unwired call pin")?;
+                    assert_eq!(view.mutable_borrow.is_some(),expected);
+                }
+                let (&start, node)=e.graph.nodes.iter().find(|(_,n)|n.kind==Kind::Start).context("start")?;
+                for (name, expected) in [
+                    ("alias",Some(false)), ("shared_alias",None), ("list",Some(true)),
+                    ("nested",None), ("pointer",None), ("borrowed",None),
+                    ("owned",None), ("plain",Some(false)), ("object",Some(false)),
+                ] {
+                    let slot=node.entry_inputs.iter().position(|entry|entry.name==name).context("entry")?+1;
+                    let inferred=e.graph_pin_types();
+                    let view=PinViews::new(e,&inferred).get(Pin{node:start,slot},true).context("entry pin")?;
+                    assert_eq!(view.mutable_borrow.map(|b|b.collection),expected,"{name}: {}",view.type_text());
+                }
+                let find=|name|node.entry_inputs.iter().position(|entry|entry.name==name).map(|i|Pin{node:start,slot:i+1}).context("connector");
+                let plain=find("plain")?;
+                let object=find("object")?;
+                e.graph.connect(Link{from:plain,to:mutable_call})?;
+                e.graph.connect(Link{from:object,to:shared_receiver})?;
+                e.graph.connect(Link{from:object,to:mutable_receiver})?;
+                e.record_change("Test mutable borrow display",Vec::new());
+                e.pan=[36.,55.];
+                e.zoom=1.;
+                cx.notify();
+                Ok((plain,mutable_call,shared_receiver,mutable_receiver))
+            })??;
+
+            for zoom in [1.0,0.65] {
+                handle.update(cx, |e,_,cx| { e.zoom=zoom; cx.notify(); })?;
+                window.update(cx, |_,w,cx| w.draw(cx).clear(cx))?;
+                handle.update(cx, |e,_,_| -> Result<()> {
+                    let inferred=e.graph_pin_types();
+                    let views=PinViews::new(e,&inferred);
+                    for (pin,expected) in [(mutable_call,true),(shared_receiver,false),(mutable_receiver,true)] {
+                        assert_eq!(views.get(pin,false).context("wired call pin")?.mutable_borrow.is_some(),expected);
+                    }
+                    let from=views.get(source_pin,true).context("mutable source")?;
+                    assert_eq!(from.tone.map(|t|t.rgb),Some(crate::gpui_editor::pin_palette::INT64));
+                    assert_eq!(inferred.label(source_pin,true).unwrap_or(from.type_text()).replace(' ', ""), "&muti64");
+                    assert!(e.graph.links.contains(&Link{from:source_pin,to:mutable_call}));
+                    Ok(())
+                })??;
+            }
+            Ok(())
+        }
+    )
+}
+
+fn variable_get_test_node(name: &str, ty: &str) -> Result<Node> {
+    Symbol::Value {
+        name: name.into(),
+        ty: Some(ty.into()),
+        mutable: true,
+    }.template(false)
+}
+
+#[test]
+fn variable_get_uses_one_row_and_a_port_only_hitbox() -> Result<()> {
+    use crate::gpui_editor::{pin_display::PinView, pin_palette};
+    let mut graph = Graph::empty();
+    let id = graph.place(variable_get_test_node("value", "i64")?, [20., 50.])?;
+    let end = graph.add(Kind::Print, [350., 60.])?;
+    let wire = Link { from: Pin { node: id, slot: 0 }, to: Pin { node: end, slot: 1 } };
+    graph.connect(wire)?;
+    let get = &graph.nodes[&id];
+    let size = node_size(get);
+    assert_eq!(style::variable_get_name(get), Some("value"));
+    assert_eq!(style::header_height(get), 0.);
+    assert_eq!(size[1], style::row_height(get) + 2. * style::BORDER);
+    assert!(!style::shows_value_footer(get));
+    let center = pin_offset(get, 0, true);
+    assert_eq!(center, [get.position[0] + size[0] - style::PIN_INSET, get.position[1] + size[1] / 2.]);
+    assert_eq!(style::pin_at(get, center), Some((true, 0)));
+    assert_eq!(style::pin_at(get, [get.position[0] + size[0] / 2., center[1]]), None);
+    assert_eq!(style::pin_at(get, [get.position[0] + size[0] + 2., center[1]]), None);
+    let wires = wire_geometry(&graph, None);
+    assert!(wires.connected_pins.contains(&(true, wire.from)));
+    assert_eq!(wires.wires[0].0, center);
+    assert_eq!(wires.wires[0].2, pin_palette::INT64);
+
+    let long_name = "a_pretty_long_variable_whose_complete_name_is_available_in_the_tooltip";
+    let wide = variable_get_test_node(long_name, "&mut i64")?;
+    assert!(node_size(&wide)[0] > size[0] && node_size(&wide)[0] <= style::WIDTH);
+    let view = PinView::new(&wide, 0, true, None).context("mutable Get outlet")?;
+    assert!(view.mutable_borrow.is_some());
+    assert_eq!(getter_tooltip(long_name, &view), format!("{long_name}: &mut i64"));
+    let vec = variable_get_test_node("items", "::std::vec::Vec<i64>")?;
+    let view = PinView::new(&vec, 0, true, None).context("collection Get outlet")?;
+    assert!(view.tone.is_some_and(|tone| tone.collection));
+
+    let set = Symbol::Value { name: "value".into(), ty: Some("i64".into()), mutable: true }.template(true)?;
+    let field = Node::field_get("value", "i64");
+    let call = Node::call(RustFunction::from_signature("value".into(), &syn::parse_str("fn value() -> i64")?)
+        .context("call signature")?);
+    for other in [&set, &field, &call] {
+        assert_eq!(style::variable_get_name(other), None);
+        assert!(style::header_height(other) > 0.);
+    }
+    let mut lookalike = variable_get_test_node("value", "i64")?;
+    lookalike.syntax.as_mut().context("syntax")?.inputs.push("extra".into());
+    assert_eq!(style::variable_get_name(&lookalike), None);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "native hidden Windows GPUI canvas, drag, Arrange and Check/Run on BLUEPRINT_VARIABLE_GET_PROJECT"]
+fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()> {
+    use crate::gpui_editor::{Document, Settings, input, pin_display::PinViews, run_window_test, shortcuts};
+    use gpui::{AnyWindowHandle, WindowOptions};
+    use std::{path::PathBuf, time::{Duration, Instant}};
+
+    let root=PathBuf::from(std::env::var_os("BLUEPRINT_VARIABLE_GET_PROJECT").context("scratch fixture root")?).canonicalize()?;
+    let source=root.join("src").join("main.rs");
+    let manifest=root.join("Cargo.toml");
+    let initial=std::fs::read(&source)?;
+
+    run_window_test(
+        |cx| {
+            input::init(cx);
+            shortcuts::bind(cx);
+            cx.open_window(WindowOptions { show:false, focus:false, ..Default::default() }, |w,cx| {
+                cx.new(|cx| {
+                    let mut e=Editor::new(w,cx);
+                    e.settings=Settings::default();
+                    e.welcome=false;
+                    e
+                })
+            })
+        },
+        move |cx,handle| {
+            let window=AnyWindowHandle::from(handle);
+            let (get, link)=handle.update(cx, |e, _, cx| -> Result<_> {
+                let project=crate::project::CargoProject::open_blueprint(&manifest)?;
+                e.target=project.preferred_target(&manifest);
+                e.project=Some(project);
+                let doc=Document::open(&source)?;
+                let index=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
+                e.install_document(doc,Some(index))?;
+                let (&get,_)=e.graph.nodes.iter().find(|(_,n)| style::variable_get_name(n)==Some("count"))
+                    .context("source-imported Get count")?;
+                let link=*e.graph.links.iter().find(|l|l.from==(Pin{node:get,slot:0})).context("wired count")?;
+                let start=e.graph.nodes[&get].position;
+                let anchor=pin_offset(&e.graph.nodes[&get],0,true);
+                e.zoom=0.65;
+                e.selected=Some(get);
+                e.canvas_state.selection.clear();
+                // The same drag implementation as the card's mouse listener, but
+                // no system pointer or desktop interaction on a hidden window.
+                e.begin_drag(Some(get),point(px(100.),px(100.)));
+                e.update_drag(point(px(132.5),px(113.)),true);
+                e.finish_canvas_drag();
+                let moved=e.graph.nodes[&get].position;
+                assert!((moved[0]-start[0]-50.).abs()<0.01 && (moved[1]-start[1]-20.).abs()<0.01);
+                let moved_anchor=pin_offset(&e.graph.nodes[&get],0,true);
+                assert!((moved_anchor[0]-anchor[0]-50.).abs()<0.01);
+                assert_eq!(style::pin_at(&e.graph.nodes[&get],moved_anchor),Some((true,0)));
+                e.arrange_canvas(crate::gpui_editor::layout::ArrangeMode::Connected);
+                let (pan, zoom)=crate::gpui_editor::layout::fit(&e.graph,[1100.,720.]);
+                assert!(pan.iter().all(|p|p.is_finite()) && zoom > 0.);
+                let position=e.graph.nodes[&get].position;
+                e.save()?;
+                let doc=Document::open(&source)?;
+                e.install_document(doc,Some(index))?;
+                assert_eq!(std::fs::read(&source)?,initial);
+                assert_eq!(e.graph.nodes[&get].position,position);
+                assert!(e.graph.links.contains(&link));
+                assert_eq!(style::variable_get_name(&e.graph.nodes[&get]),Some("count"));
+                assert_eq!(style::pin_at(&e.graph.nodes[&get],pin_offset(&e.graph.nodes[&get],0,true)),Some((true,0)));
+                for check in [true,false] {
+                    e.execute(check,cx);
+                    anyhow::ensure!(e.job.is_some(),"Cargo did not start: {}",e.status);
+                    let deadline=Instant::now()+Duration::from_secs(80);
+                    while e.job.is_some() {
+                        e.poll_jobs(cx);
+                        anyhow::ensure!(Instant::now()<deadline,"Cargo timed out");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    if check {
+                        assert_eq!(e.checks.cargo,crate::gpui_editor::checks::Phase::Passed);
+                    } else {
+                        assert!(e.console.contains("12|true|sample|3") && e.console.contains("exit code: 0"),"{}",e.console);
+                    }
+                }
+                assert_eq!(std::fs::read(&source)?,initial);
+                // Detached test Get cards in memory exercise exact palette and
+                // both existing special glyphs without changing saved source.
+                for (i,(name,ty,expected,collection,mutable)) in [
+                    ("enabled","bool",crate::gpui_editor::pin_palette::BOOLEAN,false,false),
+                    ("stored_title","::std::string::String",crate::gpui_editor::pin_palette::STRING,false,false),
+                    ("items","::std::vec::Vec<i64>",crate::gpui_editor::pin_palette::INT64,true,false),
+                    ("borrowed_value","&mut i64",crate::gpui_editor::pin_palette::INT64,false,true),
+                ].into_iter().enumerate() {
+                    let id=e.graph.place(variable_get_test_node(name,ty)?,[35.,210.+46.*i as f32])?;
+                    assert_eq!(style::variable_get_name(&e.graph.nodes[&id]),Some(name));
+                    let inferred=e.graph_pin_types();
+                    let view=PinViews::new(e,&inferred).get(Pin{node:id,slot:0},true).context("fixture Get")?;
+                    assert_eq!(view.tone.map(|t|t.rgb),Some(expected));
+                    assert_eq!(view.tone.is_some_and(|t|t.collection),collection);
+                    assert_eq!(view.mutable_borrow.is_some(),mutable);
+                    assert!(getter_tooltip(name,&view).starts_with(name));
+                }
+                e.pan=[120.,25.];
+                e.zoom=1.;
+                cx.notify();
+                Ok((get,link))
+            })??;
+            for zoom in [1.,0.65] {
+                handle.update(cx, |e,_,cx|{ e.zoom=zoom; cx.notify(); })?;
+                window.update(cx, |_,w,cx|w.draw(cx).clear(cx))?;
+                handle.update(cx, |e,_,_| {
+                    let wire=wire_geometry(&e.graph,None);
+                    assert!(wire.connected_pins.contains(&(true,link.from)));
+                    let anchor=pin_offset(&e.graph.nodes[&get],0,true);
+                    assert!(wire.wires.iter().any(|w|w.0==anchor));
+                })?;
+            }
+            Ok(())
+        }
+    )
+}

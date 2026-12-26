@@ -347,7 +347,7 @@ impl Editor {
         }).clone()
     }
 
-    fn action_pin_label(&self, from: Option<Pin>, to: Option<Pin>) -> Option<String> {
+    pub(super) fn action_pin_label(&self, from: Option<Pin>, to: Option<Pin>) -> Option<String> {
         let (pin, output) = from.map(|pin| (pin, true)).or_else(|| to.map(|pin| (pin, false)))?;
         let inferred = self.graph_pin_types();
         let view = super::pin_display::PinViews::new(self, &inferred).get(pin, output)?;

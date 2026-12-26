@@ -45,7 +45,11 @@ pub(super) struct TextInput {
     multiline: bool,
     property: bool,
     canvas_scale: Option<f32>,
+    canvas_text: bool,
     commit_edit: bool,
+    staged_argument: bool,
+    argument_focused: bool,
+    argument_focus: Option<gpui::Subscription>,
     dirty: bool,
     blur: Option<gpui::Subscription>,
     selected_range: Range<usize>,
@@ -63,6 +67,9 @@ pub(super) struct Commit {
 }
 impl gpui::EventEmitter<Commit> for TextInput {}
 
+pub(super) struct CancelArgument;
+impl gpui::EventEmitter<CancelArgument> for TextInput {}
+
 pub(super) struct Change;
 impl gpui::EventEmitter<Change> for TextInput {}
 
@@ -76,7 +83,11 @@ impl TextInput {
             multiline: false,
             property: false,
             canvas_scale: None,
+            canvas_text: false,
             commit_edit: false,
+            staged_argument: false,
+            argument_focused: false,
+            argument_focus: None,
             dirty: false,
             blur: None,
             selected_range: 0..0,
@@ -123,6 +134,32 @@ impl TextInput {
         }
     }
 
+    pub(super) fn canvas_text_property(
+        value: impl Into<SharedString>,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self { canvas_text: true, ..Self::canvas_property(value, zoom, cx) }
+    }
+
+    pub(super) fn multiline_canvas_text(
+        value: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self { canvas_text: true, ..Self::multiline_property(value, cx) }
+    }
+
+    pub(super) fn is_multiline(&self) -> bool {
+        self.multiline
+    }
+
+    fn expand_canvas_text(&mut self, added: &str) {
+        if self.canvas_text && added.contains(['\n', '\r']) {
+            self.multiline = true;
+            self.canvas_scale = None;
+        }
+    }
+
     fn line_count(&self) -> usize {
         if self.multiline {
             self.content.split('\n').count()
@@ -138,8 +175,40 @@ impl TextInput {
         }
     }
 
-    fn finish_edit(&mut self, save_document: bool, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.dirty) || save_document {
+    pub(super) fn argument_field(
+        value: String, plain_text: bool, placeholder: &'static str, cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            multiline: value.contains(['\n', '\r']),
+            canvas_text: plain_text,
+            staged_argument: true,
+            placeholder: placeholder.into(),
+            ..Self::inspector_field(value, cx)
+        }
+    }
+
+    pub(super) fn argument_edited(&self) -> bool {
+        self.dirty
+    }
+
+    pub(super) fn argument_focused(&self) -> bool {
+        self.argument_focused
+    }
+
+    pub(super) fn reset_argument_value(&mut self, value: String, placeholder: &'static str, cx: &mut Context<Self>) {
+        self.multiline = value.contains(['\n', '\r']);
+        self.placeholder = placeholder.into();
+        if self.content.as_ref() != value {
+            self.set_value(value, cx);
+        } else {
+            // Do not move the caret just because Enter accepted the value.
+            self.dirty = false;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_edit(&mut self, save_document: bool, cx: &mut Context<Self>) {
+        if self.staged_argument || std::mem::take(&mut self.dirty) || save_document {
             cx.emit(Commit { save_document });
         }
     }
@@ -268,7 +337,14 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let opening_multiline_preview = self.staged_argument && self.multiline
+            && !self.focus_handle.is_focused(window);
         window.focus(&self.focus_handle, cx);
+        if opening_multiline_preview {
+            self.move_to(0, cx);
+            self.select_to(self.content.len(), cx);
+            return;
+        }
         self.is_selecting = true;
 
         if event.modifiers.shift {
@@ -299,7 +375,7 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let content = pasted_text(&text, self.multiline);
+            let content = if self.canvas_text { text } else { pasted_text(&text, self.multiline) };
             self.replace_text_in_range(None, &content, window, cx);
         }
     }
@@ -479,6 +555,7 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        self.expand_canvas_text(new_text);
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -503,6 +580,7 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        self.expand_canvas_text(new_text);
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -819,15 +897,37 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let canvas_size = self.canvas_scale.map(super::canvas::canvas_literal_size);
-        if self.commit_edit && self.blur.is_none() {
-            self.blur = Some(cx.on_blur(&self.focus_handle, window, |input, _, cx| {
-                input.finish_edit(false, cx)
+        if self.staged_argument && self.argument_focus.is_none() {
+            self.argument_focus = Some(cx.on_focus(&self.focus_handle, window, |input, _, cx| {
+                input.argument_focused = true;
+                cx.notify();
             }));
         }
+        if self.commit_edit && self.blur.is_none() {
+            self.blur = Some(cx.on_blur(&self.focus_handle, window, |input, _, cx| {
+                input.argument_focused = false;
+                if !input.staged_argument || input.dirty {
+                    input.finish_edit(false, cx);
+                }
+                cx.notify();
+            }));
+        }
+        let compact_argument = self.staged_argument && self.multiline && !self.focus_handle.is_focused(window);
+        let preview = compact_argument.then(|| self.content.escape_debug().to_string());
+        self.argument_focused = self.staged_argument && self.focus_handle.is_focused(window);
         div()
             .flex()
-            .key_context(if self.multiline {
+            .when(self.staged_argument, |d| d.w_full().min_w_0().line_height(px(20.)).text_size(px(13.)))
+            .key_context(if self.multiline && self.staged_argument {
+                "TextInput MultilineText StagedArgument"
+            } else if self.multiline {
                 "TextInput MultilineText"
+            } else if self.canvas_text && self.staged_argument {
+                "TextInput CanvasText StagedArgument"
+            } else if self.canvas_text {
+                "TextInput CanvasText"
+            } else if self.staged_argument {
+                "TextInput StagedArgument"
             } else if self.commit_edit {
                 "TextInput PropertyText"
             } else {
@@ -838,8 +938,26 @@ impl Render for TextInput {
             .focus(|style| style.border_color(rgb(0x91baf1)))
             .cursor(CursorStyle::IBeam)
             .when(self.commit_edit, |d| {
-                d.on_mouse_down_out(cx.listener(|input, _, _, cx| input.finish_edit(false, cx)))
-                    .on_action(cx.listener(|input, _: &SubmitProperty, _, cx| {
+                d.on_mouse_down_out(cx.listener(|input, _, _, cx| {
+                    if !input.staged_argument || input.dirty {
+                        input.finish_edit(false, cx);
+                    }
+                }))
+            })
+            .when(self.staged_argument, |d| {
+                d.on_action(cx.listener(|_, _: &super::ClosePopup, _, cx| {
+                    cx.emit(CancelArgument);
+                    cx.stop_propagation();
+                }))
+                .on_action(cx.listener(|input, _: &super::Undo, _, cx| {
+                    if input.dirty {
+                        cx.emit(CancelArgument);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
+            .when(self.commit_edit, |d| {
+                d.on_action(cx.listener(|input, _: &SubmitProperty, _, cx| {
                         input.finish_edit(false, cx);
                         cx.stop_propagation();
                     }))
@@ -848,9 +966,9 @@ impl Render for TextInput {
                         cx.stop_propagation();
                     }))
             })
+            .when(self.multiline || self.canvas_text, |d| d.on_action(cx.listener(Self::insert_newline)))
             .when(self.multiline, |d| {
-                d.on_action(cx.listener(Self::insert_newline))
-                    .on_action(cx.listener(|input, _: &Up, _, cx| input.vertical(-1, false, cx)))
+                d.on_action(cx.listener(|input, _: &Up, _, cx| input.vertical(-1, false, cx)))
                     .on_action(cx.listener(|input, _: &Down, _, cx| input.vertical(1, false, cx)))
                     .on_action(
                         cx.listener(|input, _: &SelectUp, _, cx| input.vertical(-1, true, cx)),
@@ -940,9 +1058,16 @@ impl Render for TextInput {
                     .when_some(canvas_size, |input, (height, _, inset)| {
                         input.min_w_0().h(px(height - 2.)).px(px(inset)).py(px(1.))
                     })
-                    .when(self.multiline, |s| {
-                        s.h(px(20. * self.line_count().max(3) as f32 + 2.))
+                    .when(self.staged_argument && !self.multiline, |s| s.h(px(24.)).px(px(6.)))
+                    .when(self.multiline && !compact_argument, |s| {
+                        let lines = self.line_count();
+                        if self.staged_argument {
+                            s.h(px((20. * lines as f32 + 2.).max(24.))).px(px(6.))
+                        } else {
+                            s.h(px(20. * lines.max(3) as f32 + 2.))
+                        }
                     })
+                    .when(compact_argument, |s| s.h(px(24.)).px(px(6.)))
                     .when(self.compact_search, |input| {
                         input
                             .flex_1()
@@ -951,7 +1076,8 @@ impl Render for TextInput {
                             .py(px(1.))
                             .bg(rgb(0x151618))
                     })
-                    .child(TextElement { input: cx.entity() }),
+                    .when(!compact_argument, |d| d.child(TextElement { input: cx.entity() }))
+                    .when_some(preview, |d, preview| d.child(div().min_w_0().truncate().child(preview))),
             )
     }
 }
@@ -965,7 +1091,13 @@ impl Focusable for TextInput {
 pub(super) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", SubmitProperty, Some("PropertyText")),
-        KeyBinding::new("enter", InsertNewline, Some("MultilineText")),
+        KeyBinding::new("ctrl-enter", SubmitProperty, Some("StagedArgument")),
+        KeyBinding::new("enter", InsertNewline, Some("MultilineText && !StagedArgument")),
+        KeyBinding::new("enter", SubmitProperty, Some("StagedArgument")),
+        KeyBinding::new("shift-enter", InsertNewline, Some("MultilineText && StagedArgument")),
+        KeyBinding::new("ctrl-z", super::Undo, Some("StagedArgument")),
+        KeyBinding::new("ctrl-y", super::Redo, Some("StagedArgument")),
+        KeyBinding::new("shift-enter", InsertNewline, Some("CanvasText")),
         KeyBinding::new("up", Up, Some("MultilineText")),
         KeyBinding::new("down", Down, Some("MultilineText")),
         KeyBinding::new("shift-up", SelectUp, Some("MultilineText")),

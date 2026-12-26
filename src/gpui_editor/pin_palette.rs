@@ -87,11 +87,19 @@ fn standard(path: &TypePath, namespace: &str, name: &str, proven: bool) -> bool 
 
 fn scalar(ty: &Type, nominal: Nominal) -> Option<u32> {
     let ty = ungroup(ty);
-    if let Type::Reference(r) = ty
-        && r.mutability.is_none()
-        && matches!(ungroup(&r.elem), Type::Path(p) if p.qself.is_none() && p.path.is_ident("str"))
-    {
-        return Some(STR);
+    if let Type::Reference(r) = ty {
+        let Type::Path(path) = ungroup(&r.elem) else { return None };
+        if path.qself.is_some() {
+            return None;
+        }
+        let name = path.path.get_ident()?;
+        // Color a borrow of an exact primitive like its value, without
+        // changing the displayed type or accepting borrowed named types.
+        return if r.mutability.is_none() && name == "str" {
+            Some(STR)
+        } else {
+            primitive(&name.to_string())
+        };
     }
     let Type::Path(path) = ty else { return None };
     if path.qself.is_none()
@@ -182,9 +190,32 @@ mod tests {
     }
 
     #[test]
+    fn borrows_of_exact_primitives_share_the_value_tint() {
+        for primitive in ["bool", "u8", "i32", "i64", "u64", "f32", "f64", "char"] {
+            let nominal = Nominal::default();
+            let expected = tone(primitive, nominal);
+            assert!(expected.is_some(), "{primitive}");
+            for spelling in [format!("&{primitive}"), format!("&mut {primitive}"),
+                format!("&'a {primitive}"), format!("&'a mut ({primitive})")]
+            {
+                assert_eq!(tone(&spelling, nominal), expected, "{spelling}");
+                assert_eq!(tone(&format!("[{spelling}; 2]"), nominal),
+                    expected.map(|tone| Tone { collection: true, ..tone }), "{spelling}");
+            }
+        }
+        let proven = Nominal { string: true, vec: true };
+        for unsupported in ["&strange::i64", "&crate::Counter", "&T", "&_", "&String",
+            "&Vec<i64>", "&[i64]", "&Option<i64>", "&mut str"]
+        {
+            assert_eq!(tone(unsupported, proven), None, "{unsupported}");
+        }
+        assert_eq!(tone("&'a str", proven), Some(Tone { rgb: STR, collection: false }));
+    }
+
+    #[test]
     fn no_guess_for_wrappers_namesakes_or_ambiguous_short_names() {
         let known = Nominal { string: true, vec: true };
-        for ty in ["Option<i64>", "Box<bool>", "&mut str", "str", "&i64", "usize",
+        for ty in ["Option<i64>", "Box<bool>", "&mut str", "str", "&usize", "usize",
             "i16", "_", "T", "Color", "my::String", "my::Vec<i64>", "::other::String",
             "[Vec<i64>; 2]", "Result<String, Error>", "&[bool]", "String<Vec<u8>>"]
         {

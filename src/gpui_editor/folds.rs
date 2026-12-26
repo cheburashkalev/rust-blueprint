@@ -449,6 +449,9 @@ impl Editor {
                     let title = port.compact();
                     let hint = port.tooltip();
                     let pin = *pin;
+                    let connected = port.mutable_borrow.is_some() && self.graph.links.iter().any(|wire| {
+                        if real_output { wire.from == pin } else { wire.to == pin }
+                    });
                     let icon = div()
                         .h(px(LINE * z))
                         .items_center()
@@ -515,13 +518,13 @@ impl Editor {
                         .flex()
                         .justify_center()
                         .when_some(port.tone, |icon, tone| icon.text_color(rgb(tone.rgb)))
-                        .child(if signal == Signal::Flow {
+                        .child(super::pin_mark(if signal == Signal::Flow {
                             "▶"
                         } else if port.tone.is_some_and(|tone| tone.collection) {
                             "▦"
                         } else {
                             "●"
-                        });
+                        }, port.mutable_borrow, port.tone.map_or_else(|| color(signal), |tone| tone.rgb), z, connected));
                     let name = div()
                         .id((if output { "fold-pin-out-label" } else { "fold-pin-in-label" }, i))
                         .min_w_0()

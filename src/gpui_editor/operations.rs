@@ -1238,6 +1238,7 @@ impl Editor {
             return;
         }
         let result = (|| {
+            self.apply_argument(cx)?;
             self.changed();
             // Rust files imported from disk may already contain a type error.
             // Allow Cargo to explain it without rewriting an invalid graph.
