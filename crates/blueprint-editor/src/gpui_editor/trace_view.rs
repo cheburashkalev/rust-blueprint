@@ -1987,11 +1987,20 @@ impl Editor {
     }
 
     pub(super) fn trace_animating(&self) -> bool {
-        self.session.job.as_ref().is_some_and(|job| job.trace_map.is_some())
-            && self.session.debug_snapshot.is_none()
-            && self.trace_selection_sequence.is_none()
-            && self.selected_debug_stop_sequence.is_none()
-            && !self.trace_view_paused
+        use crate::project::DebugPhase;
+        if !self.session.shows_automatic_trace_overlay()
+            || self.trace_view_paused
+            || self.selected_trace_event().is_some()
+            || self.viewing_recorded_stop()
+            || self.session.trace_map_stale
+            || !self.session.job.as_ref().is_some_and(|job| job.trace_map.is_some())
+        {
+            return false;
+        }
+        match self.session.debug_phase() {
+            Some(phase) => matches!(phase, DebugPhase::Running | DebugPhase::Paused | DebugPhase::Waiting),
+            None => self.selected_debug_stop_sequence.is_none(),
+        }
     }
 
     pub(super) fn paused_location(&self) -> Option<&crate::project::DebugSnapshot> {
@@ -2002,6 +2011,11 @@ impl Editor {
                 .filter(|entry| entry.snapshot.stop_sequence == active.stop_sequence)
                 .map_or(active, |entry| &entry.snapshot),
         )
+    }
+
+    fn select_debug_history_stop(&mut self, sequence: u64) {
+        self.selected_debug_stop_sequence = Some(sequence);
+        self.explicit_debug_overlay_stop = Some(sequence);
     }
 
     fn selected_watch_stop(&self) -> Option<&super::DebugStopHistoryEntry> {
@@ -2059,7 +2073,7 @@ impl Editor {
         let id = snapshot.selected_frame_id;
         let target = snapshot.frames.iter().find(|frame| frame.id == id).cloned();
         self.recorded_frame_selection = Some((sequence, thread, id));
-        self.selected_debug_stop_sequence = Some(sequence);
+        self.select_debug_history_stop(sequence);
         self.trace_selection_sequence = None;
         self.history_scroll.reset();
         self.call_stack_scroll.set_offset(Default::default());
@@ -2598,6 +2612,7 @@ impl Editor {
         self.trace_selection_sequence = None;
         self.recorded_frame_selection = None;
         self.selected_debug_stop_sequence = Some(sequence);
+        self.explicit_debug_overlay_stop = None;
         self.call_stack_scroll.set_offset(Default::default());
         if let Some(command) = command {
             self.send_debug_command(command);
@@ -2691,7 +2706,7 @@ impl Editor {
             return;
         }
         self.recorded_frame_selection = Some((sequence, thread, frame.id));
-        self.selected_debug_stop_sequence = Some(sequence);
+        self.select_debug_history_stop(sequence);
         self.trace_selection_sequence = None;
         self.history_scroll.locals.set_offset(Default::default());
         self.history_scroll.watches.set_offset(Default::default());
@@ -4366,7 +4381,7 @@ impl Editor {
                         move |editor, _, _, cx| {
                             editor.history_scroll.reset();
                             editor.recorded_frame_selection = None;
-                            editor.selected_debug_stop_sequence = Some(stop_sequence);
+                            editor.select_debug_history_stop(stop_sequence);
                             editor.trace_selection_sequence = None;
                             if can_navigate {
                                 if let Some((function_id, node_id)) = &executed_node {
@@ -4569,7 +4584,7 @@ impl Editor {
                 }
                 history = history.child(row.on_click(cx.listener(move |editor, _, _, cx| {
                     editor.history_scroll.reset();
-                    editor.selected_debug_stop_sequence = Some(stop_sequence);
+                    editor.select_debug_history_stop(stop_sequence);
                     editor.recorded_frame_selection = None;
                     editor.trace_selection_sequence = None;
                     if can_navigate {
@@ -5108,6 +5123,16 @@ pub(super) fn wire_highlights(editor: &Editor) -> WireHighlights {
     let Some(function) = active_trace_function(editor, map) else {
         return WireHighlights::default();
     };
+    let selected = editor.selected_trace_event();
+    let history = editor.selected_watch_stop();
+    let reviewing_history = selected.is_some()
+        || history.is_some_and(|entry| {
+            editor.explicit_debug_overlay_stop == Some(entry.snapshot.stop_sequence)
+        })
+        || editor.trace_view_paused;
+    if !editor.session.shows_automatic_trace_overlay() && !reviewing_history {
+        return WireHighlights::default();
+    }
     let inferred = editor.session.graph().inferred_pins().ok();
     let mut flow_nodes = BTreeSet::new();
     let mut outgoing = BTreeMap::<Pin, Vec<(Pin, Pin)>>::new();
@@ -5140,8 +5165,6 @@ pub(super) fn wire_highlights(editor: &Editor) -> WireHighlights {
     }
     let mut highlights = WireHighlights::default();
     let mut previous = BTreeMap::<(u64, u64), (NodeId, Option<usize>)>::new();
-    let selected = editor.selected_trace_event();
-    let history = editor.selected_watch_stop();
     let limit = selected
         .map(|event| event.sequence)
         .or_else(|| history.map(|entry| entry.trace_sequence.unwrap_or(0)))

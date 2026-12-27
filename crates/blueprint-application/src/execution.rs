@@ -190,6 +190,7 @@ pub enum ExecutionEvent {
     },
     Disconnected {
         current: bool,
+        debugging: bool,
     },
 }
 
@@ -211,11 +212,13 @@ impl EditorSession {
         self.problems.clear();
         self.clear_execution_trace();
         self.trace_map = job.trace_map.clone();
+        self.trace_from_debugger = job.is_debug_session();
         self.job = Some(job);
     }
 
     fn clear_execution_trace(&mut self) {
         self.trace_map = None;
+        self.trace_from_debugger = false;
         self.trace_map_stale = false;
         self.trace_events.clear();
         self.last_node_execution.clear();
@@ -226,6 +229,8 @@ impl EditorSession {
 
     pub fn poll_execution(&mut self) -> Option<ExecutionBatch> {
         let job = self.job.as_ref()?;
+        let debugging = job.is_debug_session();
+        let stopping = debugging && job.debug_progress.phase() == project::DebugPhase::Stopping;
         let mut trace = job.trace_events.try_iter().collect::<Vec<_>>();
         let update = job.events.try_recv();
         if matches!(update, Ok(RunEvent::Finished(_))) {
@@ -258,10 +263,13 @@ impl EditorSession {
             Ok(RunEvent::BreakpointResolution { id, line, message }) if current => {
                 ExecutionEvent::BreakpointResolution { id, line, message }
             }
-            Ok(RunEvent::DebugSnapshot(snapshot)) if current => ExecutionEvent::Snapshot(snapshot),
+            Ok(RunEvent::DebugSnapshot(snapshot)) if current && !stopping => {
+                ExecutionEvent::Snapshot(snapshot)
+            }
             Ok(RunEvent::Finished(result)) => {
                 self.job = None;
                 self.execution_origin = None;
+                self.clear_debug_stop();
                 self.checks.finish(result.as_deref().ok());
                 ExecutionEvent::Finished {
                     outcome: result.unwrap_or_else(|e| format!("{e:#}")),
@@ -272,9 +280,15 @@ impl EditorSession {
                 self.job = None;
                 self.execution_origin = None;
                 self.checks.finish(None);
-                self.clear_execution_trace();
-                trace.clear();
-                ExecutionEvent::Disconnected { current }
+                if current && debugging {
+                    // A dead adapter no longer owns a live stop. Keep the
+                    // readable snapshots and trace it already recorded.
+                    self.clear_debug_stop();
+                } else {
+                    self.clear_execution_trace();
+                    trace.clear();
+                }
+                ExecutionEvent::Disconnected { current, debugging }
             }
             Err(TryRecvError::Empty) => ExecutionEvent::Idle,
             // Drain rejected updates without blocking delivery of the eventual Finished.
@@ -380,6 +394,13 @@ impl EditorSession {
         }
     }
 
+    /// Ordinary Trace keeps its final path as a report. A debugger's
+    /// automatic path is live only; its recording can still be opened.
+    pub fn shows_automatic_trace_overlay(&self) -> bool {
+        !self.trace_from_debugger
+            || self.debug_phase().is_some_and(|phase| phase != project::DebugPhase::Stopping)
+    }
+
     pub fn debug_phase(&self) -> Option<project::DebugPhase> {
         self.job
             .as_ref()
@@ -437,11 +458,14 @@ impl EditorSession {
         result
     }
 
-    pub fn stop_execution(&self) -> Result<()> {
-        self.job
-            .as_ref()
-            .context("No active run or debug session")?
-            .stop()
+    pub fn stop_execution(&mut self) -> Result<()> {
+        let job = self.job.as_ref().context("No active run or debug session")?;
+        let debugging = job.is_debug_session();
+        let result = job.stop();
+        if debugging {
+            self.clear_debug_stop();
+        }
+        result
     }
 
     pub fn clear_debug_stop(&mut self) {
@@ -816,6 +840,62 @@ mod tests {
         assert!(matches!(stale.event, ExecutionEvent::Discarded));
         assert!(session.debug_snapshot.is_none());
         assert!(session.last_node_execution.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn debugger_termination_disarms_live_overlay_but_keeps_history() -> Result<()> {
+        for mode in ["exit", "stop", "adapter-error", "disconnect"] {
+            let mut session = session();
+            let map = map();
+            let build = map.build_id;
+            let (mut job, worker, trace) = fake_job(Some(map), true);
+            let (control, stop) = mpsc::channel();
+            job.stop = Some(control);
+            session.attach_execution(job, false);
+            session.apply_debug_snapshot(snapshot(3, 1), 10);
+            session.record_execution_trace(event(build, 1), 11);
+            assert!(session.shows_automatic_trace_overlay(), "{mode}: pause still paints");
+            if mode == "stop" {
+                session.stop_execution()?;
+                stop.try_recv()?;
+                assert!(!session.shows_automatic_trace_overlay());
+                assert!(session.debug_snapshot.is_none());
+                worker.send(RunEvent::DebugSnapshot(Some(snapshot(4, 1))))?;
+                assert!(matches!(session.poll_execution().context("late stop")?.event, ExecutionEvent::Discarded));
+            }
+
+            trace.send(event(build, 2))?;
+            if mode == "disconnect" {
+                drop(worker);
+            } else {
+                let outcome = if mode == "adapter-error" {
+                    Err(anyhow::anyhow!("DAP adapter closed its output channel"))
+                } else {
+                    Ok(mode.to_owned())
+                };
+                worker.send(RunEvent::Finished(outcome))?;
+                worker.send(RunEvent::DebugSnapshot(Some(snapshot(5, 1))))?;
+            }
+            let batch = session.poll_execution().context("terminal batch")?;
+            for trace in batch.trace {
+                session.record_execution_trace(trace, 12);
+            }
+            assert!(!session.shows_automatic_trace_overlay(), "{mode}: stale overlay");
+            assert!(session.job.is_none() && session.debug_snapshot.is_none());
+            assert!(session.debugger_stopped_nodes.is_empty());
+            assert_eq!(session.trace_events.len(), 2);
+            assert_eq!(session.debug_stop_history.len(), 1);
+            assert_eq!(session.debug_stop_history[0].snapshot.stop_sequence, 3);
+            assert!(session.poll_execution().is_none(), "{mode}: late events reopened");
+        }
+
+        let mut session = session();
+        let (job, worker, _) = fake_job(Some(map()), false);
+        session.attach_execution(job, false);
+        worker.send(RunEvent::Finished(Ok("Trace finished".into())))?;
+        session.poll_execution().context("ordinary trace finished")?;
+        assert!(session.shows_automatic_trace_overlay());
         Ok(())
     }
 

@@ -851,6 +851,7 @@ impl Editor {
             self.data_flow_trace_scroll.set_offset(Default::default());
             self.data_flow_scroll.set_offset(Default::default());
             self.selected_debug_stop_sequence = None;
+            self.explicit_debug_overlay_stop = None;
             self.trace_paused_events.clear();
             self.trace_view_paused = false;
             self.trace_instance_filter = None;
@@ -929,15 +930,20 @@ impl Editor {
         true
     }
 
-    fn clear_execution_view(&mut self) {
+    fn clear_live_debug_view(&mut self) {
+        self.debug_hover_watch = None;
         blueprint_application::execution::clear_debug_object_registry(
             &mut self.session.trace_debug_objects,
             &mut self.session.trace_debug_object_keys,
             &mut self.trace_debug_object_filter,
         );
-        self.debug_hover_watch = None;
+    }
+
+    fn clear_execution_view(&mut self) {
+        self.clear_live_debug_view();
         self.session.debug_stop_history.clear();
         self.selected_debug_stop_sequence = None;
+        self.explicit_debug_overlay_stop = None;
         self.recorded_frame_selection = None;
         self.trace_selection_sequence = None;
         self.trace_paused_events.clear();
@@ -1024,6 +1030,7 @@ impl Editor {
                     if history_added {
                         self.trace_selection_sequence = None;
                         self.selected_debug_stop_sequence = Some(snapshot.stop_sequence);
+                        self.explicit_debug_overlay_stop = None;
                     }
                     if focus_changed && let Some((function_id, node_id)) = &snapshot.executed_node {
                         if let Err(error) = self.focus_debug_node(function_id, *node_id)
@@ -1045,6 +1052,7 @@ impl Editor {
                 ExecutionEvent::Snapshot(None) => {
                     if self.session.debug_snapshot.as_ref().is_some_and(|stop| {
                         self.selected_debug_stop_sequence == Some(stop.stop_sequence)
+                            && self.explicit_debug_overlay_stop != Some(stop.stop_sequence)
                     }) {
                         self.selected_debug_stop_sequence = None;
                     }
@@ -1052,13 +1060,7 @@ impl Editor {
                     self.debug_hover_watch = None;
                 }
                 ExecutionEvent::Finished { outcome, current } => {
-                    self.session.clear_debug_stop();
-                    self.debug_hover_watch = None;
-                    blueprint_application::execution::clear_debug_object_registry(
-                        &mut self.session.trace_debug_objects,
-                        &mut self.session.trace_debug_object_keys,
-                        &mut self.trace_debug_object_filter,
-                    );
+                    self.clear_live_debug_view();
                     if current && outcome.starts_with("Tests failed") {
                         self.session.record_failed_tests(self.services.documents, &self.console);
                     }
@@ -1074,8 +1076,12 @@ impl Editor {
                         self.console.push_str("Stale result: source changed during the job.\n");
                     }
                 }
-                ExecutionEvent::Disconnected { current } => {
-                    self.clear_execution_view();
+                ExecutionEvent::Disconnected { current, debugging } => {
+                    if current && debugging {
+                        self.clear_live_debug_view();
+                    } else {
+                        self.clear_execution_view();
+                    }
                     if current {
                         self.status = "Cargo worker stopped".into();
                     }

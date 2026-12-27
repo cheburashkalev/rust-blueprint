@@ -45,6 +45,9 @@ mod layer_tests;
 #[path = "wire_focus_tests.rs"]
 mod wire_focus_tests;
 #[cfg(all(test, windows))]
+#[path = "debug_overlay_tests.rs"]
+mod debug_overlay_tests;
+#[cfg(all(test, windows))]
 #[path = "set_accent_tests.rs"]
 mod set_accent_tests;
 #[cfg(test)]
@@ -1373,7 +1376,7 @@ impl Editor {
         let related = self.related_nodes();
         let view = folds::View::new(self.session.graph(), self.canvas_state.scope);
         let trace_highlights = super::trace_view::wire_highlights(self);
-        let trace_active = self.trace_animating();
+        let trace_active = self.trace_animating() && !cx.reduce_motion();
         let trace_pulse_color = if trace_active {
             let phase = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1926,6 +1929,7 @@ impl Editor {
                             12.
                         };
                         let mut next = phase;
+                        let mut animated_wire_visible = false;
                         // At crossings the focused link paints last, but
                         // every curve remains below all the cards and sockets.
                         let keep = |wire: &&WireSegment| focus.link(wire.origin.map(|(link, _)| link));
@@ -1948,9 +1952,12 @@ impl Editor {
                                     wire_focus_tests::record(wire_focus_tests::Paint::Wire(wire.origin, opacity, wire.stroke.tint));
                                     #[cfg(all(test, windows))]
                                     layer_tests::record(layer_tests::Paint::Wire(wire.stroke.exec));
+                                    #[cfg(all(test, windows))]
+                                    debug_overlay_tests::record(wire);
                                 }
                             }
                             if wire.flow != FlowSegment::Idle {
+                                animated_wire_visible |= visible;
                                 next = flow_dots(
                                     curve,
                                     next,
@@ -1971,9 +1978,14 @@ impl Editor {
                                         );
                                         dot.corner_radii = px(3.5).into();
                                         window.paint_quad(dot);
+                                        #[cfg(all(test, windows))]
+                                        debug_overlay_tests::record_dot([x, y]);
                                     },
                                 );
                             }
+                        }
+                        if trace_active && animated_wire_visible && window.is_visible() {
+                            window.request_animation_frame();
                         }
                     },
                 )

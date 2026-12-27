@@ -177,6 +177,7 @@ struct Editor {
     data_flow_scroll: gpui::ScrollHandle,
     data_flow_breakpoint_scroll: gpui::ScrollHandle,
     selected_debug_stop_sequence: Option<u64>,
+    explicit_debug_overlay_stop: Option<u64>,
     debug_hover_watch: Option<breakpoints::GraphWatch>,
     trace_paused_events: std::collections::VecDeque<project::tracing::TraceEvent>,
     trace_view_paused: bool,
@@ -622,6 +623,7 @@ impl Editor {
             data_flow_scroll: Default::default(),
             data_flow_breakpoint_scroll: Default::default(),
             selected_debug_stop_sequence: None,
+            explicit_debug_overlay_stop: None,
             debug_hover_watch: None,
             trace_paused_events: std::collections::VecDeque::new(),
             trace_view_paused: false,
@@ -952,7 +954,7 @@ impl Editor {
                 if !editor
                     .update(cx, |e, cx| {
                         let dirty = e.poll_jobs(cx);
-                        if dirty || e.trace_animating() {
+                        if dirty {
                             cx.notify();
                         }
                         e.watching = e.session.job.is_some()
