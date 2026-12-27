@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use blueprint_domain::{dependencies::CargoSetup, rust_nodes::standard::StandardLibrary};
-use std::{path::{Path, PathBuf}, pin::Pin};
+use std::{path::{Path, PathBuf}};
 
 pub enum Launch {
     Source {
@@ -32,7 +32,7 @@ pub enum Launch {
     Debug {
         command: CargoInvocation,
         root: PathBuf,
-        target: String,
+        target: DebugTarget,
         adapter: PathBuf,
         breakpoints: Vec<DebugBreakpoint>,
         map: TraceMap,
@@ -46,7 +46,7 @@ pub trait ProjectRunner: Sync {
     fn pin_value(&self, locals: &[DebugVariable], expression: &str) -> Result<DebugVariable>;
     fn adapter(&self) -> Option<PathBuf>;
     fn adapter_hint(&self) -> String;
-    fn install_adapter(&self) -> Pin<Box<dyn Future<Output = Result<PathBuf>>>>;
+    fn install_adapter(&self, cancel: &std::sync::atomic::AtomicBool) -> Result<PathBuf>;
 }
 
 /// Runs a prepared Cargo invocation and captures both output streams.

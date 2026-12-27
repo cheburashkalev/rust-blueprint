@@ -2,7 +2,7 @@ use crate::project::{tracing::TraceMap, *};
 use anyhow::Result;
 use blueprint_application::ports::{Launch, ProjectRunner, Services};
 use blueprint_domain::graph::NodeId;
-use std::{path::PathBuf, pin::Pin};
+use std::{path::PathBuf};
 
 pub struct NativeRunner;
 impl ProjectRunner for NativeRunner {
@@ -55,8 +55,8 @@ impl ProjectRunner for NativeRunner {
     fn adapter_hint(&self) -> String {
         dap_adapter::missing_hint()
     }
-    fn install_adapter(&self) -> Pin<Box<dyn Future<Output = Result<PathBuf>>>> {
-        Box::pin(dap_adapter::install())
+    fn install_adapter(&self, cancel: &std::sync::atomic::AtomicBool) -> Result<PathBuf> {
+        dap_adapter::install(cancel)
     }
 }
 pub fn services() -> Services {

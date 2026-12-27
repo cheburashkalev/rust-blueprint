@@ -266,7 +266,7 @@ impl super::Editor {
                     expression: watch.expression.clone(),
                 })
             });
-            if let Err(error) = job.debug_command(crate::project::DebugCommand::HoverWatch(watch)) {
+            if let Err(error) = job.debug_command_at(crate::project::DebugCommand::HoverWatch(watch), self.session.debug_snapshot.as_ref()) {
                 self.status = format!("Pin value · {error:#}");
             }
         }

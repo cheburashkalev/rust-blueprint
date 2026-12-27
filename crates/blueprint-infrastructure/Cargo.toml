@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 zip.workspace = true
+sha2 = "0.11"
 ron.workspace = true
 toml_edit.workspace = true
 

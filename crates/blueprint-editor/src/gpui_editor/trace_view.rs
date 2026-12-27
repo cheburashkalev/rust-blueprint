@@ -511,7 +511,7 @@ impl Editor {
                         && stop.threads.iter().any(|t| t.id == *id)
                         && let Some(job) = &editor.session.job
                         && let Err(error) =
-                            job.debug_command(crate::project::DebugCommand::SelectThread(*id))
+                            job.debug_command_at(crate::project::DebugCommand::SelectThread(*id), Some(stop))
                     {
                         editor.status = format!("Debugger · {error:#}");
                     }
@@ -634,7 +634,7 @@ fn debug_variable_tree(
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         if let Some(job) = &editor.session.job
                             && let Err(error) =
-                                job.debug_command(click_toggle_command(toggle_path.clone()))
+                                job.debug_command_at(click_toggle_command(toggle_path.clone()), editor.session.debug_snapshot.as_ref())
                         {
                             editor.status = format!("Debugger · {error:#}");
                         }
@@ -1938,12 +1938,22 @@ impl Editor {
     }
 
     pub(super) fn send_debug_command(&mut self, command: crate::project::DebugCommand) {
+        if self.viewing_recorded_stop() && matches!(command, crate::project::DebugCommand::StepInto
+            | crate::project::DebugCommand::StepOver | crate::project::DebugCommand::StepOut) {
+            self.status = "Return to the current stop before stepping".into();
+            return;
+        }
         if let Err(error) = self.session.send_debug_control(command) {
             self.status = format!("Debugger: {error:#}");
         }
     }
 
     pub(super) fn stop_debug_session(&mut self) {
+        if let Some(flag) = self.adapter_install.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.set_status("CodeLLDB installation cancelled".into());
+            return;
+        }
         if let Err(error) = self.session.stop_execution() {
             self.status = format!("Debugger: {error:#}");
         }
@@ -2379,7 +2389,7 @@ impl Editor {
                     || pin.value.to_owned(),
                     |snapshot| trace_watch_tooltip_summary(snapshot, 0),
                 );
-                return Some(format!("{} = {text}", pin.name));
+                return Some(format!("{} = {text} · Trace #{}", pin.name, pin.sequence));
             }
             Err(reason) => reason,
         };
@@ -2417,11 +2427,16 @@ impl Editor {
             || value_text.to_owned(),
             |children| debug_variable_fields_tooltip_summary(value_text, children, 0),
         );
-        Some(variable_hint(
-            &watch.name,
-            &value_text,
-            value.type_name.as_deref(),
-        ))
+        let source = if value.last_executed_value.is_some() {
+            "Last execution"
+        } else if self.viewing_recorded_stop() {
+            "Recorded stop"
+        } else {
+            "Live stop"
+        };
+        Some(format!("{} · {source} #{}", variable_hint(
+            &watch.name, &value_text, value.type_name.as_deref()
+        ), snapshot.stop_sequence))
     }
 
     fn debugger_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -2458,7 +2473,7 @@ impl Editor {
         if self.session.job.as_ref().is_some_and(|job| job.is_debug_session()) {
             let compact = self.trace_panel_width.get() < 860.;
             let snapshot = self.session.debug_snapshot.as_ref();
-            let can_step = snapshot.is_some_and(|stop| stop.can_step());
+            let can_step = self.session.can_debug(&crate::project::DebugCommand::StepOver) && !self.viewing_recorded_stop();
             let controls = div()
                 .flex_shrink_0()
                 .ml_auto()
@@ -2477,7 +2492,7 @@ impl Editor {
                         super::shortcuts::DEBUG_RUN,
                         "Resume program execution (continue)",
                         crate::project::DebugCommand::Continue,
-                        snapshot.is_some(),
+                        self.session.can_debug(&crate::project::DebugCommand::Continue),
                     ))
                 })
                 .when(snapshot.is_none(), |row| {
@@ -2489,7 +2504,7 @@ impl Editor {
                         super::shortcuts::DEBUG_PAUSE,
                         "Pause execution at the next statement",
                         crate::project::DebugCommand::Pause,
-                        snapshot.is_none(),
+                        self.session.can_debug(&crate::project::DebugCommand::Pause),
                     ))
                 })
                 .when(snapshot.is_some(), |row| {
@@ -3066,10 +3081,12 @@ impl Editor {
                     } else if actual_line == breakpoint.line {
                         "Resolved by debugger".into()
                     } else {
-                        format!("Debugger stops at line {}", actual_line + 1)
+                        format!("Requested line {} · stops at line {}", breakpoint.line + 1, actual_line + 1)
                     }
                 } else if breakpoint.adapter_message.is_some() {
-                    "Unverified by debugger".into()
+                    format!("Unverified · {}", breakpoint.adapter_message.as_deref().unwrap_or_default())
+                } else if self.session.debug_phase().is_some() {
+                    "Waiting for debugger confirmation".into()
                 } else if breakpoint.graph_target.is_some() {
                     "Saved graph breakpoint".into()
                 } else {
@@ -3429,7 +3446,13 @@ impl Editor {
                         .or_else(|| graph_watch.and_then(|watch| watch.type_name.clone())),
                 }
                 .unwrap_or_default();
-                let hint = variable_hint(&name, &value, Some(&type_name));
+                let origin = match capture {
+                    Some(Ok(pin)) => format!("Trace #{}", pin.sequence),
+                    _ if live.is_some() => "Live stop".to_owned(),
+                    _ if recorded.is_some() => "Recorded stop".to_owned(),
+                    _ => "Watch".to_owned(),
+                };
+                let hint = format!("{origin} · {}", variable_hint(&name, &value, Some(&type_name)));
                 let last_value = current
                     .and_then(|watch| watch.last_executed_value.as_ref())
                     .filter(|last| **last != value);
@@ -3471,11 +3494,12 @@ impl Editor {
                             .child(if expanded { "▾" } else { "▸" })
                             .on_click(cx.listener(move |editor, _, _, cx| {
                                 if let Some(job) = &editor.session.job
-                                    && let Err(error) = job.debug_command(
+                                    && let Err(error) = job.debug_command_at(
                                         crate::project::DebugCommand::ToggleWatchVariable {
                                             id,
                                             path: Vec::new(),
                                         },
+                                        editor.session.debug_snapshot.as_ref(),
                                     )
                                 {
                                     editor.status = format!("Debugger · {error:#}");
@@ -5201,6 +5225,7 @@ mod tests {
             expanded: false,
         };
         let mut stop = DebugSnapshot {
+            trace_sequence: None,
             stop_sequence: 7,
             reason: "step".into(),
             thread_id: 1,
@@ -5431,7 +5456,7 @@ mod tests {
                         focus: false,
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             point(px(0.), px(0.)),
-                            size(px(1000.), px(760.)),
+                            size(px(1100.), px(760.)),
                         ))),
                         ..Default::default()
                     },
@@ -5470,6 +5495,7 @@ mod tests {
                             }
                             editor.trace_selection_sequence = Some(64);
                             let snapshot = DebugSnapshot {
+                                trace_sequence: None,
                                 stop_sequence: 1,
                                 reason: "breakpoint".into(),
                                 thread_id: 1,
@@ -5561,13 +5587,19 @@ mod tests {
                     editor.show_tab(Tab::Trace);
                     cx.notify();
                 })?;
-                for narrow in [true, false, true] {
+                // The bottom drawer now spans the entire window. Dock the same
+                // pane on the right for a genuine compact layout.
+                for (narrow, height) in [(true, 300.), (false, 220.), (false, 300.), (true, 220.)] {
                     handle.update(cx, |editor, _, cx| {
-                        editor.settings.left = narrow;
+                        use crate::gpui_editor::dock::{Pane, Zone};
+                        let zone = if narrow { Zone::Right } else { Zone::Bottom };
+                        editor.settings.dock.move_pane(Pane::Trace, zone);
+                        editor.settings.left = false;
                         editor.settings.right = narrow;
-                        editor.settings.left_width = 250.;
-                        editor.settings.right_width = 280.;
-                        editor.settings.bottom_height = if narrow { 300. } else { 220. };
+                        editor.settings.bottom = !narrow;
+                        editor.settings.right_width = 560.;
+                        editor.settings.bottom_height = height;
+                        editor.show_tab(Tab::Trace);
                         cx.notify();
                     })?;
                     for _ in 0..2 {

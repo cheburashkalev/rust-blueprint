@@ -577,7 +577,7 @@ impl Editor {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(if debug_paused { ui::WARNING } else { ui::RUN }))
-                    .child(if debug_paused { "Paused" } else { "Running" }),
+                    .child(self.session.debug_phase().map_or("Running", |phase| phase.label())),
             )
             .when_some(current_location, |row, location| {
                 row.child(

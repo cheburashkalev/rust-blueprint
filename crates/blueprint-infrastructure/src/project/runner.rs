@@ -333,13 +333,15 @@ fn trace_wrapper_executable() -> Option<PathBuf> {
 pub fn debug_cargo(
     command: Command,
     root: PathBuf,
-    target_name: String,
+    target_name: DebugTarget,
     adapter: PathBuf,
     breakpoints: Vec<DebugBreakpoint>,
     trace_map: TraceMap,
     ctx: impl super::WakeUi,
 ) -> Result<RunJob> {
     let (controls, commands) = mpsc::channel();
+    let progress = DebugProgress::default();
+    let queue = DebugQueue { commands, next: None, progress: progress.clone() };
     let mut job = spawn(Some(trace_map.clone()), ctx, move |reporter, cancel| {
         execute_debug_cargo(
             command,
@@ -350,10 +352,11 @@ pub fn debug_cargo(
             &trace_map,
             reporter,
             cancel,
-            &commands,
+            queue,
         )
     })?;
     job.debug_controls = Some(controls);
+    job.debug_progress = progress;
     Ok(job)
 }
 
@@ -612,6 +615,7 @@ fn spawn_with_input(
         trace_events,
         trace_map,
         debug_controls: None,
+        debug_progress: Default::default(),
         input,
         stop: Some(stop),
         worker: Some(worker),
@@ -835,21 +839,40 @@ fn execute(
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "Debug session state is borrowed separately across adapter callbacks")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Debug session state is borrowed separately across adapter callbacks"
+)]
 fn execute_debug_cargo(
     mut command: Command,
     root: &Path,
-    target_name: &str,
+    target_name: &DebugTarget,
     adapter: &Path,
     breakpoints: &[DebugBreakpoint],
     trace_map: &TraceMap,
     output: &Reporter,
     stop: &Receiver<()>,
-    controls: &Receiver<DebugCommand>,
+    mut controls: DebugQueue,
 ) -> Result<String> {
+    let cwd = command.get_current_dir().unwrap_or(root).to_owned();
     let dir = tempfile::tempdir()?;
     let build_log = dir.path().join("debug-build.log");
-    command.arg("--target-dir").arg(dir.path().join("target"));
+    let started = Instant::now();
+    // Dependency reuse is opt-in until measured on larger workspaces. Hold the
+    // slot lock through shutdown, including when the editor debugs itself.
+    let cache = target_name
+        .cache_root
+        .as_ref()
+        .filter(|_| {
+            std::env::var_os("RUST_BLUEPRINT_DEBUG_CACHE").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        })
+        .map(|base| reserve_target(base, &std::env::current_exe()?))
+        .transpose()?;
+    let target_dir = cache
+        .as_ref()
+        .map_or_else(|| dir.path().join("target"), |(path, _)| path.clone());
+    command.arg("--target-dir").arg(target_dir);
     let mut trace_events_path = None;
     let mut debuggee_environment = serde_json::Map::new();
     let trace_wrapper = trace_wrapper_executable();
@@ -901,7 +924,8 @@ fn execute_debug_cargo(
         trace_events_path = Some(events_path);
     }
     output.send(RunEvent::Output(format!(
-        "Building {target_name} with debug informationвЂ¦\n"
+        "Building {} with debug information...\n",
+        target_name.name
     )));
     let Some(status) = monitored(
         &mut command,
@@ -924,6 +948,13 @@ fn execute_debug_cargo(
         return Ok(format!("Debug build failed with {status}"));
     }
     let executable = cargo_artifact(&build_log, target_name)?;
+    if std::env::var_os("RUST_BLUEPRINT_DEBUG_TIMINGS").is_some() {
+        eprintln!(
+            "debug-metric build-ms={} cached-slot={}",
+            started.elapsed().as_millis(),
+            cache.is_some()
+        );
+    }
     if stop.try_recv().is_ok() {
         return Ok("Stopped".into());
     }
@@ -931,7 +962,47 @@ fn execute_debug_cargo(
         "Starting DAP adapter {}\n",
         adapter.display()
     )));
-    let mut client = DapClient::start(adapter)?;
+    controls.progress.set(DebugPhase::Connecting);
+    let mut client = DapClient::start(adapter, stop)?;
+    let result = run_dap_session(
+        &mut client,
+        &executable,
+        &cwd,
+        target_name,
+        debuggee_environment,
+        trace_events_path,
+        breakpoints,
+        trace_map,
+        output,
+        &mut controls,
+    );
+    let cancelled = client.cancelled();
+    if result.is_err() || cancelled {
+        let cleanup = client.shutdown();
+        if cancelled {
+            cleanup.context("Could not confirm Stop")?;
+            return Ok("Stopped".into());
+        }
+        if let Err(error) = cleanup {
+            return result.context(format!("Could not confirm debuggee cleanup: {error:#}"));
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_dap_session(
+    mut client: &mut DapClient,
+    executable: &Path,
+    cwd: &Path,
+    target_name: &DebugTarget,
+    debuggee_environment: serde_json::Map<String, serde_json::Value>,
+    trace_events_path: Option<PathBuf>,
+    breakpoints: &[DebugBreakpoint],
+    trace_map: &TraceMap,
+    output: &Reporter,
+    controls: &mut DebugQueue,
+) -> Result<String> {
     client.request(
         "initialize",
         serde_json::json!({
@@ -961,21 +1032,20 @@ fn execute_debug_cargo(
         temporary_entry_breakpoints.clone()
     };
     let mut temporary_entry_breakpoints_active = !temporary_entry_breakpoints.is_empty();
-    let launch_request = client.send_request(
-        "launch",
-        serde_json::json!({
+    let launch = serde_json::json!({
             "program": executable,
-            "cwd": root,
-            "args": [],
+            "cwd": cwd,
+            "args": target_name.arguments,
             "stopOnEntry": launch_breakpoints.is_empty(),
             "terminal": "console",
             "env": debuggee_environment,
             "initCommands": [
                 "settings set target.process.thread.step-avoid-regexp .*(std::|alloc::|core::|rust_blueprint_trace_).*"
             ],
-        }),
-    )?;
-    wait_for_dap_event(&mut client, "initialized", output, stop)?;
+        });
+    let mut test_summary = CargoTestSummary::default();
+    let launch_request = client.send_request("launch", launch)?;
+    client.wait_initialized(launch_request, Duration::from_secs(30))?;
 
     let mut adapter_ids = AdapterBreakpoints::new();
     let mut source_breakpoint_ids = BTreeMap::<PathBuf, Vec<(u64, usize)>>::new();
@@ -999,6 +1069,7 @@ fn execute_debug_cargo(
         Duration::from_secs(15),
     )?;
     client.wait_response(launch_request, "launch", Duration::from_secs(30))?;
+    controls.progress.set(DebugPhase::Running);
     output.send(RunEvent::Output(
         "DAP debug session started. Use Continue or Step controls in the Trace panel.\n".into(),
     ));
@@ -1021,42 +1092,12 @@ fn execute_debug_cargo(
     pause_state.reader.track_pauses = true;
     let mut pending_step_out: Option<StepOutOrigin> = None;
     loop {
-        match stop.try_recv() {
-            Ok(()) | Err(mpsc::TryRecvError::Disconnected) => {
-                client.terminate();
-                return Ok("Stopped".into());
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-        let message = match client.receive_timeout(Duration::from_millis(80)) {
-            Ok(message) => message,
-            Err(error) if super::dap::is_disconnected(&error) => {
-                let cleanup = terminate_debug_process(client.process_id(), debuggee_process_id);
-                let cleanup_note = match cleanup {
-                    Ok(true) => "the debuggee process tree was stopped".to_owned(),
-                    Ok(false) => {
-                        return Err(error.context(
-                            "DAP adapter disconnected; the operating system did not confirm debuggee termination",
-                        ));
-                    }
-                    Err(cleanup_error) => {
-                        return Err(error.context(format!(
-                            "DAP adapter disconnected; debuggee cleanup failed: {cleanup_error:#}"
-                        )));
-                    }
-                };
-                if snapshot.is_none() {
-                    output.send(RunEvent::Output(format!(
-                        "DAP adapter disconnected; {cleanup_note}.\n"
-                    )));
-                    return Ok(format!("Debug adapter disconnected; {cleanup_note}"));
-                }
-                return Err(error.context(format!(
-                    "DAP adapter disconnected while the debuggee was paused; {cleanup_note}"
-                )));
-            }
-            Err(error) => return Err(error),
-        };
+        anyhow::ensure!(!client.cancelled(), "Stopped");
+        let message = client.receive_timeout(Duration::from_millis(40)).map_err(|error| {
+            if super::dap::is_disconnected(&error) {
+                error.context("DAP adapter disconnected")
+            } else { error }
+        })?;
         if let Some(path) = &trace_events_path {
             let events = pause_state.reader.read(path, output);
             if let Some(origin) = pending_step_out.as_mut() {
@@ -1096,60 +1137,8 @@ fn execute_debug_cargo(
             request_dap_pause(&mut client)?;
             runtime_graph_pause_requested = true;
         }
-        let Some(message) = message else {
-            if let Ok(command) = controls.try_recv() {
-                process_debug_command(
-                    command,
-                    &mut client,
-                    &mut snapshot,
-                    &mut adapter_ids,
-                    &mut source_breakpoint_ids,
-                    &mut breakpoint_specs,
-                    &mut configured_breakpoints,
-                    &mut temporary_step_breakpoints,
-                    &mut watches,
-                    trace_map,
-                    &trace_watch_values,
-                    &trace_call_stacks,
-                    &mut paused_threads,
-                    &mut pause_state,
-                    output,
-                    trace_events_path.as_deref(),
-                    &mut active_runtime_graph_gate,
-                    &mut pending_step_out,
-                    &mut temporary_step_call_ids,
-                    &mut temporary_step_task_ids,
-                )?;
-            }
-            continue;
-        };
-        if message.get("type").and_then(serde_json::Value::as_str) != Some("event") {
-            if let Ok(command) = controls.try_recv() {
-                process_debug_command(
-                    command,
-                    &mut client,
-                    &mut snapshot,
-                    &mut adapter_ids,
-                    &mut source_breakpoint_ids,
-                    &mut breakpoint_specs,
-                    &mut configured_breakpoints,
-                    &mut temporary_step_breakpoints,
-                    &mut watches,
-                    trace_map,
-                    &trace_watch_values,
-                    &trace_call_stacks,
-                    &mut paused_threads,
-                    &mut pause_state,
-                    output,
-                    trace_events_path.as_deref(),
-                    &mut active_runtime_graph_gate,
-                    &mut pending_step_out,
-                    &mut temporary_step_call_ids,
-                    &mut temporary_step_task_ids,
-                )?;
-            }
-            continue;
-        }
+        // Timeouts and unrelated replies still give the command queue a turn.
+        let message = message.unwrap_or_default();
         match message
             .get("event")
             .and_then(serde_json::Value::as_str)
@@ -1453,6 +1442,7 @@ fn execute_debug_cargo(
                     }
                     debug_stop_sequence = debug_stop_sequence.saturating_add(1).max(1);
                     current.stop_sequence = debug_stop_sequence;
+                    current.trace_sequence = trace_events_path.as_ref().map(|_| pause_state.reader.last_sequence);
                     // Graph gates already discount their wait inside the runtime.
                     if runtime_graph_stop.is_none() {
                         pause_state.stopped_at.get_or_insert(stopped_at);
@@ -1484,6 +1474,9 @@ fn execute_debug_cargo(
                     .and_then(|body| body.get("output"))
                     .and_then(serde_json::Value::as_str)
                 {
+                    if target_name.is_test {
+                        for line in text.lines() { test_summary.observe_line(line); }
+                    }
                     output.send(RunEvent::Output(text.to_owned()));
                 }
             }
@@ -1496,12 +1489,20 @@ fn execute_debug_cargo(
                         &mut trace_call_stacks,
                     );
                 }
+                if target_name.is_test {
+                    anyhow::ensure!(!test_summary.result_seen || test_summary.passed + test_summary.failed != 0,
+                        "No test ran. Check the exact name and ignored-test options");
+                    anyhow::ensure!(test_summary.failed == 0 && message["body"]["exitCode"].as_i64().is_none_or(|code| code == 0),
+                        "Tests failed under the debugger");
+                }
                 return Ok("Debugged process exited".into());
             }
             _ => {}
         }
-        if let Ok(command) = controls.try_recv() {
-            process_debug_command(
+        if let Some(command) = controls.next_command(snapshot.as_ref()) {
+            let movement = matches!(command, DebugCommand::StepInto | DebugCommand::StepOver
+                | DebugCommand::StepOut | DebugCommand::Continue | DebugCommand::Pause);
+            if let Err(error) = process_debug_command(
                 command,
                 &mut client,
                 &mut snapshot,
@@ -1522,7 +1523,60 @@ fn execute_debug_cargo(
                 &mut pending_step_out,
                 &mut temporary_step_call_ids,
                 &mut temporary_step_task_ids,
-            )?;
+            ) {
+                if !error.is::<super::dap::Rejected>() { return Err(error); }
+                if movement {
+                    pending_step_out = None;
+                    temporary_step_breakpoints.clear();
+                    temporary_step_call_ids.clear();
+                    temporary_step_task_ids.clear();
+                    update_runtime_graph_breakpoints(trace_events_path.as_deref(), &configured_breakpoints,
+                        &temporary_step_call_ids, &temporary_step_task_ids)?;
+                    apply_dap_breakpoints(&mut client, &configured_breakpoints, &mut adapter_ids,
+                        &mut source_breakpoint_ids, &mut breakpoint_specs, output, runtime_graph_breakpoints_enabled);
+                    controls.progress.set(if snapshot.is_some() { DebugPhase::Paused } else { DebugPhase::Running });
+                }
+                output.send(RunEvent::Output(format!("Debugger command rejected: {error:#}\n")));
+            }
+        }
+    }
+}
+
+struct DebugQueue {
+    commands: Receiver<DebugRequest>,
+    next: Option<DebugRequest>,
+    progress: DebugProgress,
+}
+
+impl DebugQueue {
+    fn next_command(&mut self, snapshot: Option<&DebugSnapshot>) -> Option<DebugCommand> {
+        loop {
+            let mut request = self.next.take().or_else(|| self.commands.try_recv().ok())?;
+            if matches!(request.command, DebugCommand::HoverWatch(_)) {
+                while let Ok(newer) = self.commands.try_recv() {
+                    if !matches!(newer.command, DebugCommand::HoverWatch(_)) {
+                        self.next = Some(newer);
+                        break;
+                    }
+                    request = newer;
+                }
+            }
+            if request.origin.is_none() || request.origin == snapshot.map(DebugSnapshot::location) {
+                return Some(request.command);
+            }
+            if matches!(
+                request.command,
+                DebugCommand::Continue
+                    | DebugCommand::StepOver
+                    | DebugCommand::StepInto
+                    | DebugCommand::StepOut
+            ) {
+                self.progress.set(if snapshot.is_some() {
+                    DebugPhase::Paused
+                } else {
+                    DebugPhase::Running
+                });
+            }
         }
     }
 }
@@ -1975,6 +2029,7 @@ fn process_debug_command(
                 target
             };
             selected.stop_sequence = active.stop_sequence;
+            selected.trace_sequence = active.trace_sequence;
             selected.debuggee_process_id = active.debuggee_process_id;
             paused_threads
                 .entry(thread_id)
@@ -2247,6 +2302,7 @@ fn query_debug_snapshot(
         watches,
     );
     Ok(DebugSnapshot {
+        trace_sequence: None,
         stop_sequence: 0,
         reason: reason.to_owned(),
         thread_id,
@@ -2475,7 +2531,33 @@ fn debug_function_at_line(path: &Path, line: usize) -> Option<String> {
     visitor.best.map(|(_, name)| name)
 }
 
-fn terminate_debug_process(adapter_pid: u32, debuggee_pid: Option<u32>) -> Result<bool> {
+pub(super) fn debug_process_alive(pid: u32) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("tasklist.exe");
+        hide_console(&mut command);
+        let result = command
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()?;
+        anyhow::ensure!(result.status.success(), "Could not check debuggee PID");
+        let id = pid.to_string();
+        Ok(String::from_utf8_lossy(&result.stdout).lines().any(|line| {
+            line.split(',')
+                .nth(1)
+                .is_some_and(|v| v.trim_matches('"') == id)
+        }))
+    }
+    #[cfg(unix)]
+    {
+        Ok(Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()?
+            .success())
+    }
+}
+
+pub(super) fn terminate_debug_process(adapter_pid: u32, debuggee_pid: Option<u32>) -> Result<bool> {
     #[cfg(unix)]
     {
         let mut stopped = false;
@@ -2526,31 +2608,16 @@ pub fn trace_node_for_frame(
     let function = trace_function_for_frame(frame, trace_map)?;
     let line_range =
         frame_line_range(frame, Some(&function.source_path)).map(|(_, line_range)| line_range);
-    let matching_node = line_range.as_ref().and_then(|line_range| {
-        function
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.source_range.start < line_range.end && line_range.start < node.source_range.end
-            })
-            .min_by_key(|node| {
-                node.source_range
-                    .end
-                    .saturating_sub(node.source_range.start)
-            })
+    // The line alone is not enough to distinguish two instructions. Runtime
+    // gates and breakpoint IDs can refine this later. Never pick a nearby node.
+    let line_range = line_range?;
+    let mut matching = function.nodes.iter().filter(|node| {
+        node.source_range.start < line_range.end && line_range.start < node.source_range.end
     });
-    let node = matching_node.or_else(|| {
-        let location = line_range
-            .as_ref()
-            .map(|line_range| line_range.start)
-            .filter(|location| function.source_range.contains(location))
-            .unwrap_or(function.source_range.start);
-        function.nodes.iter().min_by_key(|node| {
-            if location < node.source_range.start {
-                node.source_range.start - location
-            } else { location.saturating_sub(node.source_range.end) }
-        })
-    })?;
+    let node = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
     Some((function.id.clone(), node.id))
 }
 
@@ -4365,51 +4432,8 @@ fn set_dap_source_breakpoints(
         .unwrap_or_default())
 }
 
-fn wait_for_dap_event(
-    client: &mut DapClient,
-    expected: &str,
-    output: &Reporter,
-    stop: &Receiver<()>,
-) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut deferred_responses = Vec::new();
-    loop {
-        match stop.try_recv() {
-            Ok(()) | Err(mpsc::TryRecvError::Disconnected) => {
-                client.terminate();
-                anyhow::bail!("Stopped while waiting for DAP `{expected}` event");
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        anyhow::ensure!(!remaining.is_zero(), "DAP `{expected}` event timed out");
-        let Some(message) = client.receive_timeout(remaining.min(Duration::from_millis(100)))?
-        else {
-            continue;
-        };
-        if message.get("type").and_then(serde_json::Value::as_str) == Some("event")
-            && message.get("event").and_then(serde_json::Value::as_str) == Some(expected)
-        {
-            for response in deferred_responses {
-                client.defer(response);
-            }
-            return Ok(());
-        }
-        if message.get("type").and_then(serde_json::Value::as_str) == Some("response") {
-            deferred_responses.push(message);
-            continue;
-        }
-        if let Some(text) = message
-            .get("body")
-            .and_then(|body| body.get("output"))
-            .and_then(serde_json::Value::as_str)
-        {
-            output.send(RunEvent::Output(text.to_owned()));
-        }
-    }
-}
-
-fn cargo_artifact(path: &Path, target_name: &str) -> Result<PathBuf> {
+fn cargo_artifact(path: &Path, target: &DebugTarget) -> Result<PathBuf> {
+    let target_name = target.name.as_str();
     let file = File::open(path)
         .with_context(|| format!("Could not read Cargo build log {}", path.display()))?;
     let mut found = None;
@@ -4424,6 +4448,10 @@ fn cargo_artifact(path: &Path, target_name: &str) -> Result<PathBuf> {
                 .and_then(|target| target.get("name"))
                 .and_then(serde_json::Value::as_str)
                 != Some(target_name)
+            || (!target.package_id.is_empty() && message["package_id"] != target.package_id)
+            || (!target.kinds.is_empty()
+                && message["target"]["kind"] != serde_json::json!(target.kinds))
+            || message["profile"]["test"].as_bool().unwrap_or(false) != target.is_test
         {
             continue;
         }
@@ -4431,7 +4459,12 @@ fn cargo_artifact(path: &Path, target_name: &str) -> Result<PathBuf> {
             .get("executable")
             .and_then(serde_json::Value::as_str)
         {
-            found = Some(PathBuf::from(executable));
+            let path = PathBuf::from(executable);
+            anyhow::ensure!(
+                found.as_ref().is_none_or(|old| old == &path),
+                "Multiple executables for {target_name}. Select one Cargo target"
+            );
+            found = Some(path);
         }
     }
     found.with_context(|| format!("Cargo did not report an executable for `{target_name}`"))
@@ -4541,6 +4574,9 @@ fn trace_rustc_wrapper() -> Result<i32> {
         .context("Cargo did not provide the rustc executable")?;
     arguments.remove(0);
     let mut command = Command::new(rustc);
+    // The GUI wrapper has no parent console. Without CREATE_NO_WINDOW each
+    // compiler invocation can briefly open a terminal during Debug or Trace.
+    hide_console(&mut command);
     let map_path = std::env::var_os("RUST_BLUEPRINT_TRACE_MAP").map(PathBuf::from);
     let mut temporary_sources = None;
     if let Some(map_path) = map_path.filter(|path| path.is_file()) {
@@ -4596,6 +4632,60 @@ impl Drop for TemporaryTraceSources {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+fn external_snapshot_schemas(workspace: &Path, build: BuildId) -> BTreeMap<String, String> {
+    let mut schemas = BTreeMap::new();
+    let Some(manifest) = fs::read_to_string(workspace.join("Cargo.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+    else {
+        return schemas;
+    };
+    let Some(requested) = manifest
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("rust-blueprint"))
+        .and_then(|bp| bp.get("trace-structs"))
+        .and_then(|types| types.as_array())
+    else {
+        return schemas;
+    };
+    for path in requested.iter().filter_map(|item| item.as_str()) {
+        let Some((dependency, name)) = path.split_once("::") else {
+            continue;
+        };
+        let Some(spec) = manifest
+            .get("dependencies")
+            .and_then(|deps| deps.get(dependency))
+        else {
+            continue;
+        };
+        if spec.get("optional").and_then(|flag| flag.as_bool()) == Some(true) {
+            continue;
+        }
+        let Some(dir) = spec.get("path").and_then(|p| p.as_str()) else {
+            continue;
+        };
+        let dir = workspace.join(dir);
+        let Ok(dep_manifest) = fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        let Ok(dep_manifest) = dep_manifest.parse::<toml_edit::DocumentMut>() else {
+            continue;
+        };
+        if dep_manifest.get("lib").is_some() {
+            continue;
+        }
+        let Ok(source) = fs::read_to_string(dir.join("src/lib.rs")) else {
+            continue;
+        };
+        if let Some(code) = super::tracing::external_snapshot_impl(build, dependency, name, &source)
+        {
+            schemas.insert(path.into(), code);
+        }
+    }
+    schemas
 }
 
 fn prepare_trace_sources(
@@ -4675,7 +4765,8 @@ fn prepare_trace_sources(
                 .with_context(|| format!("Could not parse trace source {}", source.display()))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut workspace_trace_types = std::collections::BTreeSet::new();
+    let external = external_snapshot_schemas(workspace, trace_map.build_id);
+    let mut workspace_trace_types = external.keys().cloned().collect::<BTreeSet<_>>();
     for parsed in &parsed_sources {
         workspace_trace_types.extend(super::tracing::generated_trace_snapshot_types(parsed));
     }
@@ -4749,7 +4840,7 @@ fn prepare_trace_sources(
             })
             .collect::<Vec<_>>();
         let runtime_file = (source == root).then_some(runtime_file.as_path());
-        let instrumented =
+        let mut instrumented =
             super::tracing::instrument_code_with_paths_and_runtime_and_objects_and_trace_types(
                 source_text,
                 &scoped_map,
@@ -4759,6 +4850,12 @@ fn prepare_trace_sources(
                 &stable_debug_object_types,
                 Some(&workspace_trace_types),
             )?;
+        if source == root {
+            // Record the build identity in rustc dep-info. A cached program must
+            // always be instrumented again for the new session and source map.
+            instrumented.push_str("\nconst _: ::std::option::Option<&str> = ::std::option_env!(\"RUST_BLUEPRINT_TRACE_BUILD_ID\");\n");
+            for implementation in external.values() { instrumented.push_str(implementation); }
+        }
         fs::write(destination, instrumented)?;
     }
     Ok(temporary)
@@ -5292,6 +5389,7 @@ mod trace_tests {
             attempts: 0,
         };
         let mut stop = DebugSnapshot {
+            trace_sequence: None,
             stop_sequence: 1,
             reason: "breakpoint".into(),
             thread_id: 1,
@@ -5394,6 +5492,7 @@ mod trace_tests {
         call_stacks.record(&event(7, 42));
         call_stacks.record(&event(8, 99));
         let snapshot = |call_id| DebugSnapshot {
+            trace_sequence: None,
             stop_sequence: 1,
             reason: "breakpoint".into(),
             thread_id: 1,
@@ -5462,6 +5561,7 @@ mod trace_tests {
             nodes: vec![],
         })?;
         let snapshot = DebugSnapshot {
+            trace_sequence: None,
             stop_sequence: 1,
             reason: "step".into(),
             thread_id: 1,
@@ -5705,6 +5805,246 @@ mod trace_tests {
     }
 
     #[test]
+    fn debug_queue_drops_stale_commands_and_coalesces_hover_in_order() -> Result<()> {
+        let (tx, commands) = mpsc::channel();
+        let mut queue = DebugQueue {
+            commands,
+            next: None,
+            progress: Default::default(),
+        };
+        for command in [
+            DebugCommand::HoverWatch(None),
+            DebugCommand::HoverWatch(None),
+            DebugCommand::Pause,
+        ] {
+            tx.send(DebugRequest {
+                command,
+                origin: None,
+            })?;
+        }
+        tx.send(DebugRequest {
+            command: DebugCommand::ToggleVariable(vec![0]),
+            origin: Some((1, 1, 2)),
+        })?;
+        assert_eq!(
+            queue.next_command(None),
+            Some(DebugCommand::HoverWatch(None))
+        );
+        assert_eq!(queue.next_command(None), Some(DebugCommand::Pause));
+        assert_eq!(queue.next_command(None), None);
+        Ok(())
+    }
+
+    #[test]
+    fn debug_artifact_distinguishes_packages_and_target_kinds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let log = dir.path().join("artifacts");
+        fs::write(
+            &log,
+            concat!(
+                r#"{"reason":"compiler-artifact","package_id":"app","target":{"name":"same","kind":["bin"]},"executable":"correct"}"#,
+                "\n",
+                r#"{"reason":"compiler-artifact","package_id":"other","target":{"name":"same","kind":["bin"]},"executable":"other-package"}"#,
+                "\n",
+                r#"{"reason":"compiler-artifact","package_id":"app","target":{"name":"same","kind":["example"]},"executable":"wrong-kind"}"#,
+                "\n"
+            ),
+        )?;
+        let target = DebugTarget {
+            package_id: "app".into(),
+            name: "same".into(),
+            kinds: vec!["bin".into()],
+            ..Default::default()
+        };
+        assert_eq!(cargo_artifact(&log, &target)?, PathBuf::from("correct"));
+        Ok(())
+    }
+
+    #[test]
+    fn dap_configured_launch_preserves_args_features_directory_and_exact_test() -> Result<()> {
+        use crate::project::{CargoAction, CargoConfiguration, CargoProject, CargoTestScope};
+        let Some(adapter) = std::env::var_os("RUST_BLUEPRINT_TEST_DAP_ADAPTER") else {
+            return Ok(());
+        };
+        let workspace = tempfile::tempdir()?;
+        let root = workspace.path();
+        let cwd = root.join("data folder");
+        fs::create_dir_all(&cwd)?;
+        fs::create_dir_all(root.join("src"))?;
+        fs::create_dir_all(root.join("tests"))?;
+        fs::create_dir_all(root.join("examples"))?;
+        fs::write(cwd.join("input"), "42")?;
+        fs::create_dir_all(root.join("metrics/src"))?;
+        fs::write(
+            root.join("metrics/Cargo.toml"),
+            "[package]\nname='metrics'\nversion='0.1.0'\nedition='2024'\n",
+        )?;
+        fs::write(
+            root.join("metrics/src/lib.rs"),
+            "pub struct Sample { pub count: u32, pub token: u32, pub label: String }",
+        )?;
+        let manifest = root.join("Cargo.toml");
+        fs::write(
+            &manifest,
+            r#"[package]
+    name = "debug_launch_case"
+    edition = "2024"
+    version = "0.1.0"
+    [package.metadata.rust-blueprint]
+    trace-structs = ["metrics::Sample"]
+    [dependencies]
+    metrics = { path = "metrics" }
+    [features]
+    base = []
+    extra = []
+    [[bin]]
+    name = "debug_launch_case"
+    required-features = ["base"]
+    [workspace]
+    "#,
+        )?;
+        let source = r#"fn main() {
+        assert_eq!(std::fs::read_to_string("input").unwrap(), "42");
+        assert_eq!(std::env::args().skip(1).collect::<Vec<_>>(), ["a b", "", "тест"]);
+        assert!(cfg!(feature = "extra"));
+        std::fs::write("success", "run").unwrap();
+    }
+    // Instrumentation must work even when the standard prelude is shadowed.
+    type Option = u8;
+    const _: Option = 0;
+    "#;
+        fs::write(root.join("src/main.rs"), source)?;
+        fs::write(root.join("examples/demo.rs"), source)?;
+        fs::write(
+            root.join("tests/check.rs"),
+            r#"mod alpha {
+        #[test] fn selected() {
+            assert!(cfg!(feature = "extra"));
+            std::fs::write("success", "test").unwrap();
+            assert!(!std::path::Path::new("fail").exists());
+        }
+    }
+    mod beta { #[test] fn selected() { std::fs::write("wrong", "no").unwrap(); } }
+    "#,
+        )?;
+        fs::copy(root.join("tests/check.rs"), root.join("src/lib.rs"))?;
+        let project = CargoProject::open(&manifest)?;
+        let package = project
+            .packages
+            .iter()
+            .find(|p| p.name == "debug_launch_case")
+            .context("package")?;
+        let schemas = external_snapshot_schemas(root, BuildId::fresh());
+        assert_eq!(schemas.len(), 1);
+        assert!(schemas["metrics::Sample"].contains("self.count"));
+        for (index, kind) in ["bin", "bin", "example", "test", "lib", "lib"].into_iter().enumerate() {
+            let expect_failure = index == 5;
+            if expect_failure {
+                fs::write(cwd.join("fail"), "")?;
+            }
+            let target = package
+                .targets
+                .iter()
+                .find(|t| t.kind[0] == kind)
+                .context("target")?;
+            let testing = matches!(kind, "test" | "lib");
+            let mut config = CargoConfiguration {
+                name: kind.into(),
+                manifest: project.workspace_root.join("Cargo.toml"),
+                package_id: package.id().to_owned(),
+                target_name: target.name.clone(),
+                target_kind: target.kind.clone(),
+                test_scope: CargoTestScope::Target,
+                action: if testing {
+                    CargoAction::Test
+                } else {
+                    CargoAction::Run
+                },
+                test_filter: if testing {
+                    "alpha::selected".into()
+                } else {
+                    String::new()
+                },
+                features: vec!["extra".into()],
+                cargo_arguments: vec!["--offline".into()],
+                program_arguments: if testing {
+                    vec![]
+                } else {
+                    vec!["a b".into(), "".into(), "тест".into()]
+                },
+                working_directory: cwd.clone(),
+            };
+            if index == 0 {
+                for traced in [false, true] {
+                    let invocation = project.configured_command(&config)?;
+                    let command = crate::project::materialize_cargo(&invocation);
+                    let run = if traced {
+                        run_cargo_traced(command, root.to_owned(), root.join("target/traced"), TraceMap::new(), ())?
+                    } else {
+                        run_cargo(command, root.to_owned(), Some(root.join("target/normal")), ())?
+                    };
+                    loop {
+                        if let RunEvent::Finished(outcome) = run.events.recv_timeout(Duration::from_secs(60))? {
+                            let status = outcome?;
+                            assert_eq!(fs::read_to_string(cwd.join("success")).with_context(|| status)?, "run");
+                            fs::remove_file(cwd.join("success"))?;
+                            break;
+                        }
+                    }
+                }
+            }
+            let (command, mut program) = package.debug_launch(target, Some(&config))?;
+            program.cache_root = Some(root.join("target/debug-cache"));
+            config.cargo_arguments.push("--target-dir=wrong".into());
+            assert!(package.debug_launch(target, Some(&config)).is_err());
+            let start = Instant::now();
+            let job = debug_cargo(
+                crate::project::materialize_cargo(&command),
+                root.to_owned(),
+                program,
+                PathBuf::from(&adapter),
+                vec![DebugBreakpoint {
+                    id: 1,
+                    path: target.src_path.clone(),
+                    line: if testing { 3 } else { 4 },
+                    ..Default::default()
+                }],
+                TraceMap::new(),
+                (),
+            )?;
+            let deadline = start + Duration::from_secs(90);
+            let snapshot = next_debug_snapshot(&job, deadline)?;
+            assert_eq!(snapshot.reason, "breakpoint");
+            eprintln!(
+                "debug-metric {kind} start-to-pause-ms={}",
+                start.elapsed().as_millis()
+            );
+            job.debug_command(DebugCommand::Continue)?;
+            loop {
+                if let RunEvent::Finished(result) = job
+                    .events
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))?
+                {
+                    if expect_failure {
+                        let error = result.unwrap_err();
+                        assert!(format!("{error:#}").contains("Tests failed under the debugger"), "{error:#}");
+                    } else {
+                        assert_eq!(result?, "Debugged process exited");
+                    }
+                    break;
+                }
+            }
+            assert_eq!(
+                fs::read_to_string(cwd.join("success"))?,
+                if testing { "test" } else { "run" }
+            );
+            fs::remove_file(cwd.join("success"))?;
+            assert!(!cwd.join("wrong").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn cargo_test_job_reports_command_and_classifies_real_results() -> Result<()> {
         use crate::project::{CargoAction, CargoConfiguration, CargoProject, CargoTestScope};
 
@@ -5740,6 +6080,10 @@ mod trace_tests {
                 program_arguments: Vec::new(),
                 working_directory: workspace.path().to_owned(),
             })?;
+            // The fixture rewrites src/lib.rs between runs. Coarse filesystem
+            // timestamps can otherwise make Cargo reuse the previous test binary.
+            let build = tempfile::tempdir()?;
+            command.env("CARGO_TARGET_DIR", build.path());
             command.env("CARGO_NET_OFFLINE", "true");
             let job = run_cargo(crate::project::materialize_cargo(&command), project.workspace_root, None, ())?;
             let mut output = String::new();
@@ -5980,7 +6324,7 @@ mod trace_tests {
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target_name.clone(),
+            DebugTarget { name: target_name.clone(), ..Default::default() },
             adapter.clone(),
             breakpoints.clone(),
             trace_map.clone(),
@@ -6402,7 +6746,7 @@ mod trace_tests {
         let repeated = debug_cargo(
             repeat_command,
             workspace.path().to_owned(),
-            target_name.clone(),
+            DebugTarget { name: target_name.clone(), ..Default::default() },
             adapter.clone(),
             vec![DebugBreakpoint {
                 id: 71,
@@ -6457,7 +6801,7 @@ mod trace_tests {
         let disconnected = debug_cargo(
             disconnected_command,
             workspace.path().to_owned(),
-            target_name.clone(),
+            DebugTarget { name: target_name.clone(), ..Default::default() },
             adapter,
             vec![DebugBreakpoint {
                 id: 71,
@@ -6505,6 +6849,101 @@ mod trace_tests {
         assert!(
             !fixture_process_is_running(&target_name)?,
             "debuggee process {target_name} survived a DAP channel loss"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "20 real CodeLLDB restarts and 100 graph steps"]
+    fn dap_restart_stress() -> Result<()> {
+        let adapter =
+            PathBuf::from(std::env::var_os("RUST_BLUEPRINT_TEST_DAP_ADAPTER").context("adapter")?);
+        let workspace = tempfile::tempdir()?;
+        let root = workspace.path();
+        let manifest = root.join("Cargo.toml");
+        let source = root.join("src/main.rs");
+        fs::create_dir(root.join("src"))?;
+        fs::write(
+            &manifest,
+            "[package]\nname='restart_probe'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
+        )?;
+        let mut code = String::from("fn main() {\n");
+        let mut nodes = Vec::new();
+        for index in 1..=6 {
+            let start = code.len();
+            code.push_str(&format!("std::hint::black_box({index});\n"));
+            nodes.push(TraceNode {
+                id: NodeId(index),
+                source_range: start..code.len() - 2,
+            });
+        }
+        code.push_str("}\n");
+        fs::write(&source, &code)?;
+        let source = source.canonicalize()?;
+        let id = format!("{} (restart_probe)::main", manifest.display());
+        let mut measurements = Vec::new();
+        let mut stops = Vec::new();
+        for _ in 0..20 {
+            let mut map = TraceMap::new();
+            map.add_function(TraceFunction {
+                id: id.clone(),
+                name: "main".into(),
+                source_path: source.clone(),
+                source_range: 0..code.len(),
+                nodes: nodes.clone(),
+            })?;
+            let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+            command
+                .current_dir(root)
+                .args(["build", "--offline", "--message-format=json"]);
+            let target = DebugTarget {
+                name: "restart_probe".into(),
+                cache_root: Some(root.join("target/slots")),
+                ..Default::default()
+            };
+            let bp = DebugBreakpoint {
+                id: 1,
+                path: source.clone(),
+                line: 1,
+                trace_node: Some((id.clone(), NodeId(1))),
+                ..Default::default()
+            };
+            let job = debug_cargo(
+                command,
+                root.to_owned(),
+                target,
+                adapter.clone(),
+                vec![bp],
+                map,
+                (),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let mut current = next_debug_snapshot(&job, deadline)?;
+            assert_eq!(current.executed_node, Some((id.clone(), NodeId(1))));
+            for index in 2..=6 {
+                let now = Instant::now();
+                job.debug_command(DebugCommand::StepOver)?;
+                current = next_debug_snapshot_after(&job, deadline, current.stop_sequence)?;
+                measurements.push(now.elapsed().as_millis());
+                assert_eq!(current.executed_node, Some((id.clone(), NodeId(index))));
+            }
+            let now = Instant::now();
+            job.stop()?;
+            loop {
+                if let RunEvent::Finished(result) = job.events.recv_timeout(Duration::from_secs(6))? {
+                    assert_eq!(result?, "Stopped");
+                    break;
+                }
+            }
+            stops.push(now.elapsed().as_millis());
+            assert!(!fixture_process_is_running("restart_probe")?);
+        }
+        measurements.sort();
+        eprintln!(
+            "debug-metric steps=100 median-ms={} p95-ms={} restarts=20 max-stop-ms={:?}",
+            measurements[49],
+            measurements[94],
+            stops.iter().max()
         );
         Ok(())
     }
@@ -6569,7 +7008,7 @@ mod trace_tests {
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target,
+            DebugTarget { name: target, ..Default::default() },
             adapter.into(),
             vec![bp],
             map,
@@ -6702,7 +7141,7 @@ fn main() {{ outer(); }}
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target,
+            DebugTarget { name: target, ..Default::default() },
             adapter.into(),
             vec![DebugBreakpoint {
                 id: 1,
@@ -6864,7 +7303,7 @@ fn main() {
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target,
+            DebugTarget { name: target, ..Default::default() },
             adapter.into(),
             vec![DebugBreakpoint {
                 id: 1,
@@ -6989,7 +7428,7 @@ fn main() { println!("{}", recurse(79)); }
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target,
+            DebugTarget { name: target, ..Default::default() },
             adapter.into(),
             vec![DebugBreakpoint {
                 id: 1,
@@ -7115,7 +7554,7 @@ fn main() { println!("{}", recurse(79)); }
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target_name,
+            DebugTarget { name: target_name, ..Default::default() },
             adapter,
             Vec::new(),
             trace_map,
@@ -7473,7 +7912,7 @@ fn main() { println!("{}", recurse(79)); }
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target_name,
+            DebugTarget { name: target_name, ..Default::default() },
             adapter,
             vec![DebugBreakpoint {
                 id: 810,
@@ -7739,7 +8178,7 @@ fn main() { println!("{}", block_on(work(41))); }
         let job = debug_cargo(
             command,
             workspace.path().to_owned(),
-            target_name,
+            DebugTarget { name: target_name, ..Default::default() },
             PathBuf::from(adapter),
             vec![DebugBreakpoint {
                 id: 820,

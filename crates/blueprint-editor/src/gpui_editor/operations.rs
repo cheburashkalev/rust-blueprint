@@ -586,6 +586,10 @@ impl Editor {
         ignore_debug_settings: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.adapter_install.is_some() {
+            self.set_status("Installing CodeLLDB… Shift+F5 cancels the pending launch.".into());
+            return;
+        }
         if self.session.job.is_some() {
             if check {
                 self.set_status("Wait for Cargo or use Stop before checking again.".into());
@@ -644,11 +648,17 @@ impl Editor {
                 .session
                 .active_cargo_configuration
                 .as_ref()
-                .is_some_and(|configuration| configuration.action == project::CargoAction::Test);
-            ensure!(
-                !force_debug || !running_test,
-                "Select a Cargo Run target before starting a DAP debug session"
-            );
+                .is_some_and(|configuration| configuration.action == project::CargoAction::Test)
+                && !force_debug;
+            if force_debug {
+                let project = self.session.project.as_ref().context("Open a Cargo project to debug")?;
+                let (p, t) = self.session.target.context("Select a target to debug")?;
+                let package = &project.packages[p];
+                let config = self.session.active_cargo_configuration.as_ref().filter(|c|
+                    c.manifest == project.workspace_root.join("Cargo.toml")
+                    && project.target_index(&c.package_id, &c.target_name, &c.target_kind) == Some((p, t)));
+                package.debug_launch(&package.targets[t], config)?;
+            }
             let debug_candidates: Vec<_> = self
                 .session.execution_preferences.breakpoints
                 .all()
@@ -745,24 +755,46 @@ impl Editor {
                             self.services.runner.adapter_hint()
                         ));
                         let runner = self.services.runner;
+                        let identity = |editor: &Editor| (
+                            editor.session.project.as_ref().map(|p| p.workspace_root.clone()),
+                            editor.session.target,
+                            editor.session.active_cargo_configuration.clone(),
+                            editor.session.document.as_ref().map(|d| (d.identity.clone(), d.revision())),
+                            editor.session.execution_preferences.dap_adapter.clone(),
+                        );
+                        let origin = identity(self);
+                        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let flag = cancel.clone();
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        std::thread::Builder::new().name("install-codelldb".into()).spawn(move || {
+                            let _ = tx.send(runner.install_adapter(&flag));
+                        })?;
+                        self.adapter_install = Some(cancel.clone());
                         cx.spawn(async move |editor, cx| {
-                                let installed = runner.install_adapter().await;
-                                editor
-                                    .update(cx, |editor, cx| {
-                                        match installed {
-                                            Ok(path) => editor.set_status(format!(
-                                                "DAP adapter installed · {} · press Debug again",
-                                                path.display()
-                                            )),
-                                            Err(_) => editor.set_status(
-                                                "DAP adapter install failed · check connection and press Debug again".into(),
-                                            ),
-                                        }
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            })
-                            .detach();
+                            let installed = loop {
+                                if cancel.load(std::sync::atomic::Ordering::Relaxed) { return; }
+                                match rx.try_recv() {
+                                    Ok(result) => break result,
+                                    Err(TryRecvError::Disconnected) => break Err(anyhow::anyhow!("Installer exited")),
+                                    Err(TryRecvError::Empty) => cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(100)).await,
+                                }
+                            };
+                            let _ = editor.update(cx, |editor, cx| {
+                                editor.adapter_install = None;
+                                match installed {
+                                    Ok(_) if editor.session.job.is_none() && identity(editor) == origin
+                                        && !editor.session.has_pending_edit() && !editor.session.graph_needs_save() => {
+                                        editor.execute_debug(cx);
+                                    }
+                                    Ok(_) => editor.set_status("CodeLLDB installed. Project changed. Press Debug to start.".into()),
+                                    Err(error) => editor.set_status(format!(
+                                        "CodeLLDB installation failed: {error:#}. Choose a local adapter in Debugger or retry."
+                                    )),
+                                }
+                                cx.notify();
+                            });
+                        }).detach();
                         return Ok(());
                     }
                 };
@@ -887,15 +919,6 @@ impl Editor {
             );
             self.trace_history_full_noted = true;
         }
-        if let Some(entry) = self.session.debug_stop_history.back_mut()
-            && self
-                .session
-                .debug_snapshot
-                .as_ref()
-                .is_some_and(|stop| stop.stop_sequence == entry.snapshot.stop_sequence)
-        {
-            entry.trace_sequence = Some(event.sequence);
-        }
         if let Some(expired) = expired
             && !self.trace_view_paused
             && self.trace_selection_sequence == Some(expired)
@@ -996,7 +1019,7 @@ impl Editor {
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_millis();
-                    let blueprint_application::execution::StopChange { new_stop, focus_changed, history_added } =
+                    let blueprint_application::execution::StopChange { focus_changed, history_added, .. } =
                         self.session.apply_debug_snapshot(snapshot.clone(), now);
                     if history_added {
                         self.trace_selection_sequence = None;
@@ -1008,7 +1031,6 @@ impl Editor {
                                 self.status = format!("Debugger graph · {error:#}");
                             }
                     } else if focus_changed
-                        && !new_stop
                         && snapshot.executed_node.is_none()
                         && let Some(frame) = snapshot
                             .frames
@@ -1420,11 +1442,12 @@ fn twice(input: i32) -> i32 {
         };
         let package = &project.packages[target.0];
         let binary = &package.targets[target.1];
+        let (command, program) = package.debug_launch(binary, None)?;
         let job = blueprint_infrastructure::services().runner.start(
             blueprint_application::ports::Launch::Debug {
-                command: package.debug_command(binary)?,
+                command,
                 root: root.to_owned(),
-                target: binary.name.clone(),
+                target: program,
                 adapter,
                 breakpoints: vec![bp],
                 map,

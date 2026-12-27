@@ -474,11 +474,8 @@ impl Editor {
                 project::DebugCommand::Pause
             };
             let title = if paused { "Continue" } else { "Pause" };
-            let can_step = self
-                .session
-                .debug_snapshot
-                .as_ref()
-                .is_some_and(|stop| stop.can_step());
+            let can_step = self.session.can_debug(&project::DebugCommand::StepOver)
+                && !self.viewing_recorded_stop();
             bar = bar
                 .child(chrome_button(
                     cx,

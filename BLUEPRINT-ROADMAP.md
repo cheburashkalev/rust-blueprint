@@ -336,17 +336,19 @@
 <a id="bp16"></a>
 ### BP16 · Останавливать и пошагово выполнять
 
+[План доработки](docs/bp16/debug-improvement-plan.md) · [Проверка отладчика](docs/bp16/debug-readiness.md)
+
 После [BP11](#bp11), [BP15](#bp15) · 12–25 чел.-дн.  
-[project/runner.rs](src/project/runner.rs) · [project/diagnostics.rs](src/project/diagnostics.rs) · [gpui_editor/operations.rs](src/gpui_editor/operations.rs) · [gpui_editor/dock.rs](src/gpui_editor/dock.rs)
+[project/runner.rs](crates/blueprint-infrastructure/src/project/runner.rs) · [project/diagnostics.rs](crates/blueprint-application/src/project/diagnostics.rs) · [gpui_editor/operations.rs](crates/blueprint-editor/src/gpui_editor/operations.rs) · [gpui_editor/dock.rs](crates/blueprint-editor/src/gpui_editor/dock.rs)
 
 - [x] **16.1** Провести ограниченный эксперимент с двумя вариантами. Проверить остановки в сгенерированных контрольных точках и сопоставление с нативным отладчиком через DAP на Windows. Выбирать по точности, стоимости и возможности Stop.
   - [Эксперимент и решение: DAP как основной механизм, карта Rust-исходника для перехода к визуальным нодам](docs/bp16/debug-control-experiment.md)
 - [x] **16.2** Добавить установку, отключение, список и перенос точек останова. Показывать непривязанные точки после изменения исходника. Для чистого выражения пояснить реальное место остановки.
-  - [Модель, DAP-привязка, маркеры Source, список и повторная привязка после правок](docs/bp16/breakpoints.md) · [Хранение и модель](src/gpui_editor/breakpoints.rs) · [DAP-запуск Cargo](src/project/runner.rs) · [DAP-транспорт](src/project/dap.rs) · [Маркер в Source](src/gpui_editor/source.rs) · [Список и выбор адаптера в Trace](src/gpui_editor/trace_view.rs)
+  - [Модель, DAP-привязка, маркеры Source, список и повторная привязка после правок](docs/bp16/breakpoints.md) · [Хранение и модель](crates/blueprint-editor/src/gpui_editor/breakpoints.rs) · [DAP-запуск Cargo](crates/blueprint-infrastructure/src/project/runner.rs) · [DAP-транспорт](crates/blueprint-infrastructure/src/project/dap.rs) · [Маркер в Source](crates/blueprint-editor/src/gpui_editor/source.rs) · [Список и выбор адаптера в Trace](crates/blueprint-editor/src/gpui_editor/trace_view.rs)
 - [x] **16.3** Реализовать Continue, Step Into, Over и Out по идентификатору кадра. Отображать стек, локальные значения и последнее выполнение выбранного пина с отметкой времени.
-  - [Пошаговое управление, сопоставление кадра с узлом и тест двух DAP-запусков](docs/bp16/debug-controls.md) · [Панель Trace](src/gpui_editor/trace_view.rs) · [DAP runner](src/project/runner.rs)
+  - [Пошаговое управление, сопоставление кадра с узлом и тест двух DAP-запусков](docs/bp16/debug-controls.md) · [Панель Trace](crates/blueprint-editor/src/gpui_editor/trace_view.rs) · [DAP runner](crates/blueprint-infrastructure/src/project/runner.rs)
 - [x] **16.4** Проверить рекурсию, переход через функцию и макрос. После этапа 14 добавить фильтры задач и возобновлений await. При потере канала дать безопасное завершение.
-  - [CodeLLDB-рекурсия, макрос, async AwaitResume, фильтры Trace и остановка процесса при обрыве канала](docs/bp16/debug-edge-cases.md) · [Runtime AwaitResume](src/project/trace_runtime.rs) · [Фильтры задач и событий](src/gpui_editor/trace_view.rs) · [DAP завершение дерева процессов](src/project/runner.rs)
+  - [CodeLLDB-рекурсия, макрос, async AwaitResume, фильтры Trace и остановка процесса при обрыве канала](docs/bp16/debug-edge-cases.md) · [Runtime AwaitResume](crates/blueprint-application/src/project/trace_runtime.rs) · [Фильтры задач и событий](crates/blueprint-editor/src/gpui_editor/trace_view.rs) · [DAP завершение дерева процессов](crates/blueprint-infrastructure/src/project/runner.rs)
 
 **Приёмка.** Остановиться на втором вызове, войти внутрь, выйти к вызывающей ноде и завершить процесс. Stop работает во время паузы. Повторный Run не наследует стек.
 

@@ -947,6 +947,13 @@ fn supports_trace_snapshot_type(ty: &syn::Type, local_types: &BTreeSet<String>) 
             {
                 return true;
             }
+            // Only fully qualified types with a validated external schema are added
+            // under their qualified name. Never match an unrelated local short name.
+            if names.len() == 2 && local_types.contains(&names.join("::"))
+                && path.path.segments.iter().all(|s| matches!(s.arguments, syn::PathArguments::None))
+            {
+                return true;
+            }
             let local_path = names.len() == 1
                 || (names.len() > 1
                     && matches!(
@@ -2035,6 +2042,102 @@ fn trace_snapshot_generics(
         }
     }
     (generics, traceable_types)
+}
+
+/// An opted-in struct from a direct path dependency. Only public scalar fields
+/// with unconditional layout can be read without executing third-party code.
+pub fn external_snapshot_impl(
+    build: BuildId,
+    dependency: &str,
+    name: &str,
+    source: &str,
+) -> Option<String> {
+    let package = syn::parse_str::<syn::Ident>(dependency).ok()?;
+    let ident = syn::parse_str::<syn::Ident>(name).ok()?;
+    let file = syn::parse_file(source).ok()?;
+    let mut items = file.items.iter().filter_map(|item| match item {
+        syn::Item::Struct(item) if item.ident == ident => Some(item),
+        _ => None,
+    });
+    let item = items.next()?;
+    if items.next().is_some()
+        || !matches!(item.vis, syn::Visibility::Public(_))
+        || !item.generics.params.is_empty()
+        || item
+            .attrs
+            .iter()
+            .any(|attr| !attr.path().is_ident("doc") && !attr.path().is_ident("derive"))
+    {
+        return None;
+    }
+    let syn::Fields::Named(named) = &item.fields else {
+        return None;
+    };
+    let mut fields = named.clone();
+    fields.named = named
+        .named
+        .iter()
+        .filter(|field| {
+            if !matches!(field.vis, syn::Visibility::Public(_))
+                || field.attrs.iter().any(|a| !a.path().is_ident("doc"))
+            {
+                return false;
+            }
+            let syn::Type::Path(ty) = &field.ty else {
+                return false;
+            };
+            ty.path.get_ident().is_some_and(|id| {
+                matches!(
+                    id.to_string().as_str(),
+                    "u8" | "u16"
+                        | "u32"
+                        | "u64"
+                        | "u128"
+                        | "usize"
+                        | "i8"
+                        | "i16"
+                        | "i32"
+                        | "i64"
+                        | "i128"
+                        | "isize"
+                        | "bool"
+                        | "char"
+                        | "f32"
+                        | "f64"
+                )
+            })
+        })
+        .take(64)
+        .cloned()
+        .collect();
+    if fields.named.is_empty() {
+        return None;
+    }
+    let runtime = runtime_path(build);
+    let (children, members) = trace_snapshot_struct_fields(
+        &item.generics,
+        &syn::Fields::Named(fields),
+        &runtime,
+        &BTreeSet::new(),
+    );
+    let children = children.join(",");
+    let members = members.join(" ");
+    Some(format!(
+        r#"
+        impl {runtime}::TraceSnapshot for ::{package}::{ident} {{
+            fn trace_member(&self, field: &str, tail: &[&str]) -> ::std::option::Option<{runtime}::TraceValueSnapshot> {{
+                match field {{ {members} _ => ::std::option::Option::None }}
+            }}
+            fn trace_snapshot(&self, budget: &mut {runtime}::TraceSnapshotBudget, depth: usize) -> {runtime}::TraceValueSnapshot {{
+                if !budget.take(depth) {{ return {runtime}::TraceValueSnapshot::truncated(::std::any::type_name::<Self>()); }}
+                {runtime}::TraceValueSnapshot {{
+                    type_name: ::std::any::type_name::<Self>().into(),
+                    display: "{ident}".into(), children: ::std::vec![{children}]
+                }}
+            }}
+        }}
+    "#
+    ))
 }
 
 fn trace_snapshot_impls(
@@ -3495,6 +3598,8 @@ fn runtime_path(build_id: BuildId) -> String {
 mod runtime_compile_check {
     const BUILD_ID: &str = "runtime-contract";
     include!("trace_runtime.rs");
+    #[cfg(test)]
+    include!("trace_runtime_tests.rs");
 }
 
 impl TraceMap {
@@ -3625,6 +3730,26 @@ mod tests {
         let instrumented = instrument_code(source, &map, Path::to_owned)?;
         syn::parse_file(&instrumented)?;
         assert!(instrumented.contains("enter_node_guard"));
+        Ok(())
+    }
+
+    #[test]
+    fn external_snapshot_only_exposes_public_unconditional_scalars() -> Result<()> {
+        let build = BuildId::fresh();
+        let source = "pub struct Sample { pub count: i32, pub token: u32, hidden: i32, pub custom: Worker, #[cfg(test)] pub test: i32 }";
+        let generated = external_snapshot_impl(build, "metrics", "Sample", source).context("schema")?;
+        syn::parse_file(&generated)?;
+        assert!(generated.contains("self.count") && generated.contains("[redacted]"));
+        for name in ["self.hidden", "self.custom", "self.test", "self.token"] {
+            assert!(!generated.contains(name));
+        }
+        for source in [
+            "#[repr(packed)] pub struct Sample { pub count: i32 }",
+            "pub struct Sample<T> { pub data: T }",
+            "struct Sample { pub count: i32 }",
+        ] {
+            assert!(external_snapshot_impl(build, "metrics", "Sample", source).is_none());
+        }
         Ok(())
     }
 

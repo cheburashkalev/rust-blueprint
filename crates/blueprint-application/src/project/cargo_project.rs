@@ -505,6 +505,119 @@ impl Package {
         Ok(cargo)
     }
 
+    pub fn debug_launch(
+        &self,
+        target: &Target,
+        configuration: Option<&CargoConfiguration>,
+    ) -> Result<(CargoInvocation, super::DebugTarget)> {
+        let mut program = super::DebugTarget {
+            name: target.name.clone(),
+            package_id: self.id.clone(),
+            kinds: target.kind.clone(),
+            ..Default::default()
+        };
+        let Some(config) = configuration.filter(|c| c.action != CargoAction::Check) else {
+            ensure!(
+                target.run_flag().is_some(),
+                "Select a binary, example or specific test to debug"
+            );
+            return Ok((self.debug_command(target)?, program));
+        };
+        ensure!(
+            config.package_id == self.id
+                && config.target_name == target.name
+                && config.target_kind == target.kind,
+            "Select a configuration for the active target"
+        );
+        for arg in &config.cargo_arguments {
+            let flag = arg.split('=').next().unwrap_or_default();
+            ensure!(
+                !matches!(
+                    flag,
+                    "--target-dir"
+                        | "--message-format"
+                        | "--manifest-path"
+                        | "--workspace"
+                        | "--package"
+                        | "--bin"
+                        | "--bins"
+                        | "--example"
+                        | "--examples"
+                        | "--lib"
+                        | "--test"
+                        | "--tests"
+                        | "--all-targets"
+                        | "--bench"
+                        | "--benches"
+                        | "--no-run"
+                        | "--doc"
+                        | "--all"
+                        | "--exclude"
+                ) && !arg.starts_with("-p"),
+                "Debug controls the Cargo option {flag}. Remove it from Cargo arguments"
+            );
+        }
+        program.is_test = config.action == CargoAction::Test;
+        if program.is_test {
+            ensure!(
+                config.test_scope == CargoTestScope::Target && !config.test_filter.trim().is_empty(),
+                "Debug one test by choosing Target scope and entering its full test name"
+            );
+            ensure!(
+                target
+                    .kind
+                    .iter()
+                    .any(|kind| matches!(kind.as_str(), "test" | "lib" | "bin" | "rlib")),
+                "Choose a unit or integration test target"
+            );
+            ensure!(
+                !config.test_filter.trim().starts_with('-'),
+                "Enter the full test name without command-line flags"
+            );
+            for option in &config.program_arguments {
+                ensure!(
+                    matches!(
+                        option.as_str(),
+                        "--ignored"
+                            | "--include-ignored"
+                            | "--nocapture"
+                            | "--no-capture"
+                            | "--show-output"
+                            | "--quiet"
+                            | "-q"
+                    ) || option.starts_with("--test-threads=")
+                        || option.starts_with("--color="),
+                    "Unsupported argument for a single test: {option}. Put its exact name in Test filter"
+                );
+            }
+            program
+                .arguments
+                .extend([config.test_filter.trim().to_string(), "--exact".into()]);
+        }
+        program
+            .arguments
+            .extend(config.program_arguments.iter().cloned());
+        // Reuse Run/Test validation, feature selection and working directory.
+        let mut build = config.clone();
+        build.test_filter.clear();
+        build.program_arguments.clear();
+        let configured = self.configured_command(target, &build)?;
+        let mut cargo = CargoInvocation::new(configured.directory());
+        if program.is_test {
+            cargo.args(["test", "--no-run", "--message-format=json"]);
+        } else {
+            cargo.args(["build", "--color", "never"]);
+        }
+        cargo.args(
+            configured
+                .arguments()
+                .iter()
+                .skip(1)
+                .take_while(|arg| *arg != "--"),
+        );
+        Ok((cargo, program))
+    }
+
     pub fn debug_command(&self, target: &Target) -> Result<CargoInvocation> {
         let dir = self
             .manifest_path

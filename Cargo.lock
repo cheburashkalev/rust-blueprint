@@ -634,6 +634,7 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "sha2",
  "strip-ansi-escapes",
  "syn 2.0.119",
  "tempfile",

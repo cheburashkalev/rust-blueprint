@@ -50,14 +50,12 @@ impl EditorSession {
         let package = &project.packages[p];
         let target = &package.targets[t];
         if let Some(adapter) = adapter {
-            ensure!(
-                target.run_flag().is_some(),
-                "Choose an executable Cargo target before debugging"
-            );
+            let (command, mut target) = package.debug_launch(target, configuration)?;
+            target.cache_root = Some(project.target_directory.join("blueprint-debug"));
             let job = runner.start(Launch::Debug {
-                command: package.debug_command(target)?,
+                command,
                 root,
-                target: target.name.clone(),
+                target,
                 adapter,
                 breakpoints,
                 map: trace_map.context("Debug trace map is missing")?,
@@ -329,6 +327,9 @@ impl EditorSession {
                 || old.executed_node != snapshot.executed_node
         });
         if new_stop {
+            if let Some(job) = &self.job {
+                job.debug_progress.set(project::DebugPhase::Paused);
+            }
             self.debugger_stopped_nodes.clear();
             if let Some((function, node)) = &snapshot.executed_node {
                 let key = (function.clone(), *node);
@@ -359,7 +360,7 @@ impl EditorSession {
                     pin_previews: Default::default(),
                     snapshot: recorded,
                     inspected_frames: Default::default(),
-                    trace_sequence: self.trace_events.back().map(|event| event.sequence),
+                    trace_sequence: snapshot.trace_sequence,
                     timestamp_millis: now,
                 });
                 if self.debug_stop_history.len() > 64 {
@@ -379,23 +380,61 @@ impl EditorSession {
         }
     }
 
-    pub fn send_debug_control(&self, command: project::DebugCommand) -> Result<()> {
-        use project::DebugCommand;
-        if matches!(
-            command,
-            DebugCommand::StepInto | DebugCommand::StepOver | DebugCommand::StepOut
-        ) {
-            let stop = self
-                .debug_snapshot
-                .as_ref()
-                .context("Pause before stepping")?;
-            ensure!(stop.can_step(), "Select the top frame before stepping");
-        }
+    pub fn debug_phase(&self) -> Option<project::DebugPhase> {
         self.job
             .as_ref()
             .filter(|job| job.is_debug_session())
-            .context("No DAP debug session is active")?
-            .debug_command(command)
+            .map(|job| job.debug_progress.phase())
+    }
+
+    pub fn can_debug(&self, command: &project::DebugCommand) -> bool {
+        use project::{DebugCommand as C, DebugPhase as P};
+        match (self.debug_phase(), command) {
+            (None | Some(P::Stopping | P::Waiting), _) => false,
+            (phase, C::Pause) => phase == Some(P::Running),
+            (phase, C::Continue) => phase == Some(P::Paused) && self.debug_snapshot.is_some(),
+            (phase, C::StepInto | C::StepOver | C::StepOut) => {
+                phase == Some(P::Paused)
+                    && self
+                        .debug_snapshot
+                        .as_ref()
+                        .is_some_and(DebugSnapshot::can_step)
+            }
+            _ => true,
+        }
+    }
+
+    pub fn send_debug_control(&self, command: project::DebugCommand) -> Result<()> {
+        use project::DebugCommand as C;
+        if matches!(command, C::StepInto | C::StepOver | C::StepOut)
+            && self
+                .debug_snapshot
+                .as_ref()
+                .is_some_and(|stop| !stop.can_step())
+        {
+            anyhow::bail!("Select the top frame before stepping");
+        }
+        ensure!(
+            self.can_debug(&command),
+            "Command unavailable. Wait for the debugger or return to the paused frame"
+        );
+        let job = self
+            .job
+            .as_ref()
+            .context("No DAP debug session is active")?;
+        let movement = matches!(
+            command,
+            C::StepInto | C::StepOver | C::StepOut | C::Continue | C::Pause
+        );
+        let previous = job.debug_progress.phase();
+        if movement {
+            job.debug_progress.set(project::DebugPhase::Waiting);
+        }
+        let result = job.debug_command_at(command, self.debug_snapshot.as_ref());
+        if result.is_err() && movement {
+            job.debug_progress.set(previous);
+        }
+        result
     }
 
     pub fn stop_execution(&self) -> Result<()> {
@@ -406,6 +445,9 @@ impl EditorSession {
     }
 
     pub fn clear_debug_stop(&mut self) {
+        if let Some(job) = &self.job {
+            job.debug_progress.set(project::DebugPhase::Running);
+        }
         self.debug_snapshot = None;
         self.debugger_stopped_nodes.clear();
     }
@@ -606,6 +648,7 @@ mod tests {
                 events: event_rx,
                 trace_events: trace_rx,
                 trace_map: map,
+                debug_progress: Default::default(),
                 debug_controls: debug.then(|| mpsc::channel().0),
                 input: None,
                 stop: None,
@@ -647,6 +690,7 @@ mod tests {
 
     fn snapshot(sequence: u64, frame: i64) -> DebugSnapshot {
         DebugSnapshot {
+            trace_sequence: None,
             stop_sequence: sequence,
             reason: "breakpoint".into(),
             thread_id: 1,
@@ -660,6 +704,51 @@ mod tests {
             executed_node: Some(("main".into(), NodeId(1))),
             debuggee_process_id: None,
         }
+    }
+
+    #[test]
+    fn debug_commands_wait_for_a_new_stop_and_history_evicts_the_oldest() -> Result<()> {
+        use project::{DebugCommand as C, DebugPhase as P};
+        let mut session = session();
+        let (mut job, _worker, _) = fake_job(None, true);
+        let (tx, commands) = mpsc::channel();
+        job.debug_controls = Some(tx);
+        let (stop, requests) = mpsc::channel();
+        job.stop = Some(stop);
+        session.attach_execution(job, false);
+        assert_eq!(session.debug_phase(), Some(P::Building));
+        assert!(!session.can_debug(&C::Pause));
+        let mut first = snapshot(1, 1);
+        first.frames.push(project::DebugFrame {
+            id: 1,
+            name: "main".into(),
+            source: None,
+            line: Some(1),
+            binding_line: None,
+        });
+        first.trace_sequence = Some(7);
+        session.trace_events.push_back(event(BuildId::fresh(), 8));
+        session.apply_debug_snapshot(first.clone(), 1);
+        assert_eq!(session.debug_stop_history[0].trace_sequence, Some(7));
+        session.send_debug_control(C::StepOver)?;
+        session.apply_debug_snapshot(first, 2);
+        assert_eq!(session.debug_phase(), Some(P::Waiting));
+        assert!(session.send_debug_control(C::StepOver).is_err());
+        assert!(session.send_debug_control(C::Continue).is_err());
+        assert_eq!(commands.try_iter().count(), 1);
+        session.clear_debug_stop();
+        assert!(session.can_debug(&C::Pause));
+        for n in 2..=65 {
+            session.apply_debug_snapshot(snapshot(n, 1), n as u128);
+        }
+        assert_eq!(session.debug_stop_history.len(), 64);
+        assert_eq!(session.debug_stop_history[0].snapshot.stop_sequence, 2);
+        session.stop_execution()?;
+        session.stop_execution()?;
+        assert_eq!(requests.try_iter().count(), 1);
+        assert_eq!(session.debug_phase(), Some(P::Stopping));
+        assert!(!session.can_debug(&C::Continue));
+        Ok(())
     }
 
     #[test]
