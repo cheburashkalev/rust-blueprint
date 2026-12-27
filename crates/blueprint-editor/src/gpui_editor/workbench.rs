@@ -132,15 +132,6 @@ impl Editor {
     fn activity_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let explorer_position = self.settings.dock.zone(Pane::Explorer);
         let workspace = explorer_position == Zone::Left && self.settings.left;
-        let active = |pane| {
-            let zone = self.settings.dock.zone(pane);
-            let opened = match zone {
-                Zone::Left => self.settings.left,
-                Zone::Right => self.settings.right,
-                Zone::Bottom => self.settings.bottom,
-            };
-            opened && self.active_panes[zone.index()] == pane && !self.floating.contains_key(&pane)
-        };
         div()
             .id("activity-rail")
             .w(px(g::RAIL_WIDTH))
@@ -150,7 +141,6 @@ impl Editor {
             .flex_col()
             .items_center()
             .pt(px(16.))
-            .pb(px(14.))
             .gap(px(12.))
             .bg(rgb(g::STRIP))
             .border_r_1()
@@ -181,38 +171,6 @@ impl Editor {
                     self.find.visible(),
                 )
                 .on_click(cx.listener(|editor, _, w, cx| editor.dispatch(Command::Find, w, cx))),
-            )
-            .child(
-                Self::rail_button(
-                    "left-rail-libraries",
-                    "Libraries",
-                    Icon::Library,
-                    active(Pane::Libraries),
-                )
-                .on_click(cx.listener(|editor, _, w, cx| {
-                    editor.dispatch(Command::Switch(Tab::Libraries), w, cx)
-                })),
-            )
-            .child(
-                Self::rail_button(
-                    "left-rail-debugger",
-                    "Debugger",
-                    Icon::Debug,
-                    active(Pane::Trace),
-                )
-                .on_click(cx.listener(|editor, _, w, cx| {
-                    editor.dispatch(Command::Switch(Tab::Trace), w, cx)
-                })),
-            )
-            .child(div().flex_1().min_h_0())
-            .child(
-                Self::rail_button(
-                    "left-rail-more",
-                    "Workspace controls",
-                    Icon::More,
-                    self.view_menu,
-                )
-                .on_click(cx.listener(|editor, _, w, cx| editor.dispatch(Command::View, w, cx))),
             )
     }
 

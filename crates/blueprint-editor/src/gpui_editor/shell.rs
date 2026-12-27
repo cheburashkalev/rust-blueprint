@@ -1044,15 +1044,6 @@ impl Editor {
         let mut selection = self.canvas_state.selection.clone();
         selection.extend(self.selected);
         if !read_only {
-            if self.session.document.is_some() && !selection.is_empty() {
-                secondary = secondary.child(tool(
-                    cx,
-                    "extract-function",
-                    "Extract Function",
-                    Command::Form(Form::Extract),
-                    false,
-                ));
-            }
             if self.session.project.is_some()
                 && self.session
                     .document

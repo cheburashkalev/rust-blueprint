@@ -212,6 +212,22 @@ fn graphite_native_workbench_drawer_docks_canvas_and_save() -> Result<()> {
             assert!(initial_bounds[1] > height * 0.60);
             let baseline = editor.session.graph().clone();
 
+            // Removing rail buttons must remove their hit targets rather than
+            // just hiding their glyphs. The two retained rail items still work.
+            let initial_tab = editor.tab;
+            let initial_focus = window.update(cx, |_, w, cx| w.focused(cx))?;
+            for y in [216., 260., height - 73.] {
+                click(cx, window, 26., y)?;
+                let editor = handle.read(cx)?;
+                assert!(editor.tab == initial_tab, "blank rail should not switch tabs");
+                assert!(!editor.settings.bottom && !editor.view_menu);
+                assert!(window.update(cx, |_, w, cx| w.focused(cx))? == initial_focus);
+            }
+            click(cx, window, 26., 172.)?;
+            assert!(handle.read(cx)?.find.visible(), "rail Search still opens Find");
+            key(cx, window, "escape")?;
+            assert!(!handle.read(cx)?.find.visible());
+
             // Chrome positions here are viewport-relative. The pointer goes through real GPUI
             // hit tests, rather than calling dispatch(Command) or mutating settings directly.
             let bottom = height - 21.;
