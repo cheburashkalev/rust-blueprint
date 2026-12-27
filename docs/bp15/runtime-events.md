@@ -43,12 +43,12 @@ providing execution boundaries for the graph viewer.
 
 ## Build check
 
-`cargo check --bin rust-blueprint --lib` compiles the IDE and embedded runtime.
+`cargo check --workspace --all-targets --locked` compiles the IDE and embedded runtime.
 The runner trace scenarios cover branches, loops, panic payload redaction, async
 task identity across awaits and Pending, interleaved tasks on one thread,
 task-scope propagation across embedded runtime copies, source staging without
 workspace edits, and gap reporting when the bounded channel fills.
 
 ```powershell
-cargo test --bin rust-blueprint --features gpui-ui project::runner::trace_tests -- --nocapture
+cargo test -p blueprint-infrastructure --lib project::runner::trace_tests -- --nocapture
 ```

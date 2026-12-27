@@ -541,6 +541,107 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint-app"
+version = "0.1.0"
+dependencies = [
+ "blueprint-application",
+ "blueprint-editor",
+ "blueprint-infrastructure",
+]
+
+[[package]]
+name = "blueprint-application"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint-compiler",
+ "blueprint-domain",
+ "proc-macro2",
+ "quote",
+ "reqwest",
+ "rustc_lexer",
+ "semver",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "toml_edit 0.25.17+spec-1.1.0",
+]
+
+[[package]]
+name = "blueprint-compiler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint-domain",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+]
+
+[[package]]
+name = "blueprint-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "proc-macro2",
+ "quote",
+ "semver",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+]
+
+[[package]]
+name = "blueprint-editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint-application",
+ "blueprint-domain",
+ "blueprint-infrastructure",
+ "gpui",
+ "gpui_platform",
+ "proc-macro2",
+ "quote",
+ "reqwest",
+ "rfd",
+ "rustc_lexer",
+ "semver",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "toml_edit 0.25.17+spec-1.1.0",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "blueprint-infrastructure"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint-application",
+ "blueprint-domain",
+ "portable-pty",
+ "proc-macro2",
+ "quote",
+ "reqwest",
+ "ron",
+ "serde",
+ "serde_json",
+ "strip-ansi-escapes",
+ "syn 2.0.119",
+ "tempfile",
+ "toml_edit 0.25.17+spec-1.1.0",
+ "zip",
+]
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4283,31 +4384,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "rust-blueprint"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "gpui_platform",
- "portable-pty",
- "proc-macro2",
- "quote",
- "reqwest",
- "rfd",
- "ron",
- "rustc_lexer",
- "semver",
- "serde",
- "serde_json",
- "strip-ansi-escapes",
- "syn 2.0.119",
- "tempfile",
- "toml_edit 0.25.17+spec-1.1.0",
- "unicode-segmentation",
- "zip",
 ]
 
 [[package]]

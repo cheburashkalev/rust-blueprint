@@ -297,11 +297,35 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/echo -ContentType appl
 
 При открытии старого серверного файла `.blueprint` редактор создаёт рядом отдельный Cargo-проект и открывает его. Если связь нельзя однозначно перенести, в Console указывается проблемная нода.
 
+## Архитектура
+
+В корне находится виртуальный Cargo workspace. Для разработки используйте пакеты из `crates/`. Старый библиотечный импорт `rust_blueprint` удалён. Имя программы осталось `rust-blueprint`, а пакет `blueprint-app` по умолчанию включает функцию `gpui-ui`.
+
+| Пакет | Ответственность | Прямые зависимости внутри workspace при обычной сборке |
+| --- | --- | --- |
+| `blueprint-domain` | Граф, узлы, пины, правила связей | — |
+| `blueprint-compiler` | Генерация Rust и привязка участков кода к узлам | domain |
+| `blueprint-application` | Сессия редактора, документы, команды, история, анализ, контракты внешних сервисов | domain, compiler |
+| `blueprint-infrastructure` | Адаптеры записи файлов для истории, Cargo, PTY, отладчика, rust-analyzer, сети и плагинов | application, domain |
+| `blueprint-editor` | Окно GPUI, полотно, ввод, панели и обработчики действий | application, domain |
+| `blueprint-app` | Точка входа, запуск обёртки rustc и подключение сервисов | application, infrastructure, editor |
+
+При отмене правки `EditorSession` выбирает транзакцию. Через `DocumentStore` история проверяет все файлы до первой записи. При сбое она пытается вернуть уже записанные файлы в исходное состояние и сообщает об ошибках отката. Позиция в истории меняется после успешного применения всей транзакции.
+
+Тесты редактора используют реальные адаптеры через `dev-dependencies`. Проверить логику сессии без окна и собрать четыре пакета без GPUI можно из корня.
+
+```powershell
+cargo test --locked -p blueprint-application --test session
+cargo check --locked --no-default-features -p blueprint-domain -p blueprint-compiler -p blueprint-application -p blueprint-infrastructure
+./scripts/check-architecture.ps1
+```
+
 ## Проверка
 
 [Замеры больших графов и проверка раскладки](GRAPH-PERFORMANCE.md) содержат результаты и команды для сравнения сборок.
 
 ```powershell
 cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
 ```

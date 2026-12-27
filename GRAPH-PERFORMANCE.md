@@ -76,18 +76,18 @@ Windows x64, release, нативное окно GPUI 1280 × 800 с `show=true`,
 
 ```powershell
 $env:RUST_BLUEPRINT_PERF_VISIBLE = "1" # показать нативное окно и измерить фактический canvas extent
-cargo test --release --locked --bin rust-blueprint large_graph -- --ignored --nocapture --test-threads=1
-cargo test --release --locked --bin rust-blueprint large_action_catalog_search_timings -- --ignored --nocapture
-cargo test --release --locked --bin rust-blueprint large_action_catalog_window_search_timings -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p blueprint-editor --lib large_graph -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p blueprint-editor --lib large_action_catalog_search_timings -- --ignored --nocapture
+cargo test --release --locked -p blueprint-editor --lib large_action_catalog_window_search_timings -- --ignored --nocapture --test-threads=1
 $env:RUST_BLUEPRINT_ACTION_COUNT = "5000" # повторить с 100, 600 и 1000 в отдельных процессах
-cargo test --release --locked --bin rust-blueprint large_action_catalog_memory_profile -- --ignored --nocapture --test-threads=1
-cargo test --locked --bin rust-blueprint arrange_bp00_reference_project_graphs_without_card_overlaps -- --nocapture
-cargo test --release --locked --bin rust-blueprint bp00_run_reference_projects -- --nocapture
+cargo test --release --locked -p blueprint-editor --lib large_action_catalog_memory_profile -- --ignored --nocapture --test-threads=1
+cargo test --locked -p blueprint-editor --lib arrange_bp00_reference_project_graphs_without_card_overlaps -- --nocapture
+cargo test --release --locked -p blueprint-infrastructure --lib bp00_run_reference_projects -- --nocapture
 ```
 
 Чтобы прогнать один размер отдельно и снять пиковый working set тестового процесса, перед первой командой задайте в PowerShell `$env:RUST_BLUEPRINT_PERF_NODES = "100"` (или `500` / `1000` / `5000`), затем опрашивайте `Get-Process -Name 'rust_blueprint-*'` по `PeakWorkingSet64`; повторите процесс для остальных размеров. Для памяти палитры используйте `RUST_BLUEPRINT_ACTION_COUNT` со значениями `100`, `600`, `1000` и `5000` и тест `large_action_catalog_memory_profile`; каждый запуск удерживает окно поиска 15 секунд.
 
-[Замер графов](src/gpui_editor/canvas_timings.rs) использует Start и N−1 вызовов step(). Геометрия включает подготовку проводов, множества подключённых пинов и размеров карточек. Для индекса отдельно разбирается модуль с N функциями. Без `RUST_BLUEPRINT_PERF_VISIBLE` окно скрыто, а размер полотна моделируется; с флагом GPUI читает фактический canvas extent показанного окна. [Замер каталога действий](src/gpui_editor/action_menu.rs) измеряет ранжирование готового набора, асинхронный поиск с подготовкой кадра в открытом окне и память каталога в отдельном тестовом процессе. Столбцы нельзя суммировать. Ожидание показа кадра монитором, время GPU и индексация rust-analyzer не измерялись.
+[Замер графов](crates/blueprint-editor/src/gpui_editor/canvas_timings.rs) использует Start и N−1 вызовов step(). Геометрия включает подготовку проводов, множества подключённых пинов и размеров карточек. Для индекса отдельно разбирается модуль с N функциями. Без `RUST_BLUEPRINT_PERF_VISIBLE` окно скрыто, а размер полотна моделируется; с флагом GPUI читает фактический canvas extent показанного окна. [Замер каталога действий](crates/blueprint-editor/src/gpui_editor/action_menu.rs) измеряет ранжирование готового набора, асинхронный поиск с подготовкой кадра в открытом окне и память каталога в отдельном тестовом процессе. Столбцы нельзя суммировать. Ожидание показа кадра монитором, время GPU и индексация rust-analyzer не измерялись.
 
 Отдельный запуск Cargo вместе с исполнением: предыдущие единичные наблюдения — 301 мс для скидки, 296 мс для обработчиков и 9,67 с для HTTP; повторный release-прогон 13 декабря 2026 года — 318 мс, 327 мс и 8,31 с соответственно, включая запросы и остановку сервера. Это короткие прогоны на одной машине, зависящие от кеша и нагрузки. [Инструкция по воспроизведению](docs/bp00/README.md).
 
@@ -104,7 +104,7 @@ cargo test --release --locked --bin rust-blueprint bp00_run_reference_projects -
 Пример содержит `Start` и цепочку вызовов `step()`. Импорт включает разбор текста Rust в памяти, создание графа со связями и расстановку карточек. Для панорамирования тест двигает указатель с зажатой средней кнопкой. Для поиска строит меню с запросом `step`, которому соответствуют все вызовы в графе. Размер области полотна составляет 1280 × 720. В замер кадра входит подготовка геометрии на CPU. Чтение файла с диска, индексация библиотек, работа rust-analyzer и вывод кадра видеокартой измеряются отдельно от этих операций и здесь не учитывались.
 
 ```powershell
-cargo test --release --locked --bin rust-blueprint large_graph_timings -- --ignored --nocapture
+cargo test --release --locked -p blueprint-editor --lib large_graph_timings -- --ignored --nocapture
 ```
 
 ### Замер в окне Windows
@@ -138,5 +138,5 @@ cargo test --release --locked --bin rust-blueprint large_graph_timings -- --igno
 Итого проверено 8 импортированных графов и 173 ноды. Исходная раскладка уже не перекрывала карточки в этих примерах; это проверка корректности Arrange на реальном коде, а не доказательство уменьшения перекрытий на плотных графах. Более крупные и ветвистые пользовательские графы остаются открытым сценарием.
 
 ```powershell
-cargo test --locked --bin rust-blueprint arrange_bp00_reference_project_graphs_without_card_overlaps -- --nocapture
+cargo test --locked -p blueprint-editor --lib arrange_bp00_reference_project_graphs_without_card_overlaps -- --nocapture
 ```

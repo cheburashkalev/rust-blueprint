@@ -2,7 +2,7 @@
 
 [Матрица операций](README.md) · Число портов указано для новой ноды до изменения параметров. Включены расширенные ноды Rust.
 
-Всего позиций — 163.
+Всего позиций — 165.
 
 | Группа | Нода | Входы | Выходы |
 | --- | --- | ---: | ---: |
@@ -101,6 +101,7 @@
 | HTTP API | Read JSON | 2 | 1 |
 | HTTP API | Make JSON | 0 | 1 |
 | HTTP API | Return HTTP response | 2 | 0 |
+| Text | Empty String | 0 | 1 |
 | Collections | Make Vec | 2 | 1 |
 | Collections | Make HashMap | 2 | 1 |
 | Collections | Make HashSet | 2 | 1 |
@@ -121,9 +122,10 @@
 | Option & Result | Option · Value or Default | 2 | 1 |
 | Option & Result | Result · Value or Default | 2 | 1 |
 | Collections | Tuple | 2 | 1 |
-| Collections | Array | 2 | 1 |
+| Collections | Make Array | 2 | 1 |
 | Collections | Repeat array | 2 | 1 |
 | Collections | Index | 2 | 1 |
+| Collections | Get Element | 2 | 1 |
 | Collections | Range | 2 | 1 |
 | Collections | Inclusive range | 2 | 1 |
 | Collections | Range from | 1 | 1 |
@@ -167,5 +169,5 @@
 | Calls | Method result | 2 | 1 |
 | Calls | Call callable | 2 | 1 |
 | Macros | Macro statement | 2 | 1 |
-| Option & Result | Match Option | 2 | 3 |
-| Option & Result | Match Result | 2 | 3 |
+| Option & Result | Match Option | 2 | 4 |
+| Option & Result | Match Result | 2 | 5 |

@@ -68,9 +68,9 @@
 В PowerShell из корня проекта на Windows с графическим сеансом выполните следующие команды.
 
 ```powershell
-cargo test --locked --bin rust-blueprint action_menu -- --test-threads=1
-cargo test --locked --bin rust-blueprint bp06_palette_acceptance -- --ignored --nocapture
+cargo test --locked --workspace action_menu -- --test-threads=1
+cargo test --locked -p blueprint-editor --lib bp06_palette_acceptance -- --ignored --nocapture
 $env:BP06_PREVIEW = '1'
-cargo test --locked --bin rust-blueprint focused_search_and_enter -- --ignored
+cargo test --locked -p blueprint-editor --lib focused_search_and_enter -- --ignored
 Remove-Item Env:BP06_PREVIEW
 ```

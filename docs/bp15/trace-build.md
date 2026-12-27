@@ -23,6 +23,6 @@ consume this map under the [BP15.2 event contract](runtime-events.md).
 
 ## Checks
 
-`cargo test --locked --bin rust-blueprint trace_` verifies build ID uniqueness,
+`cargo test --locked --workspace trace_` verifies build ID uniqueness,
 function and node range validation, mapping across private modules, delivery of
 the matching map to a traced Cargo process, and unchanged workspace source.

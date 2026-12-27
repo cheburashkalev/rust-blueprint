@@ -25,11 +25,11 @@
 ```powershell
 foreach ($zoom in '0.55', '1.0', '1.2') {
     $env:BP03_ZOOM = $zoom
-    cargo test --locked --bin rust-blueprint bp03_reference_sheet -- --ignored
+    cargo test --locked -p blueprint-editor --lib bp03_reference_sheet -- --ignored
 }
 Remove-Item Env:BP03_ZOOM
-cargo test --locked --bin rust-blueprint rendered_pin_centers
-cargo test --locked --bin rust-blueprint detached_console -- --ignored
+cargo test --locked -p blueprint-editor --lib rendered_pin_centers
+cargo test --locked -p blueprint-editor --lib detached_console -- --ignored
 ```
 
 В [тесте геометрии](../../src/gpui_editor/node_sheet.rs) центры пинов переводятся в физические пиксели при коэффициентах 1, 1,5 и 2, округляются и проверяются обратным преобразованием. Проверка включает масштабы графа 45%, 85% и 120%. Фактический DPI окна на трёх снимках равен 96. Для проверки системного масштабирования 150% и 200% нужны дополнительные прогоны с этими настройками Windows.

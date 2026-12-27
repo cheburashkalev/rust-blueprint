@@ -92,7 +92,7 @@
 
 На приёмке. [Таблица команд](src/gpui_editor/shortcuts.rs) задаёт сочетания и подписи. [Оконный тест](src/gpui_editor/canvas_interaction_tests.rs) проверяет раскладки, фокус поиска, порог движения, перенос 20 нод и отмену; скрытый нативный сценарий повторно прошёл 13 декабря. Отдельный асинхронный GPUI-тест подтвердил повторную прокрутку у края и её остановку после перемещения указателя внутрь. [Тест отдельного окна](src/gpui_editor/dock_tests.rs) проверяет изоляцию команд и сохранение. [Выравнивание](src/gpui_editor/alignment.rs) проверено на карточках разной высоты. Расчёт попадания в пины проверен при трёх DPI. Остались физическая проверка на 150% и 200% и проверка автопрокрутки настоящим перетаскиванием мыши.
 
-Автотест таймера автопрокрутки: `cargo test --locked --bin rust-blueprint edge_autoscroll_repeats_at_the_canvas_edge_and_stops_inside -- --ignored --nocapture --test-threads=1`.
+Автотест таймера автопрокрутки: `cargo test --locked -p blueprint-editor --lib edge_autoscroll_repeats_at_the_canvas_edge_and_stops_inside -- --ignored --nocapture --test-threads=1`.
 
 После [BP00](#bp00) · 5–9 чел.-дн.  
 [gpui_editor/canvas.rs](src/gpui_editor/canvas.rs) · [gpui_editor/shell.rs](src/gpui_editor/shell.rs) · [gpui_editor/input.rs](src/gpui_editor/input.rs) · [gpui_editor/node_context.rs](src/gpui_editor/node_context.rs)

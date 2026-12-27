@@ -1,0 +1,23 @@
+[package]
+name = "blueprint-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+blueprint-application = { path = "../blueprint-application" }
+blueprint-infrastructure = { path = "../blueprint-infrastructure" }
+
+blueprint-editor = { path = "../blueprint-editor", optional = true }
+
+[features]
+default = ["gpui-ui"]
+gpui-ui = ["dep:blueprint-editor"]
+
+[[bin]]
+name = "rust-blueprint"
+path = "src/main.rs"
+required-features = ["gpui-ui"]

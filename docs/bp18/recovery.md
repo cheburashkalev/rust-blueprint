@@ -34,13 +34,13 @@
 ## Автоматические проверки
 
 ```powershell
-cargo test --locked --bin rust-blueprint recovery_bp183_project_sidecars_open_after_relocation_to_unicode_path
-cargo test --locked --bin rust-blueprint interrupted_save_reopens_a_consistent_pair_at_each_boundary
-cargo test --locked --bin rust-blueprint recovery_preserves_external_changes_and_damaged_journals
-cargo test --locked --bin rust-blueprint newer_format_is_readable_from_rust_and_all_document_writes_are_rejected
-cargo test --locked --bin rust-blueprint compare_and_copy_preserve_the_original_and_all_saved_functions
-cargo test --locked --bin rust-blueprint missing_analyzer_reports_how_to_install_it
-cargo test --locked --bin rust-blueprint cargo_test_job_reports_command_and_classifies_real_results
+cargo test --locked -p blueprint-application --lib recovery_bp183_project_sidecars_open_after_relocation_to_unicode_path
+cargo test --locked -p blueprint-application --lib interrupted_save_reopens_a_consistent_pair_at_each_boundary
+cargo test --locked -p blueprint-application --lib recovery_preserves_external_changes_and_damaged_journals
+cargo test --locked -p blueprint-application --lib newer_format_is_readable_from_rust_and_all_document_writes_are_rejected
+cargo test --locked -p blueprint-application --lib compare_and_copy_preserve_the_original_and_all_saved_functions
+cargo test --locked -p blueprint-infrastructure --lib missing_analyzer_reports_how_to_install_it
+cargo test --locked -p blueprint-infrastructure --lib cargo_test_job_reports_command_and_classifies_real_results
 ```
 
 Проверки тестируют Unicode-путь и перенос проекта вместе с sidecar, сбой транзакции на каждом этапе записи, внешний файл, усечённый журнал, повреждённый граф, неизвестную версию схемы, сохранение сравнения и копии, подсказку установки отсутствующего rust-analyzer и ошибку Cargo при недоступной зависимости. Все семь команд выше повторно прошли 13 декабря 2026 года на Windows x64, Rust 1.100.0. Это подтверждает автоматические сценарии на текущей машине, но не заменяет физический перенос проекта на отдельный компьютер.

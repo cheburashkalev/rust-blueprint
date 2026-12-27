@@ -50,7 +50,7 @@ pub fn send() {
 [Оконный тест и проверка Unicode](../../src/gpui_editor/problem_tests.rs) дополнительно проверяют конфликт с внешней записью, отмену и повтор, подсветку входа при E0308, просмотр внешнего файла и отказ от частичного применения составной подсказки. [Проверки запоздалых ответов](checks.md) относятся к BP10.3.
 
 ```powershell
-cargo test --locked --bin rust-blueprint bp104 -- --include-ignored --test-threads=1
+cargo test --locked -p blueprint-editor --lib bp104 -- --include-ignored --test-threads=1
 ```
 
 [Чтение диагностики](../../src/project/diagnostics.rs) · [Переходы и применение](../../src/gpui_editor/problems.rs) · [Просмотр кода](../../src/gpui_editor/source.rs)

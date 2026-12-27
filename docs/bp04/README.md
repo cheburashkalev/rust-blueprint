@@ -31,5 +31,5 @@
 
 ```powershell
 cargo test --locked --no-fail-fast
-cargo test --locked --bin rust-blueprint -- --ignored --skip bp00_interactive_canvas --test-threads=1
+cargo test --locked -p blueprint-editor --lib -- --ignored --skip bp00_interactive_canvas --test-threads=1
 ```

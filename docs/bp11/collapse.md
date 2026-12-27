@@ -32,7 +32,7 @@
 [Тесты](../../src/gpui_editor/fold_tests.rs) проверяют разветвление, отображение внешних портов, вложенность, некорректные ссылки, перенос внутренних изгибов, копирование, отмену и повтор. Для функции расчёта скидки сравниваются байты исходника с кириллическим комментарием и CRLF, диапазоны нод и граф после раскрытия и повторного открытия.
 
 ```powershell
-cargo test --locked --bin rust-blueprint bp112 -- --include-ignored --test-threads=1
+cargo test --locked -p blueprint-editor --lib bp112 -- --include-ignored --test-threads=1
 ```
 
 [Группы и порты](../../src/gpui_editor/folds.rs) · [Холст](../../src/gpui_editor/canvas.rs) · [Сохранение представления](../../src/gpui_editor/document.rs)

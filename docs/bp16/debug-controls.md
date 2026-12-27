@@ -113,7 +113,7 @@ CodeLLDB может сообщить, что у используемой сбо�
 
 ```powershell
 $env:RUST_BLUEPRINT_TEST_DAP_ADAPTER = 'C:\Users\duxan\.vscode\extensions\vadimcn.vscode-lldb-1.12.1\adapter\codelldb.exe'
-cargo test --locked --bin rust-blueprint --features gpui-ui project::runner::trace_tests::dap_debug_run_steps_stops_and_restarts_at_second_call -- --nocapture
+cargo test --locked -p blueprint-infrastructure --lib project::runner::trace_tests::dap_debug_run_steps_stops_and_restarts_at_second_call -- --nocapture
 ```
 
 Сценарий проверяет DAP runner и реальные ответы CodeLLDB. Async-события, фильтры задач и обработка обрыва канала описаны в [проверках BP16.4](debug-edge-cases.md).

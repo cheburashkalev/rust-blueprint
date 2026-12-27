@@ -26,12 +26,12 @@ Windows CodeLLDB integration test:
 $env:RUST_BLUEPRINT_TEST_DAP_ADAPTER = 'C:\Users\duxan\.vscode\extensions\vadimcn.vscode-lldb-1.12.1\adapter\codelldb.exe'
 cargo build --locked --bin rust-blueprint --features gpui-ui
 $env:RUST_BLUEPRINT_TRACE_WRAPPER_EXECUTABLE = "$pwd\target\debug\rust-blueprint.exe"
-cargo test --locked --bin rust-blueprint --features gpui-ui project::runner::trace_tests::dap_ -- --nocapture
+cargo test --locked -p blueprint-infrastructure --lib project::runner::trace_tests::dap_ -- --nocapture
 ```
 
 Async trace и UI фильтры:
 
 ```powershell
-cargo test --locked --bin rust-blueprint --features gpui-ui project::runner::trace_tests::traced_async_runs_keep_task_identity_across_await_and_pending -- --nocapture
-cargo test --locked --bin rust-blueprint --features gpui-ui gpui_editor::trace_view::tests::task_and_await_filters_preserve_gaps_and_match_both_ids -- --nocapture
+cargo test --locked -p blueprint-infrastructure --lib project::runner::trace_tests::traced_async_runs_keep_task_identity_across_await_and_pending -- --nocapture
+cargo test --locked -p blueprint-editor --lib gpui_editor::trace_view::tests::task_and_await_filters_preserve_gaps_and_match_both_ids -- --nocapture
 ```

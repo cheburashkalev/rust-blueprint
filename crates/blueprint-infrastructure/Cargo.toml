@@ -1,0 +1,30 @@
+[package]
+name = "blueprint-infrastructure"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+blueprint-application = { path = "../blueprint-application" }
+blueprint-domain = { path = "../blueprint-domain" }
+anyhow.workspace = true
+syn.workspace = true
+quote.workspace = true
+proc-macro2.workspace = true
+tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+zip.workspace = true
+ron.workspace = true
+toml_edit.workspace = true
+
+[target."cfg(windows)".dependencies]
+portable-pty.workspace = true
+strip-ansi-escapes.workspace = true
+
+[dev-dependencies]
+blueprint-application = { path = "../blueprint-application", features = ["test-support"] }

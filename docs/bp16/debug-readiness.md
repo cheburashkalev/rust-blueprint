@@ -124,8 +124,8 @@ Debugger запускает Cargo-программу, при наличии — 
 ```powershell
 cargo build --locked --bin rust-blueprint --features gpui-ui
 $env:RUST_BLUEPRINT_TRACE_WRAPPER_EXECUTABLE = (Resolve-Path target/debug/rust-blueprint.exe).Path
-cargo test --locked --bin rust-blueprint --features gpui-ui -- project::runner::trace_tests::dap_ --test-threads=1
-cargo test --locked --bin rust-blueprint --features gpui-ui -- live_match_breakpoint --ignored --test-threads=1
+cargo test --locked -p blueprint-infrastructure --lib -- project::runner::trace_tests::dap_ --test-threads=1
+cargo test --locked -p blueprint-editor --lib -- live_match_breakpoint --ignored --test-threads=1
 ```
 
 Без переменной адаптера часть тестов группы `dap_` завершается до запуска отладчика. Нативный тест с реальным процессом требует обеих настроек.

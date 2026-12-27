@@ -35,5 +35,5 @@
 [Оконный тест с временным проектом](../../src/gpui_editor/checks.rs) проверяет последовательность с контролируемой обработкой очереди. [Тест rust-analyzer](../../src/gpui_editor/analyzer.rs) имитирует запоздалый ответ и изменение без увеличения номера ревизии.
 
 ```powershell
-cargo test --locked --bin rust-blueprint bp103 -- --include-ignored --test-threads=1
+cargo test --locked --workspace bp103 -- --include-ignored --test-threads=1
 ```

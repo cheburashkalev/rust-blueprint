@@ -8,10 +8,10 @@
 
 ```powershell
 cargo test --locked
-cargo test --release --locked --bin rust-blueprint bp00_ -- --nocapture
-cargo test --locked --bin rust-blueprint focused_search_and_enter -- --ignored --nocapture
-cargo test --locked --bin rust-blueprint -- --ignored --skip bp00_interactive_canvas --test-threads=1
-cargo test --release --locked --bin rust-blueprint large_graph -- --ignored --nocapture --test-threads=1
+cargo test --release --locked --workspace bp00_ -- --nocapture
+cargo test --locked -p blueprint-editor --lib focused_search_and_enter -- --ignored --nocapture
+cargo test --locked -p blueprint-editor --lib -- --ignored --skip bp00_interactive_canvas --test-threads=1
+cargo test --release --locked -p blueprint-editor --lib large_graph -- --ignored --nocapture --test-threads=1
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
@@ -39,7 +39,7 @@ cargo clippy --locked --all-targets -- -D warnings
 [Запись окна GPUI, 11,9 с](canvas-run.mp4). Записаны 119 кадров клиентской области 1280 × 800 при 10 кадрах/с. Паузы оператора между группами действий исключены. Это запись последовательности команд. Для оценки скорости работы пользователя потребуется отдельный непрерывный замер.
 
 ```powershell
-cargo test --locked --bin rust-blueprint bp00_interactive_canvas -- --ignored --nocapture
+cargo test --locked -p blueprint-editor --lib bp00_interactive_canvas -- --ignored --nocapture
 ```
 
 Откроется тестовое окно с одной нодой Start. После проверки закройте окно, чтобы завершить тест. В этом режиме доступны холст и запуск без открытия проекта. Для проверки файлов используйте обычный запуск IDE.
@@ -68,7 +68,7 @@ cargo test --locked --bin rust-blueprint bp00_interactive_canvas -- --ignored --
 
 ## Повторная проверка 13 декабря 2026 года
 
-Полный `cargo test --locked` прошёл: 32 теста библиотеки, 330 тестов приложения и 2 интеграционных теста; 32 теста приложения по умолчанию помечены `ignored`. Отдельно последовательно запущены все 31 `ignored`-тест, кроме интерактивного окна: 31/31 прошёл командой `cargo test --locked --bin rust-blueprint -- --ignored --skip bp00_interactive_canvas --test-threads=1`.
+Полный `cargo test --locked` прошёл: 32 теста библиотеки, 330 тестов приложения и 2 интеграционных теста; 32 теста приложения по умолчанию помечены `ignored`. Отдельно последовательно запущены все 31 `ignored`-тест, кроме интерактивного окна: 31/31 прошёл командой `cargo test --locked -p blueprint-editor --lib -- --ignored --skip bp00_interactive_canvas --test-threads=1`.
 
 `bp00_interactive_canvas` также прошёл отдельно. В видимом окне протянут провод от Start, через поиск добавлены Print и Integer(0), F5 вывел `0` и `Process exited with exit code: 0`; окно закрыто, тест завершился успешно. Ввод выполнен через Windows UI automation, поэтому это подтверждает интерактивный сценарий GPUI на этой машине, но не независимое повторение другим разработчиком и не проверку физической мышью.
 

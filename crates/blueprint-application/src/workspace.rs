@@ -1,0 +1,424 @@
+//! Project navigation, document activation and source mapping.
+use crate::{
+    Document,
+    graph::{Graph, NodeId},
+    project::{self, CargoProject, rust_modules::ModuleTree},
+    session::EditorSession,
+};
+use anyhow::{Context, Result, ensure};
+use std::path::{Path, PathBuf};
+
+pub struct OpenedDocument {
+    pub camera: Option<([f32; 2], f32, Option<NodeId>)>,
+    pub status: String,
+    pub constructors_changed: bool,
+}
+
+pub fn same_file(left: &Path, right: &Path) -> bool {
+    left.canonicalize()
+        .ok()
+        .zip(right.canonicalize().ok())
+        .is_some_and(|(left, right)| left == right)
+}
+
+pub fn parse_json_arguments(value: &str, label: &str) -> Result<Vec<String>> {
+    let arguments: Vec<String> = serde_json::from_str(value.trim())
+        .with_context(|| format!("{label} must be a JSON array of strings"))?;
+    ensure!(
+        arguments.iter().all(|argument| !argument.contains('\0')),
+        "{label} cannot contain a null byte"
+    );
+    Ok(arguments)
+}
+
+pub fn parse_features(value: &str) -> Vec<String> {
+    let mut features = value
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|feature| !feature.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    features.sort();
+    features.dedup();
+    features
+}
+
+pub fn entrypoint_index_for(
+    target_path: &Path,
+    document_path: &Path,
+    runnable_target: bool,
+    source: &str,
+    functions: &project::reverse::Functions,
+) -> Option<usize> {
+    if !runnable_target || !same_file(target_path, document_path) {
+        return None;
+    }
+    let file = syn::parse_file(source).ok()?;
+    let offset = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8()
+        + file.shebang.as_ref().map_or(0, String::len);
+    let name_offset = file.items.iter().find_map(|item| {
+        let syn::Item::Fn(function) = item else {
+            return None;
+        };
+        (function.sig.ident == "main")
+            .then(|| function.sig.ident.span().byte_range().start + offset)
+    })?;
+    functions.items.iter().position(|function| {
+        function.name == "main"
+            && function.owner.is_none()
+            && function.module_path().is_empty()
+            && function.has_body()
+            && function.name_offset == name_offset
+    })
+}
+
+pub fn add_document_to_trace_map(
+    trace_map: &mut project::tracing::TraceMap,
+    package: &str,
+    module_prefix: &[String],
+    document: &Document,
+) -> Result<()> {
+    for (index, function) in document.functions.items.iter().enumerate() {
+        if !function.has_body() {
+            continue;
+        }
+        let graph = document.select_graph(index)?;
+        let spans = document.source_spans(index, &graph)?;
+        let owner = function.owner.as_deref().unwrap_or("free");
+        let trait_name = function
+            .implementation_trait
+            .as_deref()
+            .unwrap_or("inherent");
+        let module = module_prefix
+            .iter()
+            .chain(function.module_path())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("::");
+        let id = format!(
+            "{package}::{}::{module}::{owner}::{trait_name}::{}@{}",
+            document.identity.display(),
+            function.name,
+            function.item_range.start
+        );
+        let nodes = spans
+            .entries()
+            .map(|(source_range, id)| project::tracing::TraceNode {
+                id,
+                source_range: source_range.clone(),
+            })
+            .collect();
+        record_variable_reads(trace_map, &id, &graph);
+        trace_map.add_function(project::tracing::TraceFunction {
+            id,
+            name: function.name.clone(),
+            source_path: document.identity.clone(),
+            source_range: function.item_range.clone(),
+            nodes,
+        })?;
+    }
+    Ok(())
+}
+
+pub fn record_variable_reads(map: &mut project::tracing::TraceMap, function: &str, graph: &Graph) {
+    for (&id, node) in &graph.nodes {
+        if crate::compiler::is_variable_read(node) {
+            map.variable_reads
+                .entry(function.to_owned())
+                .or_default()
+                .insert(id);
+        }
+    }
+}
+
+pub fn project_trace_map(
+    project: &CargoProject,
+    active_document: Option<&Document>,
+) -> Result<project::tracing::TraceMap> {
+    let mut trace_map = project::tracing::TraceMap::new();
+    let mut files = std::collections::BTreeSet::<(PathBuf, String, Vec<String>)>::new();
+    for package in &project.packages {
+        let package_id = format!("{} ({})", package.manifest_path.display(), package.name);
+        for target in &package.targets {
+            let tree = ModuleTree::read(&target.src_path, &project.workspace_root);
+            for (path, module) in tree.files() {
+                files.insert((path.to_owned(), package_id.clone(), module.to_vec()));
+            }
+        }
+    }
+    if let Some(document) = active_document {
+        if !files.iter().any(|(path, _, _)| path == &document.identity) {
+            files.insert((
+                document.identity.clone(),
+                "active document".into(),
+                Vec::new(),
+            ));
+        }
+    }
+    for (path, package, module) in files {
+        if active_document.is_some_and(|document| document.identity == path) {
+            add_document_to_trace_map(
+                &mut trace_map,
+                &package,
+                &module,
+                active_document.context("Open document disappeared")?,
+            )?;
+        } else {
+            let document = Document::open(&path)
+                .with_context(|| format!("Could not map trace source {}", path.display()))?;
+            add_document_to_trace_map(&mut trace_map, &package, &module, &document)?;
+        }
+    }
+    ensure!(
+        !trace_map.functions.is_empty(),
+        "No Rust functions were available for the trace map"
+    );
+    Ok(trace_map)
+}
+
+/// Refresh existing Make nodes from the constructors parsed from the open
+/// Rust file, preserving their graph identity and connections.
+fn sync_constructor_nodes(
+    graph: &mut crate::graph::Graph,
+    constructors: &[(crate::graph::RustSyntax, bool)],
+) -> Result<bool> {
+    let mut changed = false;
+    for node in graph.nodes.values_mut() {
+        if node.struct_type.is_empty() || node.kind != crate::graph::Kind::RustSyntax {
+            continue;
+        }
+        let Some(current) = node.syntax.as_ref() else {
+            continue;
+        };
+        let Some(updated) = constructors.iter().find_map(|(candidate, _)| {
+            (candidate.title == current.title && candidate.rust_type == current.rust_type)
+                .then_some(candidate)
+        }) else {
+            continue;
+        };
+        if current != updated {
+            node.syntax = Some(updated.clone());
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+impl EditorSession {
+    pub fn target_for_source(&self, path: &Path) -> Option<(usize, usize)> {
+        let project = self.project.as_ref()?;
+        let matches = |package: usize, target: usize| {
+            let item = &project.packages[package].targets[target];
+            item.run_flag().is_some() && same_file(&item.src_path, path)
+        };
+        self.target
+            .filter(|(package, target)| matches(*package, *target))
+            .or_else(|| {
+                project
+                    .packages
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(package, item)| {
+                        item.targets
+                            .iter()
+                            .enumerate()
+                            .map(move |(target, _)| (package, target))
+                    })
+                    .find(|(package, target)| matches(*package, *target))
+            })
+    }
+
+    pub fn entrypoint_index_for(
+        &self,
+        path: &Path,
+        source: &str,
+        functions: &project::reverse::Functions,
+    ) -> Option<usize> {
+        let (package, target) = self.target?;
+        let target = &self.project.as_ref()?.packages[package].targets[target];
+        entrypoint_index_for(
+            &target.src_path,
+            path,
+            target.run_flag().is_some(),
+            source,
+            functions,
+        )
+    }
+
+    pub fn is_active_entrypoint(&self, index: usize) -> bool {
+        self.document.as_ref().is_some_and(|document| {
+            self.entrypoint_index_for(&document.path, &document.source, &document.functions)
+                == Some(index)
+        })
+    }
+
+    pub fn refresh_files(&mut self) {
+        self.files.clear();
+        self.handlers.clear();
+        let Some(project) = &self.project else { return };
+        for pkg in &project.packages {
+            for target in &pkg.targets {
+                let tree = ModuleTree::read(&target.src_path, &project.workspace_root);
+                for (path, module) in tree.files() {
+                    if self.files.iter().any(|p| p == path) {
+                        continue;
+                    }
+                    self.files.push(path.to_owned());
+                    if pkg.is_http_api()
+                        && let Ok(src) = std::fs::read_to_string(path)
+                        && let Ok(functions) = project::reverse::Functions::parse(&src)
+                    {
+                        for f in functions.items.iter().filter(|f| {
+                            f.owner.is_none()
+                                && f.name != "main"
+                                && f.local_call().is_some_and(|f| {
+                                    f.returns.starts_with("impl std::future::Future")
+                                })
+                        }) {
+                            self.handlers.push(
+                                module
+                                    .iter()
+                                    .map(String::as_str)
+                                    .chain([f.name.as_str()])
+                                    .collect::<Vec<_>>()
+                                    .join("::"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        self.files.sort();
+        self.handlers.sort();
+        self.handlers.dedup();
+    }
+    pub fn refresh_calls(&mut self) {
+        self.calls.clear();
+        if let Some(doc) = &self.document
+            && let Some(f) = doc.functions.items.get(self.function)
+        {
+            self.calls.extend(
+                doc.functions
+                    .items
+                    .iter()
+                    .filter_map(|callee| callee.call_from(f)),
+            );
+            if let Some(project) = &self.project
+                && let Some((p, t)) = self.target
+            {
+                let tree = ModuleTree::read(
+                    &project.packages[p].targets[t].src_path,
+                    &project.workspace_root,
+                );
+                if let Some(calls) = tree.calls_from(&doc.path, f.module_path()) {
+                    self.calls.extend(calls);
+                }
+            }
+            if let Some(entrypoint_path) = self
+                .entrypoint_index_for(&doc.path, &doc.source, &doc.functions)
+                .and_then(|index| doc.functions.items[index].local_call())
+                .map(|function| function.path.clone())
+            {
+                self.calls.retain(|call| call.path != entrypoint_path);
+            }
+        }
+        self.calls.sort_by(|a, b| a.path.cmp(&b.path));
+        self.calls.dedup_by(|a, b| a.path == b.path);
+    }
+
+    pub fn install_document(
+        &mut self,
+        doc: Document,
+        index: Option<usize>,
+    ) -> Result<OpenedDocument> {
+        let entrypoint = self.entrypoint_index_for(&doc.path, &doc.source, &doc.functions);
+        let index = index
+            .or_else(|| {
+                self.last_functions
+                    .get(&doc.path)
+                    .and_then(|name| doc.functions.items.iter().position(|f| &f.name == name))
+            })
+            .or(entrypoint)
+            .or_else(|| doc.functions.items.iter().position(|f| f.has_body()))
+            .unwrap_or(0);
+        let graph = if doc.functions.items.get(index).is_some_and(|f| f.has_body()) {
+            doc.select_graph(index)?
+        } else {
+            Graph::empty()
+        };
+        let module = doc
+            .functions
+            .items
+            .get(index)
+            .map(|function| function.module_path());
+        let constructors: Vec<_> = doc
+            .functions
+            .types
+            .iter()
+            .filter(|definition| Some(definition.scope.as_slice()) == module)
+            .flat_map(|definition| {
+                let derive_default = definition.settings().ok().is_some_and(|settings| {
+                    matches!(
+                        settings.body,
+                        crate::project::custom_types::TypeBody::Structure {
+                            derive_default: true,
+                            ..
+                        }
+                    )
+                });
+                definition
+                    .constructors()
+                    .into_iter()
+                    .map(move |constructor| (constructor, derive_default))
+            })
+            .collect();
+        if let Some(f) = doc.functions.items.get(index) {
+            self.last_functions.insert(doc.path.clone(), f.name.clone());
+        }
+        let camera = doc.select_camera(index);
+        if !self.graph_needs_save()
+            && let Some(current) = &self.document
+        {
+            self.graph_histories.park(
+                current,
+                self.function,
+                std::mem::take(&mut self.edit_history),
+            );
+        }
+        let history = self.graph_histories.resume(&doc, index);
+        self.function = index;
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| **tab == doc.path || same_file(tab, &doc.path))
+        {
+            tab.clone_from(&doc.path);
+        } else {
+            self.tabs.push(doc.path.clone());
+        }
+        let status = match doc.read_only_reason() {
+            Some(reason) => format!("Read only. {reason}"),
+            None => format!(
+                "Opened {}",
+                doc.path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+        };
+        let _ = self
+            .analyzer
+            .sync(&doc.path, &doc.source, doc.revision().value());
+        if self.analyzer.busy() {
+            self.analyzer.invalidate();
+        }
+
+        self.document = Some(doc);
+        self.set_graph(graph);
+        if let Some(history) = history {
+            self.edit_history = history;
+        }
+        let constructors_changed = sync_constructor_nodes(&mut self.graph, &constructors)?;
+        Ok(OpenedDocument {
+            camera,
+            status,
+            constructors_changed,
+        })
+    }
+}

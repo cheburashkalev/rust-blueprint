@@ -36,7 +36,7 @@
 
 ```powershell
 cargo test --locked --no-fail-fast
-cargo test --locked --bin rust-blueprint signature_history_disk -- --ignored --nocapture
+cargo test --locked -p blueprint-editor --lib signature_history_disk -- --ignored --nocapture
 ```
 
 1. [Миграция и форматирование](../../src/gpui_editor/port_tests.rs) используют копию примера «Скидка», меняют порядок двух i32, проверяют входы потребителей, координаты и подсветку, затем запускают rustfmt. Отдельный тест портит таблицу и сравнивает исходные байты после отказа в записи.

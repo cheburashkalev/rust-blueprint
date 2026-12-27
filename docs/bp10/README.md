@@ -43,6 +43,6 @@
 Первые два теста проверяют категории, одноимённые функции, заметки на диске и в памяти, повреждённый исходник и конфликт версий. Оконный тест Windows создаёт временный Cargo-проект, обновляет поиск до окончания первой сборки, изменяет файл извне, проверяет отказ в переходе, затем открывает ноду и тип из другого файла и проверяет несохранённую заметку.
 
 ```powershell
-cargo test --locked --bin rust-blueprint gpui_editor::find::tests
-cargo test --locked --bin rust-blueprint bp102_native_search -- --ignored --test-threads=1
+cargo test --locked -p blueprint-editor --lib gpui_editor::find::tests
+cargo test --locked -p blueprint-editor --lib bp102_native_search -- --ignored --test-threads=1
 ```

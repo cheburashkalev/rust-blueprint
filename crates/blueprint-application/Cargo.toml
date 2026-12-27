@@ -1,0 +1,27 @@
+[package]
+name = "blueprint-application"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+blueprint-domain = { path = "../blueprint-domain" }
+blueprint-compiler = { path = "../blueprint-compiler" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+syn.workspace = true
+quote.workspace = true
+proc-macro2.workspace = true
+tempfile.workspace = true
+reqwest.workspace = true
+semver.workspace = true
+rustc_lexer.workspace = true
+toml_edit.workspace = true
+

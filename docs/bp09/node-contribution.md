@@ -39,12 +39,12 @@
 ```powershell
 $env:UPDATE_BP09_MATRIX = '1'
 try {
-    cargo test --locked --bin rust-blueprint bp091_static_catalog_inventory_and_persistence
+    cargo test --locked -p blueprint-editor --lib bp091_static_catalog_inventory_and_persistence
 } finally {
     Remove-Item Env:UPDATE_BP09_MATRIX -ErrorAction SilentlyContinue
 }
 git diff -- docs/bp09/catalog.md
-cargo test --locked --bin rust-blueprint bp09
+cargo test --locked --workspace bp09
 cargo test --locked --no-fail-fast
 ```
 

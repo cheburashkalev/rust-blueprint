@@ -24,7 +24,7 @@
 ```powershell
 $env:BP05_SHEET = '1'
 $env:BP03_ZOOM = '0.75'
-cargo test --locked --bin rust-blueprint bp03_reference_sheet -- --ignored
+cargo test --locked -p blueprint-editor --lib bp03_reference_sheet -- --ignored
 Remove-Item Env:BP05_SHEET, Env:BP03_ZOOM
 ```
 
