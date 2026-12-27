@@ -3030,6 +3030,10 @@ fn instrument_code_inner(
                             node_guard,
                         ),
                     );
+                } else if collector.jumps.contains(statement) {
+                    // Keep the jump last so let-else still diverges and return
+                    // retains its never type. Guard::drop closes the node.
+                    self.add(statement.start, node_guard_start);
                 } else if is_tail {
                     tail_groups
                         .entry((statement.start, statement.end))
@@ -3204,6 +3208,7 @@ fn instrument_code_inner(
         initializers: BTreeMap<(usize, usize), Range<usize>>,
         statements: Vec<Range<usize>>,
         tail_expressions: Vec<Range<usize>>,
+        jumps: Vec<Range<usize>>,
         loop_exits: BTreeMap<usize, usize>,
     }
     impl<'ast> Visit<'ast> for StatementCollector {
@@ -3223,6 +3228,9 @@ fn instrument_code_inner(
                     .insert((span.start, span.end), local.span().byte_range());
             }
             if let syn::Stmt::Expr(expr, semi) = statement {
+                if matches!(expr, syn::Expr::Return(_) | syn::Expr::Continue(_) | syn::Expr::Break(_)) {
+                    self.jumps.push(statement.span().byte_range());
+                }
                 let body = match expr {
                     syn::Expr::ForLoop(expr) => Some(&expr.body),
                     syn::Expr::While(expr) => Some(&expr.body),
@@ -3730,6 +3738,45 @@ mod tests {
         let instrumented = instrument_code(source, &map, Path::to_owned)?;
         syn::parse_file(&instrumented)?;
         assert!(instrumented.contains("enter_node_guard"));
+        Ok(())
+    }
+
+    #[test]
+    fn trace_keeps_jumps_last_in_diverging_blocks() -> Result<()> {
+        let source = "fn check(x: Option<i32>) -> i32 {
+            loop {
+                let Some(n) = x else { continue; };
+                if n < 0 { break; }
+                return n;
+            }
+            return 0;
+        }";
+        let mut map = TraceMap::new();
+        let nodes = ["continue;", "break;", "return n;", "return 0;"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let start = source.find(text).unwrap();
+                TraceNode {
+                    id: NodeId(i as u32 + 1),
+                    source_range: start..start + text.len(),
+                }
+            })
+            .collect();
+        map.add_function(TraceFunction {
+            id: "fixture::check".into(),
+            name: "check".into(),
+            source_path: PathBuf::from("src/main.rs"),
+            source_range: 0..source.len(),
+            nodes,
+        })?;
+        let result = instrument_code(source, &map, Path::to_owned)?;
+        syn::parse_file(&result)?;
+        for jump in ["continue;", "break;", "return n;", "return 0;"] {
+            let (before, after) = result.split_once(jump).context("missing jump")?;
+            assert!(before.contains("enter_node_guard"));
+            assert!(after.trim_start().starts_with('}'), "{jump}");
+        }
         Ok(())
     }
 

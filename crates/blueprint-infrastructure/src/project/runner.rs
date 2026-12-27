@@ -304,7 +304,7 @@ pub fn run_cargo_traced(
     let wrapper = trace_wrapper_executable();
     if let Some(wrapper) = wrapper {
         command
-            .env("RUSTC_WRAPPER", wrapper)
+            .env("RUSTC_WORKSPACE_WRAPPER", wrapper)
             .env("RUST_BLUEPRINT_TRACE_WRAPPER", "1");
     }
     cargo_job(
@@ -919,7 +919,7 @@ fn execute_debug_cargo(
             serde_json::json!(debug_object_filter_path.to_string_lossy()),
         );
         command
-            .env("RUSTC_WRAPPER", wrapper)
+            .env("RUSTC_WORKSPACE_WRAPPER", wrapper)
             .env("RUST_BLUEPRINT_TRACE_WRAPPER", "1");
         trace_events_path = Some(events_path);
     }
@@ -4542,7 +4542,8 @@ fn set_trace_environment(
         .env("RUST_BLUEPRINT_TRACE_EVENTS", events_path);
 }
 
-/// Cargo invokes the IDE binary as `RUSTC_WRAPPER` for trace builds. It runs
+/// Registry dependencies may be no_std and must never receive the trace runtime.
+/// Cargo invokes the IDE binary as `RUSTC_WORKSPACE_WRAPPER` for trace builds. It runs
 /// before the normal UI starts and instruments only mapped source files in a
 /// temporary sibling file, leaving project sources unchanged.
 pub fn run_trace_rustc_wrapper() -> Option<i32> {
@@ -5881,7 +5882,8 @@ mod trace_tests {
         )?;
         fs::write(
             root.join("metrics/src/lib.rs"),
-            "pub struct Sample { pub count: u32, pub token: u32, pub label: String }",
+            // An external no_std dependency must compile without our std-based runtime.
+            "#![no_std]\npub struct Sample { pub count: u32, pub token: u32, pub label: &'static str }",
         )?;
         let manifest = root.join("Cargo.toml");
         fs::write(
@@ -5901,6 +5903,7 @@ mod trace_tests {
     name = "debug_launch_case"
     required-features = ["base"]
     [workspace]
+    exclude = ["metrics"]
     "#,
         )?;
         let source = r#"fn main() {
