@@ -71,7 +71,9 @@ fn bp102_module_identity_disk_layout_live_overlay_and_partial_failures() -> Resu
             stamp,
         ),
     );
+    let store = blueprint_infrastructure::services().documents;
     let batches = index::build(
+        store,
         vec![path.clone(), invalid],
         Some(root.clone()),
         Some((path.clone(), 0, stamp)),
@@ -104,7 +106,7 @@ fn bp102_module_identity_disk_layout_live_overlay_and_partial_failures() -> Resu
         1
     );
     fs::write(&path, "fn replacement(){}")?;
-    let stale = index::build(vec![path.clone()], Some(root), Some((path, 0, stamp)), 23).recv()?;
+    let stale = index::build(store, vec![path.clone()], Some(root), Some((path, 0, stamp)), 23).recv()?;
     assert!(stale.hits.is_empty() && !stale.errors.is_empty());
     Ok(())
 }

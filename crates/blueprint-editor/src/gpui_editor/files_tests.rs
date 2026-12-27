@@ -22,7 +22,7 @@ fn explorer_history_reopens_the_active_file_and_restores_camera() -> Result<()> 
         .join("src/main.rs")
         .canonicalize()?;
     let mut parent = Document::open(&main)?;
-    let mut child = symbols::create_module(&mut parent, &main.with_file_name("child.rs"), None)?;
+    let mut child = symbols::create_module(&blueprint_infrastructure::storage::Disk, &mut parent, &main.with_file_name("child.rs"), None)?;
     child.save_source("pub fn total() -> i32 { 123 }\n")?;
     let child_path = child.path.clone();
     let renamed = main.with_file_name("changed.rs");

@@ -1,11 +1,19 @@
+use super::ProjectBundle;
 use crate::{
     compiler,
     graph::{Graph, Kind, Link, NodeId, Pin, RustAction},
 };
-use anyhow::{Context, Result};
-use std::{fs, path::Path};
+use anyhow::{Context, Result, ensure};
+use std::path::{Component, Path};
 
-pub fn write_function_source(path: &Path, header: &str, graph: Graph) -> Result<()> {
+pub fn plan_function_source(path: &Path, header: &str, graph: Graph) -> Result<ProjectBundle> {
+    ensure!(
+        path.components().next().is_some()
+            && path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "A function asset needs a relative source path"
+    );
     let mut compiled = compiler::generate_body_mapped(&graph)?;
     compiled.nodes.shift(1);
     let source = format!("{header} {{\n{}}}\n", compiled.code);
@@ -14,7 +22,6 @@ pub fn write_function_source(path: &Path, header: &str, graph: Graph) -> Result<
         .items
         .first()
         .context("Missing template function")?;
-    fs::write(path, &source)?;
     let saved = serde_json::json!({
         "version": 1,
         "views": [{
@@ -25,19 +32,20 @@ pub fn write_function_source(path: &Path, header: &str, graph: Graph) -> Result<
     });
     let parent = path.parent().context("Missing source folder")?;
     let views = parent.join(".rust-blueprint");
-    fs::create_dir_all(&views)?;
     let name = path
         .file_name()
         .context("Missing source name")?
         .to_string_lossy();
-    fs::write(
+    let mut plan = ProjectBundle::default();
+    plan.insert(path, source.into_bytes());
+    plan.insert(
         views.join(format!("{name}.json")),
         serde_json::to_vec(&saved)?,
-    )?;
-    Ok(())
+    );
+    Ok(plan)
 }
 
-pub(super) fn write_example(path: &Path, library: bool) -> Result<()> {
+pub(super) fn plan_example(path: &Path, library: bool) -> Result<ProjectBundle> {
     let mut graph = Graph::empty();
     let (action, header) = if library {
         (
@@ -78,7 +86,7 @@ pub(super) fn write_example(path: &Path, library: bool) -> Result<()> {
         }
         .into(),
     );
-    write_function_source(path, header, graph)
+    plan_function_source(path, header, graph)
 }
 
 #[cfg(test)]
@@ -100,13 +108,15 @@ mod tests {
             ),
         ] {
             let directory = tempfile::tempdir()?;
-            let source = directory.path().join(name);
-            write_example(&source, library)?;
+            super::super::write_test_bundle(
+                directory.path(),
+                &plan_example(Path::new(name), library)?,
+            )?;
             let sidecar = directory
                 .path()
                 .join(".rust-blueprint")
                 .join(format!("{name}.json"));
-            let value: serde_json::Value = serde_json::from_slice(&fs::read(sidecar)?)?;
+            let value: serde_json::Value = serde_json::from_slice(&std::fs::read(sidecar)?)?;
             let graph: Graph = serde_json::from_value(value["views"][0]["graph"].clone())?;
             assert!(graph.notes.values().any(|note| note == expected_note));
         }

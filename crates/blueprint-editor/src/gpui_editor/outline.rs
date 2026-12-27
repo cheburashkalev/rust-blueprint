@@ -1785,7 +1785,8 @@ impl Editor {
         Ok(())
     }
     fn save_outline_source(&mut self, source: String) -> Result<()> {
-        self.write_outline_source(source, super::Document::save_source)
+        let store = self.services.documents;
+        self.write_outline_source(source, |doc, source| doc.save_source_with(store, source))
     }
 
     pub(super) fn write_outline_source(
@@ -1793,34 +1794,8 @@ impl Editor {
         source: String,
         save: impl FnOnce(&mut super::Document, &str) -> Result<()>,
     ) -> Result<()> {
-        let document = self.session.document.as_mut().context("Open a Rust file")?;
-        let current = document.functions.items.get(self.session.function).map(|f| {
-            let occurrence = document.functions.items[..self.session.function]
-                .iter()
-                .filter(|other| other.name == f.name)
-                .count();
-            (f.name.clone(), occurrence)
-        });
-        let before = document.snapshot();
-        save(document, &source)?;
-        let files = document.edits_since(before)?;
-        if let Some((name, occurrence)) = current
-            && let Some((index, _)) = document
-                .functions
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| f.name == name)
-                .nth(occurrence)
-        {
-            self.session.function = index;
-        }
+        let files = self.session.edit_declaration(&source, save)?;
         self.source_view = None;
-        let _ = self.session.analyzer.sync(
-            &document.path,
-            &document.source,
-            document.revision().value(),
-        );
         self.refresh_calls();
         self.record_change("Edit declaration", files);
         Ok(())

@@ -1,6 +1,6 @@
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::mpsc::{Receiver, TryRecvError},
 };
 
 use crate::gpui_editor::{
@@ -124,10 +124,9 @@ impl Editor {
                         .on_click(cx.listener(move |e, _, _, cx| e.run_file_action(action, cx))),
                 );
             } else {
-                let is_dir = target.is_dir();
+                let is_dir = self.services.documents.entry_kind_no_follow(target).is_ok_and(|kind| kind == blueprint_application::ports::EntryKind::Directory);
                 let protected = project.packages.iter().flat_map(|p| &p.targets).any(|t| {
-                    t.src_path
-                        .canonicalize()
+                    self.services.documents.canonicalize(&t.src_path)
                         .is_ok_and(|p| p.starts_with(target))
                 });
                 for (i, action) in [
@@ -147,7 +146,8 @@ impl Editor {
                         || action == Action::Connect && (is_dir || protected)
                         || action == Action::Symbol
                             && (active != Some(target)
-                                || self.session
+                                || self
+                                    .session
                                     .document
                                     .as_ref()
                                     .and_then(|d| d.functions.items.get(self.session.function))
@@ -281,7 +281,8 @@ impl Editor {
                 .as_deref()
                 .map(filename)
                 .unwrap_or_default(),
-            Action::Symbol => self.session
+            Action::Symbol => self
+                .session
                 .document
                 .as_ref()
                 .and_then(|d| d.functions.items.get(self.session.function))
@@ -311,9 +312,13 @@ impl Editor {
         if !self.leave_document() {
             return Ok(());
         }
-        let document = self.session.document.as_ref().context("Open a Rust file first")?;
+        let document = self
+            .session
+            .document
+            .as_ref()
+            .context("Open a Rust file first")?;
         if matches!(action, Action::Rename | Action::Delete) {
-            document.check_snapshot()?;
+            document.check_snapshot_with(self.services.documents)?;
         }
         let path = self
             .file_actions
@@ -326,13 +331,20 @@ impl Editor {
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned())
             .unwrap_or_default();
-        let project = self.session
+        let project = self
+            .session
             .project
             .as_ref()
             .context("Open a Rust Blueprint project")?;
-        let root = project.workspace_root.canonicalize()?;
+        let root = self
+            .services
+            .documents
+            .canonicalize(&project.workspace_root)?;
         ensure!(
-            path.canonicalize()?.starts_with(&root),
+            self.services
+                .documents
+                .canonicalize(&path)?
+                .starts_with(&root),
             "Selected path is outside the project"
         );
         match action {
@@ -346,14 +358,15 @@ impl Editor {
                 self.start_symbol_rename(offset, &name, cx)?;
             }
             Action::Rename => {
-                let Some(transaction) = super::rename(self.services.documents, project, &path, &name, |preview| {
-                    MessageDialog::new()
-                        .set_title("Review file rename")
-                        .set_description(preview)
-                        .set_buttons(MessageButtons::YesNo)
-                        .show()
-                        == MessageDialogResult::Yes
-                })?
+                let Some(transaction) =
+                    super::rename(self.services.documents, project, &path, &name, |preview| {
+                        MessageDialog::new()
+                            .set_title("Review file rename")
+                            .set_description(preview)
+                            .set_buttons(MessageButtons::YesNo)
+                            .show()
+                            == MessageDialogResult::Yes
+                    })?
                 else {
                     return Ok(());
                 };
@@ -374,11 +387,16 @@ impl Editor {
                     .context("Missing target")?
                     .src_path
                     .clone();
-                let Some(transaction) = super::delete(self.services.documents, project, &path, |preview| {
-                    MessageDialog::new().set_title("Remove from project?")
+                let Some(transaction) = super::delete(
+                    self.services.documents,
+                    project,
+                    &path,
+                    |preview| {
+                        MessageDialog::new().set_title("Remove from project?")
                         .set_description(format!("Keep a recoverable copy in .rust-blueprint/trash and update module declarations?\n\n{preview}"))
                         .set_buttons(MessageButtons::YesNo).show() == MessageDialogResult::Yes
-                })?
+                    },
+                )?
                 else {
                     return Ok(());
                 };
@@ -396,27 +414,47 @@ impl Editor {
                 self.finish_explorer_change(transaction, active, index)?;
             }
             Action::Connect => {
-                let identity = path.canonicalize()?;
+                let identity = self.services.documents.canonicalize(&path)?;
                 let dir = identity.parent().context("Missing module directory")?;
                 let dir = if identity.file_name().is_some_and(|f| f == "mod.rs") {
                     dir.parent().context("Missing parent module")?
                 } else {
                     dir
                 };
-                let mut parent = Document::open(&module_owner(project, dir, self.session.target)?)?;
-                symbols::connect_module(&mut parent, &identity)?;
+                let mut parent = Document::open_with(
+                    self.services.documents,
+                    &super::module_owner(
+                        self.services.documents,
+                        project,
+                        dir,
+                        self.session.target,
+                    )?,
+                )?;
+                symbols::connect_module(self.services.documents, &mut parent, &identity)?;
                 self.file_actions.target = None;
                 self.install_document(parent, None)?;
             }
             Action::File | Action::Folder => {
-                let dir = if path.is_dir() {
+                let dir = if self.services.documents.entry_kind_no_follow(&path)?
+                    == blueprint_application::ports::EntryKind::Directory
+                {
                     path.as_path()
                 } else {
                     path.parent().context("Missing module directory")?
                 };
-                let mut parent = Document::open(&module_owner(project, dir, self.session.target)?)?;
+                let mut parent = Document::open_with(
+                    self.services.documents,
+                    &super::module_owner(
+                        self.services.documents,
+                        project,
+                        dir,
+                        self.session.target,
+                    )?,
+                )?;
                 let child = match action {
-                    Action::Folder => super::create_folder_at(&mut parent, dir, &name)?,
+                    Action::Folder => {
+                        super::create_folder_at(self.services.documents, &mut parent, dir, &name)?
+                    }
                     Action::File => {
                         syn::parse_str::<syn::Ident>(name.trim_end_matches(".rs"))?;
                         let filename = if name.ends_with(".rs") {
@@ -425,7 +463,12 @@ impl Editor {
                             format!("{name}.rs")
                         };
                         let destination = dir.join(filename);
-                        symbols::create_module(&mut parent, &destination, None)?
+                        symbols::create_module(
+                            self.services.documents,
+                            &mut parent,
+                            &destination,
+                            None,
+                        )?
                     }
                     _ => unreachable!(),
                 };
@@ -438,30 +481,19 @@ impl Editor {
 
     pub(in crate::gpui_editor) fn finish_explorer_change(
         &mut self,
-        mut transaction: super::EditTransaction,
+        transaction: super::EditTransaction,
         path: PathBuf,
         index: Option<usize>,
     ) -> Result<()> {
-        let change = transaction
-            .explorer
-            .as_mut()
-            .context("Missing file operation")?;
-        change.before = Some((
-            self.session.document
-                .as_ref()
-                .context("Missing open file")?
-                .path
-                .clone(),
-            self.session.function,
-        ));
-        if let Err(error) = self.show_explorer_change(change, true, &path, index) {
-            change
-                .apply(self.services.documents,&transaction.files, false)
-                .context("Could not roll back file operation")?;
-            return Err(error);
-        }
-        change.after = Some((path, self.session.function));
-        self.session.edit_history.record(transaction);
+        let opened = self.session.finish_explorer_change(
+            self.services.documents,
+            transaction,
+            path,
+            index,
+        )?;
+        self.show_installed_document(opened);
+        self.file_actions.target = None;
+        self.source_view = None;
         Ok(())
     }
 
@@ -472,13 +504,14 @@ impl Editor {
         path: &std::path::Path,
         index: Option<usize>,
     ) -> Result<()> {
-        let doc = Document::open(path)?;
-        let history = std::mem::take(&mut self.session.edit_history);
-        let result = self.install_document(doc, index);
-        self.session.edit_history = history;
-        result?;
-        let (old, _) = change.paths(redo);
-        self.session.tabs.retain(|p| !p.starts_with(old));
+        let opened = self.session.open_explorer_change(
+            self.services.documents,
+            change,
+            redo,
+            path,
+            index,
+        )?;
+        self.show_installed_document(opened);
         self.file_actions.target = None;
         self.source_view = None;
         Ok(())
@@ -494,22 +527,9 @@ impl Editor {
             !self.file_actions.busy() && self.session.job.is_none() && !self.libs.busy(),
             "Wait for the current operation to finish"
         );
-        let document = self.session.document.as_ref().context("Open a Rust file")?;
-        document.check_snapshot()?;
-        let name = name.to_owned();
-        let path = document.path.canonicalize()?;
-        let source = document.source.clone();
-        let revision = document.revision().value();
-        let snapshot = self.session.analyzer.snapshot(&path, &source, revision)?;
-        let (sender, receiver) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("native-symbol-rename".into())
-            .spawn(move || {
-                let result = super::plan_rename(&snapshot, (&path, &source, offset), &name);
-                if let Err(error) = sender.send(result) {
-                    eprintln!("Rename result receiver closed: {error}");
-                }
-            })?;
+        let receiver = self
+            .session
+            .request_symbol_rename(self.services.documents, offset, name)?;
         self.file_actions.pending = Some(receiver);
         self.status = "Finding symbol references…".into();
         self.watch_jobs(cx);
@@ -528,21 +548,9 @@ impl Editor {
         self.file_actions.pending = None;
         let restore = self.file_actions.restore.take();
         let result = result.and_then(|plan| {
-            let doc = self.session
-                .document
-                .as_ref()
-                .context("Document closed during rename")?;
-            ensure!(
-                doc.path.canonicalize()? == plan.origin && !self.session.graph_needs_save(),
-                "Document changed during rename. Nothing was written. Retry the rename."
-            );
-            doc.check_snapshot()?;
-            if plan
-                .files
-                .iter()
-                .filter(|edit| edit.path.extension().is_some_and(|e| e == "rs"))
-                .count()
-                > 1
+            self.session
+                .check_symbol_rename(self.services.documents, &plan)?;
+            if plan.needs_review()
                 && MessageDialog::new()
                     .set_title("Review rename")
                     .set_description(plan.preview())
@@ -555,25 +563,10 @@ impl Editor {
             }
             let restore =
                 restore.filter(|(selected, _)| self.symbol_selection().as_ref() == Some(selected));
-            let before = self.session.graph.clone();
-            let index = self.session.function;
-            super::apply_files(self.services.documents, &plan.files, true)?;
-            let previous_history = std::mem::take(&mut self.session.edit_history);
-            let reload = Document::open(&plan.origin)
-                .and_then(|doc| self.install_document(doc, Some(index)));
-            self.session.edit_history = previous_history;
-            if let Err(error) = reload {
-                super::apply_files(self.services.documents, &plan.files, false).context("Rename rollback failed")?;
-                return Err(error);
-            }
-            self.session.edit_history
-                .record(crate::gpui_editor::history::EditTransaction {
-                    explorer: None,
-                    graph_before: Some(before),
-                    graph_after: Some(self.session.graph.clone()),
-                    files: plan.files,
-                    label: format!("Rename to {}", plan.name),
-                });
+            let opened = self
+                .session
+                .apply_symbol_rename(self.services.documents, plan)?;
+            self.show_installed_document(opened);
             if let Some((selection, name)) = restore {
                 self.restore_renamed_selection(selection.target, &name, cx)?;
             }
@@ -583,28 +576,4 @@ impl Editor {
         self.report(result);
         true
     }
-}
-
-fn module_owner(
-    project: &crate::project::CargoProject,
-    dir: &std::path::Path,
-    target: Option<(usize, usize)>,
-) -> Result<PathBuf> {
-    let selected = target.and_then(|(p, t)| project.packages.get(p)?.targets.get(t));
-    for t in selected
-        .into_iter()
-        .chain(project.packages.iter().flat_map(|p| &p.targets))
-    {
-        if let Ok(path) = t.src_path.canonicalize()
-            && path.parent() == Some(dir)
-        {
-            return Ok(path);
-        }
-    }
-    let root = project.workspace_root.canonicalize()?;
-    [dir.join("mod.rs"), dir.with_extension("rs")]
-        .into_iter()
-        .filter_map(|p| p.canonicalize().ok())
-        .find(|p| p.starts_with(&root) && p.is_file())
-        .context("This folder has no parent Rust module")
 }

@@ -98,7 +98,7 @@ mod tests {
         crate::project::write_project(source, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, source, 1)?;
         let mut spans = NodeSpans::default();
         let mut targets = BTreeMap::new();
@@ -162,14 +162,14 @@ fn main() {
         crate::project::write_project(source, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, source, 1)?;
         let mut spans = NodeSpans::default();
         let mut targets = Targets::new();
         let cases = [
             ("standard", Some(pin_palette::STRING)),
             ("fake", None),
-            ("vector", Some(pin_palette::INT64)),
+            ("vector", Some(pin_palette::INTEGER)),
             ("alternative", None),
             ("packed", Some(pin_palette::STRING)),
             ("array", Some(pin_palette::STRING)),
@@ -241,7 +241,7 @@ fn main() {
         let document = super::super::document::Document::open(&path)?;
         let saved = std::fs::read_to_string(&path)?;
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, &saved, 1)?;
         for (name, count) in [("main", 2), ("custom::inner", 0)] {
             let index = document
@@ -324,7 +324,7 @@ fn main() {
         let targets = candidates(&graph);
         assert!(targets.contains_key(&node));
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, &source, 1)?;
         let types = resolve(&snapshot, &path, &source, &spans, &targets)?;
         let pin = Pin { node, slot: 0 };
@@ -375,7 +375,7 @@ fn demo<T>(outer: Result<T>, inner: Result<bool>, optional: &Maybe<u32>) {
         let (source, spans) = doc.live_snapshot(function, &graph)?;
         let targets = candidates(&graph);
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, &source, 1)?;
         let types = resolve(&snapshot, &path, &source, &spans, &targets)?;
         let mut older = NodeSpans::default();
@@ -719,7 +719,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
         let (source, spans) = doc.live_snapshot(function, &graph)?;
         let targets = candidates(&graph);
         let mut analyzer =
-            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+            super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
         let snapshot = analyzer.snapshot(&path, &source, 1)?;
         let types = resolve(&snapshot, &path, &source, &spans, &targets)?;
         // Old sidecars from source import mapped the iterable but not the For itself.

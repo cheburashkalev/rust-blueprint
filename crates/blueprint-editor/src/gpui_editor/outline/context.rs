@@ -65,7 +65,7 @@ impl Editor {
     fn context_menu(&self, target: ContextTarget, cx: &mut Context<Self>) -> Div {
         let mut actions: Vec<(String, ContextAction)> = Vec::new();
         match target.clone() {
-            ContextTarget::Function(index) if self.session.is_active_entrypoint(index) => {
+            ContextTarget::Function(index) if self.session.is_active_entrypoint(self.services.documents, index) => {
                 actions.extend([
                     ("Open graph".into(), ContextAction::Open),
                     ("Find references".into(), ContextAction::FindReferences),
@@ -251,7 +251,7 @@ impl Editor {
                 let source = remove_declaration(&doc.source, target)?;
                 self.save_outline_source(source)?;
                 if let Some(path) = reopen {
-                    self.install_document(crate::gpui_editor::document::Document::open(&path)?, None)?;
+                    self.install_document(crate::gpui_editor::document::Document::open_with(self.services.documents, &path)?, None)?;
                 }
                 self.panel.outline = None;
                 self.panel.symbol_name = None;

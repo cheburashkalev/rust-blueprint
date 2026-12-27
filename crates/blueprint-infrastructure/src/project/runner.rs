@@ -21,7 +21,7 @@ use super::{
     diagnostics::CargoMessage,
     hide_console,
     tracing::{BuildId, TraceEvent, TraceEventKind, TraceFunction, TraceMap},
-    write_project,
+    artifacts::write_project,
 };
 use crate::dependencies::CargoSetup;
 use blueprint_application::project::runner::*;
@@ -31,6 +31,10 @@ use blueprint_application::project::runner::*;
 mod interactive_console;
 
 type RunInput = Receiver<Vec<u8>>;
+
+fn trace_path_identity(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
 
 const TRACE_EVENT_BUFFER_LIMIT: usize = 512;
 // A recursive call or another task can update the same binding between stops.
@@ -722,7 +726,7 @@ impl Reporter {
                 manifest_path,
             }) => {
                 let (problem, rendered) =
-                    message.into_problem(source.root, manifest_path.as_deref(), source.generated);
+                    message.into_problem(&crate::storage::Disk, source.root, manifest_path.as_deref(), source.generated);
                 if let Some(problem) = problem {
                     build.has_error |= problem.severity == Severity::Error;
                     self.send(RunEvent::Problem(Box::new(problem)));
@@ -746,7 +750,7 @@ fn execute(
     let dir = tempfile::tempdir()?;
     let traced_code = trace_map
         .as_ref()
-        .map(|trace| super::tracing::instrument_code(code, trace))
+        .map(|trace| super::tracing::instrument_code(code, trace, trace_path_identity))
         .transpose()?;
     write_project(traced_code.as_deref().unwrap_or(code), dir.path(), setup)?;
     let trace_path = trace_map
@@ -4607,7 +4611,7 @@ fn prepare_trace_sources(
     workspace: &Path,
     trace_map: &TraceMap,
 ) -> Result<TemporaryTraceSources> {
-    let tree = super::rust_modules::ModuleTree::read(root, workspace);
+    let tree = super::rust_modules::ModuleTree::read_with(&crate::storage::Disk, root, workspace);
     let mut source_files = tree
         .files()
         .filter_map(|(path, _)| path.canonicalize().ok())
@@ -4696,7 +4700,7 @@ fn prepare_trace_sources(
         }
     }
     let stable_debug_object_types =
-        super::tracing::stable_debug_object_types(&source_texts, trace_map);
+        super::tracing::stable_debug_object_types(&source_texts, trace_map, trace_path_identity);
 
     let manifest_dir = workspace.to_owned();
     let package_prefix = format!("{} (", manifest_dir.join("Cargo.toml").display());
@@ -4737,7 +4741,7 @@ fn prepare_trace_sources(
                 .collect(),
         };
         let references =
-            super::rust_modules::trace_module_references(source, source == root, &manifest_dir)?;
+            super::rust_modules::trace_module_references(&crate::storage::Disk, source, source == root, &manifest_dir)?;
         let path_edits = references
             .into_iter()
             .filter_map(|reference| {
@@ -5744,7 +5748,7 @@ mod trace_tests {
                 working_directory: workspace.path().to_owned(),
             })?;
             command.env("CARGO_NET_OFFLINE", "true");
-            let job = run_cargo(command, project.workspace_root, None, ())?;
+            let job = run_cargo(crate::project::materialize_cargo(&command), project.workspace_root, None, ())?;
             let mut output = String::new();
             let outcome = loop {
                 match job.events.recv_timeout(Duration::from_secs(60))? {
@@ -9177,11 +9181,11 @@ fn main() {
         let staged_main = workspace.path().join("main.rs");
         fs::write(
             &staged_child,
-            super::super::tracing::instrument_code(child_source, &trace_map)?,
+            super::super::tracing::instrument_code(child_source, &trace_map, trace_path_identity)?,
         )?;
         fs::write(
             &staged_main,
-            super::super::tracing::instrument_code(main_source, &trace_map)?,
+            super::super::tracing::instrument_code(main_source, &trace_map, trace_path_identity)?,
         )?;
 
         let child_compile = Command::new("rustc")
@@ -9368,7 +9372,7 @@ fn main() {
             functions: vec![trace_map.functions[2].clone()],
             watches: Vec::new(),
         };
-        let direct_helper = super::super::tracing::instrument_code(helper_source, &helper_map)?;
+        let direct_helper = super::super::tracing::instrument_code(helper_source, &helper_map, trace_path_identity)?;
         assert!(direct_helper.contains("enter_function"), "{direct_helper}");
         let package_prefix = format!("{} (", workspace.path().join("Cargo.toml").display());
         assert!(
@@ -9380,7 +9384,7 @@ fn main() {
             canonical_helper
         );
         assert!(
-            super::super::rust_modules::ModuleTree::read(&root, workspace.path())
+            super::super::rust_modules::ModuleTree::read_with(&crate::storage::Disk, &root, workspace.path())
                 .files()
                 .any(|(path, _)| path == canonical_helper)
         );

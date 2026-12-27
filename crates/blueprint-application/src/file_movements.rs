@@ -1,8 +1,8 @@
 use super::{FileEdit, apply_files, sidecar};
+use crate::ports::{DocumentStore, EntryKind};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -16,7 +16,12 @@ enum Contents {
 
 type Tree = BTreeMap<PathBuf, Contents>;
 
-fn inventory(root: &Path, original: &Path, edits: &[FileEdit]) -> Result<Tree> {
+fn inventory(
+    store: &dyn DocumentStore,
+    root: &Path,
+    original: &Path,
+    edits: &[FileEdit],
+) -> Result<Tree> {
     let mut pending = vec![PathBuf::new()];
     let mut tree = Tree::new();
     while let Some(relative) = pending.pop() {
@@ -25,16 +30,17 @@ fn inventory(root: &Path, original: &Path, edits: &[FileEdit]) -> Result<Tree> {
         } else {
             root.join(&relative)
         };
-        let metadata = fs::symlink_metadata(&path)
+        let kind = store
+            .entry_kind_no_follow(&path)
             .with_context(|| format!("Cannot verify {}", path.display()))?;
         ensure!(
-            metadata.is_dir() || metadata.is_file(),
+            kind != EntryKind::LinkOrSpecial,
             "Cannot move a link or special file: {}",
             path.display()
         );
-        let contents = if metadata.is_dir() {
-            for entry in fs::read_dir(&path)? {
-                pending.push(relative.join(entry?.file_name()));
+        let contents = if kind == EntryKind::Directory {
+            for name in store.directory_entries(&path)? {
+                pending.push(relative.join(name));
             }
             Contents::Directory
         } else {
@@ -51,7 +57,7 @@ fn inventory(root: &Path, original: &Path, edits: &[FileEdit]) -> Result<Tree> {
             if edits.iter().any(|file| file.path == key) {
                 Contents::Edited
             } else {
-                Contents::File(fs::read(&path)?.into())
+                Contents::File(store.read(&path)?.into())
             }
         };
         tree.insert(relative, contents);
@@ -83,25 +89,23 @@ pub struct ExplorerChange {
     pub after: Option<(PathBuf, usize)>,
 }
 
-fn vacant(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
+pub(super) fn vacant(store: &dyn DocumentStore, path: &Path) -> Result<()> {
+    match store.entry_kind_no_follow(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
         Ok(_) => anyhow::bail!("Destination already exists: {}", path.display()),
     }
 }
 
-fn relocate(from: &Path, to: &Path) -> Result<()> {
-    vacant(to)?;
-    fs::rename(from, to)
-        .with_context(|| format!("Cannot move {} to {}", from.display(), to.display()))
-}
-
 impl ExplorerChange {
-    pub(super) fn capture(paths: Vec<(PathBuf, PathBuf)>, edits: &[FileEdit]) -> Result<Self> {
+    pub(super) fn capture(
+        store: &dyn DocumentStore,
+        paths: Vec<(PathBuf, PathBuf)>,
+        edits: &[FileEdit],
+    ) -> Result<Self> {
         let mut moves = Vec::new();
         for (from, to) in paths {
-            let tree = inventory(&from, &from, edits)?;
+            let tree = inventory(store, &from, &from, edits)?;
             moves.push(Movement { from, to, tree });
         }
         Ok(Self {
@@ -115,25 +119,25 @@ impl ExplorerChange {
         self.moves[0].paths(redo)
     }
 
-    pub fn apply(&self, store:&dyn crate::ports::DocumentStore, files: &[FileEdit], redo: bool) -> Result<()> {
+    pub fn apply(&self, store: &dyn DocumentStore, files: &[FileEdit], redo: bool) -> Result<()> {
         for movement in self.moves.iter() {
             let (from, to) = movement.paths(redo);
-            vacant(to)?;
+            vacant(store, to)?;
             ensure!(
-                inventory(from, &movement.from, files)? == movement.tree,
+                inventory(store, from, &movement.from, files)? == movement.tree,
                 "{} changed since the operation was prepared",
                 from.display()
             );
             for path in [from, to] {
                 if path.extension().is_some_and(|ext| ext == "rs") {
                     let layout = sidecar(path);
-                    vacant(&layout.with_extension("json.pending"))?;
+                    vacant(store, &layout.with_extension("json.pending"))?;
                     if !self
                         .moves
                         .iter()
                         .any(|m| m.from == layout || m.to == layout)
                     {
-                        vacant(&layout)?;
+                        vacant(store, &layout)?;
                     }
                 }
             }
@@ -148,18 +152,18 @@ impl ExplorerChange {
                 }
             }
         }
-        apply_files(store,&current, redo)?;
+        apply_files(store, &current, redo)?;
         for (i, movement) in self.moves.iter().enumerate() {
             let (from, to) = movement.paths(redo);
-            if let Err(error) = relocate(from, to) {
+            if let Err(error) = store.move_to_vacant(from, to) {
                 let mut failures = Vec::new();
                 for prior in self.moves[..i].iter().rev() {
                     let (a, b) = prior.paths(!redo);
-                    if let Err(err) = relocate(a, b) {
+                    if let Err(err) = store.move_to_vacant(a, b) {
                         failures.push(err.to_string());
                     }
                 }
-                if let Err(err) = apply_files(store,&current, !redo) {
+                if let Err(err) = apply_files(store, &current, !redo) {
                     failures.push(err.to_string());
                 }
                 ensure!(

@@ -232,7 +232,7 @@ impl Editor {
                     .iter()
                     .position(|f| f.name == key)
                     .context("Missing new function")?;
-                self.install_document(Document::open(&doc.path)?, Some(index))?;
+                self.install_document(Document::open_with(self.services.documents, &doc.path)?, Some(index))?;
                 self.selected = None;
             }
             AddSymbol::Trait => self.select_trait(&key, cx)?,

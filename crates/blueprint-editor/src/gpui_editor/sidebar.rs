@@ -68,23 +68,30 @@ impl FileTree {
         }
     }
 
-    pub fn scan(&mut self, root: &Path, dir: &Path, visited: &mut BTreeSet<PathBuf>) {
+    pub fn scan(
+        &mut self,
+        store: &dyn blueprint_application::ports::DocumentStore,
+        root: &Path,
+        dir: &Path,
+        visited: &mut BTreeSet<PathBuf>,
+    ) {
+        use blueprint_application::ports::EntryKind;
         if !dir.starts_with(root) || !visited.insert(dir.to_owned()) {
             return;
         }
         self.insert(root, dir, true);
-        let Ok(entries) = dir.read_dir() else { return };
-        for entry in entries.flatten() {
-            let Ok(ty) = entry.file_type() else { continue };
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.') || name == "target" || ty.is_symlink() {
+        let Ok(entries) = store.directory_entries(dir) else { return };
+        for name in entries {
+            if name.to_string_lossy().starts_with('.') || name == "target" {
                 continue;
             }
-            let path = entry.path();
-            if ty.is_dir() {
-                self.scan(root, &path, visited);
-            } else if ty.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
-                self.insert(root, &path, false);
+            let path = dir.join(name);
+            match store.entry_kind_no_follow(&path) {
+                Ok(EntryKind::Directory) => self.scan(store, root, &path, visited),
+                Ok(EntryKind::File) if path.extension().is_some_and(|ext| ext == "rs") => {
+                    self.insert(root, &path, false);
+                }
+                _ => {}
             }
         }
     }
@@ -143,7 +150,7 @@ mod tests {
             std::fs::write(src.join(name), "")?;
         }
         let mut tree = FileTree::default();
-        tree.scan(root, &src, &mut BTreeSet::new());
+        tree.scan(blueprint_infrastructure::services().documents, root, &src, &mut BTreeSet::new());
         let closed = BTreeSet::from([src.clone()]);
         let mut rows = Vec::new();
         tree.rows(0, &closed, "health", &mut rows);

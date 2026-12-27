@@ -131,8 +131,8 @@ impl Editor {
             .project
             .as_ref()
             .map(|p| {
-                p.workspace_root
-                    .canonicalize()
+                self.services.documents
+                    .canonicalize(&p.workspace_root)
                     .unwrap_or_else(|_| p.workspace_root.clone())
             })
             .or_else(|| {
@@ -186,7 +186,7 @@ impl Editor {
         }
         let total = paths.len();
         let receiver =
-            (total > 0).then(|| index::build(paths.into_iter().collect(), root, active, version));
+            (total > 0).then(|| index::build(self.services.documents, paths.into_iter().collect(), root, active, version));
         let field = cx.new(|cx| {
             TextInput::new(self.find.last.clone(), cx)
                 .with_placeholder("Find names, calls, pins or notes…")
@@ -226,7 +226,7 @@ impl Editor {
             let here = self.session.document.as_ref().is_some_and(|d| d.identity == *path);
             let change = !here || loc.function.is_some_and(|f| f != self.session.function);
             if change {
-                let current = Document::for_search(path)?;
+                let current = Document::for_search_with(self.services.documents, path)?;
                 ensure!(
                     current.search_stamp() == loc.stamp,
                     "File changed. Refresh search before opening this result."
@@ -235,7 +235,7 @@ impl Editor {
                     self.open_source(path, loc.function)?;
                 } else {
                     ensure!(here && self.leave_document(), "Navigation cancelled");
-                    self.install_document(Document::open(path)?, loc.function)?;
+                    self.install_document(Document::open_with(self.services.documents, path)?, loc.function)?;
                 }
             }
             let doc = self.session.document.as_ref().context("Document closed")?;

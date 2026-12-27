@@ -150,7 +150,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 assert!(!e.session.edit_history.can_undo());
                 e.start_wire(first.to, false, false, true, cursor);
                 assert_eq!(
-                    e.wire_preview(second.to, false)?,
+                    e.wire_preview(second.to, false)?.label,
                     "Replace existing connection"
                 );
                 e.complete_wire(second.to, false);
@@ -238,21 +238,23 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
 
                 assert!(e.add_point(mid));
-                assert_eq!(e.session.graph.route_points(first), &[mid]);
-                e.press_point(first, 0, false);
-                e.move_point([400., 50.]);
+                let snapped = wire_routes::snap_waypoint(mid);
+                assert_eq!(e.session.graph.route_points(first), &[snapped]);
+                e.press_point(first, 0, false, snapped);
+                e.move_point([400., 48.]);
             })?;
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| {
                 let before = e.session.graph.clone();
-                assert_ne!(before.route_points(first), &[[400., 50.]]);
-                e.press_point(first, 0, false);
-                e.move_point([400., 50.]);
+                assert_ne!(before.route_points(first), &[[400., 48.]]);
+                let existing = before.route_points(first)[0];
+                e.press_point(first, 0, false, existing);
+                e.move_point([400., 48.]);
                 e.finish_canvas_drag();
-                assert_eq!(e.session.graph.route_points(first), &[[400., 50.]]);
+                assert_eq!(e.session.graph.route_points(first), &[[400., 48.]]);
                 e.history(false);
                 assert_eq!(e.session.graph, before);
-                e.press_point(first, 0, true);
+                e.press_point(first, 0, true, [0., 0.]);
                 assert!(e.session.graph.route_points(first).is_empty());
                 assert_eq!(e.session.graph.links, before.links);
                 e.history(false);
@@ -270,7 +272,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             assert_eq!(nested.frames.len(), 2);
             assert!(nested.frames[1].contains(nested.frames[0].position, nested.frames[0].size));
             handle.update(cx, |e, _, _| {
-                e.begin_comment(1, [10., 10.], false);
+                e.begin_comment(1, [10., 10.], None);
                 e.move_comment([110., 45.]);
                 e.move_comment([210., 45.]);
                 for id in [NodeId(1), NodeId(3)] {
@@ -291,7 +293,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             key(cx, "escape")?;
             assert_eq!(handle.read(cx)?.session.graph, nested);
             handle.update(cx, |e, _, _| {
-                e.begin_comment(1, [0., 0.], true);
+                e.begin_comment(1, [0., 0.], Some(comments::ResizeHandle::BottomRight));
                 e.move_comment([45., 25.]);
                 e.finish_canvas_drag();
                 assert_eq!(e.session.graph.frames[1].size[0], nested.frames[1].size[0] + 45.);
@@ -316,7 +318,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 assert_eq!(e.session.graph, nested);
                 e.session.graph.frames[1].move_contents = false;
                 e.record_change("Toggle", vec![]);
-                e.begin_comment(1, [0., 0.], false);
+                e.begin_comment(1, [0., 0.], None);
                 e.move_comment([60., 70.]);
                 e.finish_canvas_drag();
                 assert_eq!(e.session.graph.frames[0], nested.frames[0]);

@@ -688,6 +688,17 @@ impl Function {
         builder
             .graph
             .set_function_output(self.settings(source)?.return_type()?)?;
+        // The importer builds all statements first, including unreachable Rust
+        // after a jump. Omit only an unused Then socket, never the source suffix.
+        let continuations: std::collections::BTreeSet<_> = builder.graph.links.iter()
+            .map(|link| link.from.node).collect();
+        for (id, node) in &mut builder.graph.nodes {
+            if matches!(node.kind, crate::graph::Kind::RustAction(crate::graph::RustAction::Break(_)))
+                && !continuations.contains(id)
+            {
+                node.break_terminal = true;
+            }
+        }
         Ok((builder.graph, builder.spans))
     }
 

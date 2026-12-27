@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -8,7 +7,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use syn::{Attribute, Expr, Item, ItemMod, Lit, Visibility, spanned::Spanned};
 
-use crate::rust_nodes::RustFunction;
+use crate::{ports::DocumentStore, rust_nodes::RustFunction};
 mod relocation;
 pub use relocation::{relocated, relocated_modules};
 
@@ -26,18 +25,20 @@ pub struct TraceModuleReference {
 /// Lists unconditional external module declarations and their resolved files,
 /// using the same Rust module path rules as the workspace indexer.
 pub fn trace_module_references(
+    store: &dyn DocumentStore,
     file_path: &Path,
     is_root: bool,
     workspace: &Path,
 ) -> Result<Vec<TraceModuleReference>> {
-    let source = fs::read_to_string(file_path)?;
+    let source = read_utf8(store, file_path)?;
     let file = syn::parse_file(&source)?;
-    let workspace = workspace.canonicalize()?;
+    let workspace = store.canonicalize(workspace)?;
     let directory = file_path.parent().context("Missing module directory")?;
     let offset = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8()
         + file.shebang.as_ref().map_or(0, String::len);
     let mut references = Vec::new();
     collect_trace_module_references(
+        store,
         &file.items,
         (directory, &module_directory(file_path, is_root)),
         &workspace,
@@ -48,6 +49,7 @@ pub fn trace_module_references(
 }
 
 fn collect_trace_module_references(
+    store: &dyn DocumentStore,
     items: &[Item],
     (explicit_dir, default_dir): (&Path, &Path),
     workspace: &Path,
@@ -59,14 +61,21 @@ fn collect_trace_module_references(
         if !unconditional(&item.attrs) {
             continue;
         }
-        let Some((path, _)) = module_location(item, explicit_dir, default_dir) else {
+        let Some((path, _)) = module_location(store, item, explicit_dir, default_dir) else {
             continue;
         };
         if let Some((_, items)) = &item.content {
-            collect_trace_module_references(items, (&path, &path), workspace, offset, references);
+            collect_trace_module_references(
+                store,
+                items,
+                (&path, &path),
+                workspace,
+                offset,
+                references,
+            );
             continue;
         }
-        let Ok(path) = path.canonicalize() else {
+        let Ok(path) = store.canonicalize(&path) else {
             continue;
         };
         if !path.starts_with(workspace) {
@@ -87,6 +96,16 @@ fn collect_trace_module_references(
             source: path,
         });
     }
+}
+
+fn read_utf8(store: &dyn DocumentStore, path: &Path) -> Result<String> {
+    Ok(String::from_utf8(store.read(path)?)?)
+}
+
+struct Scan<'a> {
+    store: &'a dyn DocumentStore,
+    workspace: &'a Path,
+    ancestors: Vec<PathBuf>,
 }
 
 struct ModuleCall {
@@ -111,15 +130,25 @@ impl ModuleTree {
             })
             .map(|call| call.file.as_path())
     }
-    pub fn read(root: &Path, workspace: &Path) -> Self {
+    pub fn read_with(store: &dyn DocumentStore, root: &Path, workspace: &Path) -> Self {
         let mut tree = Self {
             files: Vec::new(),
             calls: Vec::new(),
         };
-        if let Ok(workspace) = workspace.canonicalize() {
-            tree.read_file(root, true, &[], &[], &workspace, &mut Vec::new());
+        if let Ok(workspace) = store.canonicalize(workspace) {
+            let mut scan = Scan {
+                store,
+                workspace: &workspace,
+                ancestors: Vec::new(),
+            };
+            tree.read_file(root, true, &[], &[], &mut scan);
         }
         tree
+    }
+
+    #[cfg(test)]
+    pub fn read(root: &Path, workspace: &Path) -> Self {
+        Self::read_with(&test_disk::DiskView, root, workspace)
     }
 
     pub fn calls_from(&self, file: &Path, inline: &[String]) -> Option<Vec<RustFunction>> {
@@ -140,19 +169,18 @@ impl ModuleTree {
         root: bool,
         module: &[String],
         scope: &[String],
-        workspace: &Path,
-        ancestors: &mut Vec<PathBuf>,
+        scan: &mut Scan<'_>,
     ) {
-        let Ok(path) = path.canonicalize() else {
+        let Ok(path) = scan.store.canonicalize(path) else {
             return;
         };
-        if !path.starts_with(workspace) || ancestors.contains(&path) {
+        if !path.starts_with(scan.workspace) || scan.ancestors.contains(&path) {
             return;
         }
         let Some(directory) = path.parent() else {
             return;
         };
-        let Ok(source) = fs::read_to_string(&path) else {
+        let Ok(source) = read_utf8(scan.store, &path) else {
             return;
         };
         let Ok(file) = syn::parse_file(&source) else {
@@ -160,16 +188,15 @@ impl ModuleTree {
         };
         let nested = module_directory(&path, root);
         self.files.push((path.clone(), module.to_vec()));
-        ancestors.push(path.clone());
+        scan.ancestors.push(path.clone());
         self.items(
             &file.items,
             &path,
             (directory, &nested),
             (module, scope),
-            workspace,
-            ancestors,
+            scan,
         );
-        ancestors.pop();
+        scan.ancestors.pop();
     }
 
     fn items(
@@ -178,8 +205,7 @@ impl ModuleTree {
         file: &Path,
         (explicit_dir, default_dir): (&Path, &Path),
         (module, scope): (&[String], &[String]),
-        workspace: &Path,
-        ancestors: &mut Vec<PathBuf>,
+        scan: &mut Scan<'_>,
     ) {
         for item in items {
             match item {
@@ -189,21 +215,15 @@ impl ModuleTree {
                     };
                     let name = item.ident.to_string();
                     let child: Vec<_> = module.iter().cloned().chain([name.clone()]).collect();
-                    let Some((path, explicit)) = module_location(item, explicit_dir, default_dir)
+                    let Some((path, explicit)) =
+                        module_location(scan.store, item, explicit_dir, default_dir)
                     else {
                         continue;
                     };
                     if let Some((_, items)) = &item.content {
-                        self.items(
-                            items,
-                            file,
-                            (&path, &path),
-                            (&child, &scope),
-                            workspace,
-                            ancestors,
-                        );
+                        self.items(items, file, (&path, &path), (&child, &scope), scan);
                     } else {
-                        self.read_file(&path, explicit, &child, &scope, workspace, ancestors);
+                        self.read_file(&path, explicit, &child, &scope, scan);
                     }
                 }
                 Item::Fn(item) if unconditional(&item.attrs) => {
@@ -230,7 +250,12 @@ impl ModuleTree {
     }
 }
 
-fn module_location(item: &ItemMod, explicit: &Path, default: &Path) -> Option<(PathBuf, bool)> {
+fn module_location(
+    store: &dyn DocumentStore,
+    item: &ItemMod,
+    explicit: &Path,
+    default: &Path,
+) -> Option<(PathBuf, bool)> {
     if let Some(path) = path_attribute(&item.attrs) {
         return Some((explicit.join(path), true));
     }
@@ -239,11 +264,12 @@ fn module_location(item: &ItemMod, explicit: &Path, default: &Path) -> Option<(P
     if item.content.is_some() {
         Some((default.join(name), false))
     } else {
-        default_module_file(default, name).map(|path| (path, false))
+        default_module_file(store, default, name).map(|path| (path, false))
     }
 }
 
 fn outline_modules(
+    store: &dyn DocumentStore,
     items: &[Item],
     explicit: &Path,
     default: &Path,
@@ -259,25 +285,26 @@ fn outline_modules(
         {
             continue;
         }
-        let Some((path, explicit)) = module_location(item, explicit, default) else {
+        let Some((path, explicit)) = module_location(store, item, explicit, default) else {
             continue;
         };
         if let Some((_, items)) = &item.content {
-            outline_modules(items, &path, &path, visit);
-        } else if let Ok(path) = path.canonicalize() {
+            outline_modules(store, items, &path, &path, visit);
+        } else if let Ok(path) = store.canonicalize(&path) {
             visit(item, path, explicit);
         }
     }
 }
 
 pub fn module_owners<'a>(
+    store: &dyn DocumentStore,
     roots: impl Iterator<Item = &'a Path>,
     workspace: &Path,
     removed: &impl Fn(&Path) -> bool,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<bool>>> {
-    let workspace = workspace.canonicalize()?;
+    let workspace = store.canonicalize(workspace)?;
     let mut pending: Vec<_> = roots
-        .filter_map(|root| root.canonicalize().ok().map(|path| (path, true)))
+        .filter_map(|root| store.canonicalize(root).ok().map(|path| (path, true)))
         .collect();
     let mut visited = BTreeMap::<_, BTreeSet<_>>::new();
     let mut owners = BTreeSet::new();
@@ -291,13 +318,14 @@ pub fn module_owners<'a>(
         let Some(directory) = path.parent() else {
             continue;
         };
-        let Ok(source) = fs::read_to_string(&path) else {
+        let Ok(source) = read_utf8(store, &path) else {
             continue;
         };
         let Ok(file) = syn::parse_file(&source) else {
             continue;
         };
         outline_modules(
+            store,
             &file.items,
             directory,
             &module_directory(&path, root),
@@ -315,6 +343,7 @@ pub fn module_owners<'a>(
 }
 
 pub fn without_module_declarations(
+    store: &dyn DocumentStore,
     owner: &Path,
     roots: &BTreeSet<bool>,
     removed: &impl Fn(&Path) -> bool,
@@ -328,6 +357,7 @@ pub fn without_module_declarations(
     let mut other_targets = BTreeSet::new();
     for &root in roots {
         outline_modules(
+            store,
             &file.items,
             directory,
             &module_directory(owner, root),
@@ -430,10 +460,10 @@ fn module_directory(path: &Path, root: bool) -> PathBuf {
     }
 }
 
-fn default_module_file(directory: &Path, name: &str) -> Option<PathBuf> {
+fn default_module_file(store: &dyn DocumentStore, directory: &Path, name: &str) -> Option<PathBuf> {
     let flat = directory.join(format!("{name}.rs"));
     let nested = directory.join(name).join("mod.rs");
-    match (flat.is_file(), nested.is_file()) {
+    match (store.is_file(&flat), store.is_file(&nested)) {
         (true, false) => Some(flat),
         (false, true) => Some(nested),
         _ => None,
@@ -454,6 +484,7 @@ pub fn module_name(path: &Path) -> Result<syn::Ident> {
 }
 
 pub fn declaration(
+    store: &dyn DocumentStore,
     parent: &Path,
     root: bool,
     child: &Path,
@@ -472,18 +503,21 @@ pub fn declaration(
         {
             let current = path_attribute(&item.attrs)
                 .map(|path| directory.join(path))
-                .or_else(|| default_module_file(&nested, disk_name));
+                .or_else(|| default_module_file(store, &nested, disk_name));
             ensure!(
                 item.content.is_none()
                     && unconditional(&item.attrs)
-                    && current.and_then(|path| path.canonicalize().ok()).as_deref() == Some(child),
+                    && current
+                        .and_then(|path| store.canonicalize(&path).ok())
+                        .as_deref()
+                        == Some(child),
                 "The parent already declares a module named {name}"
             );
             return Ok(None);
         }
     }
     ensure!(
-        !reaches_file(child, parent),
+        !reaches_file(store, child, parent),
         "This connection would create a module cycle"
     );
     let newline = if source.contains("\r\n") {
@@ -495,7 +529,8 @@ pub fn declaration(
     let folder = nested.join(disk_name).join("mod.rs");
     // A file loaded with #[path] can own a different default module directory.
     let conventional = (root || parent.file_name().is_some_and(|name| name == "mod.rs"))
-        && ((child == flat && !folder.is_file()) || (child == folder && !flat.is_file()));
+        && ((child == flat && !store.is_file(&folder))
+            || (child == folder && !store.is_file(&flat)));
     let attribute = if conventional {
         String::new()
     } else {
@@ -519,10 +554,10 @@ pub fn relative_file(directory: &Path, child: &Path) -> Result<String> {
     Ok(format!("{}{child}", "../".repeat(parents)).replace('\\', "/"))
 }
 
-fn reaches_file(child: &Path, parent: &Path) -> bool {
+fn reaches_file(store: &dyn DocumentStore, child: &Path, parent: &Path) -> bool {
     let Some(workspace) = child
         .ancestors()
-        .find(|directory| directory.join("Cargo.toml").is_file())
+        .find(|directory| store.is_file(&directory.join("Cargo.toml")))
         .or_else(|| child.parent())
     else {
         return false;
@@ -532,7 +567,46 @@ fn reaches_file(child: &Path, parent: &Path) -> bool {
             files: Vec::new(),
             calls: Vec::new(),
         };
-        tree.read_file(child, root, &[], &[], workspace, &mut Vec::new());
+        let mut scan = Scan {
+            store,
+            workspace,
+            ancestors: Vec::new(),
+        };
+        tree.read_file(child, root, &[], &[], &mut scan);
         tree.files.iter().any(|(path, _)| path == parent)
     })
+}
+
+#[cfg(test)]
+mod test_disk {
+    use super::*;
+    use crate::{
+        history::FileEdit,
+        ports::{SaveDocument, ValidateRecovery},
+    };
+    pub(super) struct DiskView;
+
+    impl DocumentStore for DiskView {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            std::fs::read(path)
+        }
+        fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
+            std::fs::canonicalize(path)
+        }
+        fn is_file(&self, path: &Path) -> bool {
+            path.is_file()
+        }
+        fn save_document(&self, _: SaveDocument<'_>) -> Result<()> {
+            anyhow::bail!("read-only fixture")
+        }
+        fn recover_document(&self, _: &Path, _: ValidateRecovery) -> Result<()> {
+            anyhow::bail!("read-only fixture")
+        }
+        fn check(&self, _: &FileEdit, _: bool) -> Result<()> {
+            anyhow::bail!("read-only fixture")
+        }
+        fn write(&self, _: &FileEdit, _: bool) -> Result<()> {
+            anyhow::bail!("read-only fixture")
+        }
+    }
 }

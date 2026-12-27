@@ -98,7 +98,9 @@ impl Editor {
             return;
         };
         let modifying = edit.is_some();
-        match cargo_dependencies::manage_dependencies(manifest, edit, self.services.command_output, ()) {
+        match cargo_dependencies::manage_dependencies(
+            manifest, edit, self.services.command_output, self.services.manifests, self.services.load_library_docs, (),
+        ) {
             Ok(job) => {
                 if modifying {
                     self.invalidate_checks();

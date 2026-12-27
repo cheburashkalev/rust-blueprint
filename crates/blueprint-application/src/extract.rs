@@ -1,15 +1,21 @@
 //! Ask rust-analyzer for the transformation. Verify the changed scope and
 //! signatures before presenting any edits to the user.
 use crate::{
-    Document, files,
+    Document, NodeSpans, files,
     graph::{Graph, NodeId},
+    ports::DocumentStore,
+    session::EditorSession,
 };
 use crate::{analyzer::Snapshot, graph::Signal, project::reverse::Functions};
 use anyhow::{Context as _, Result};
 use anyhow::{bail, ensure};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::mpsc,
+};
 use syn::{spanned::Spanned, visit::Visit};
 
 pub struct Input {
@@ -36,6 +42,7 @@ fn is_flow(g: &Graph, id: NodeId) -> bool {
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn selection(
     doc: &Document,
     index: usize,
@@ -44,6 +51,16 @@ pub fn selection(
     name: &str,
 ) -> Result<Input> {
     doc.check_snapshot()?;
+    selection_from_snapshot(doc, index, g, ids, name)
+}
+
+fn selection_from_snapshot(
+    doc: &Document,
+    index: usize,
+    g: &Graph,
+    ids: &BTreeSet<NodeId>,
+    name: &str,
+) -> Result<Input> {
     ensure!(
         !ids.is_empty(),
         "Select an expression or consecutive statements"
@@ -182,7 +199,7 @@ fn position(text: &str, offset: usize) -> Value {
     json!({"line":line,"character":character})
 }
 
-pub fn request(snapshot: &Snapshot, input: Input) -> Result<Plan> {
+pub fn request(store: &dyn DocumentStore, snapshot: &Snapshot, input: Input) -> Result<Plan> {
     let range = json!({"start":position(&input.source,input.range.start),"end":position(&input.source,input.range.end)});
     let actions = snapshot.request(
         &input.path,
@@ -203,13 +220,60 @@ pub fn request(snapshot: &Snapshot, input: Input) -> Result<Plan> {
     let uri = change["textDocument"]["uri"]
         .as_str()
         .context("No source URI")?;
-    let path = reqwest::Url::parse(uri)?
-        .to_file_path()
-        .map_err(|_| anyhow::anyhow!("Invalid source path"))?
-        .canonicalize()?;
-    ensure!(path == input.path, "Unexpected destination file");
+    verify_destination(uri, &input.path, |path| store.canonicalize(path))?;
     let candidate = files::apply_text_edits(&input.source, change["edits"].clone())?;
     verify(input, candidate)
+}
+
+fn verify_destination(
+    uri: &str,
+    expected: &std::path::Path,
+    canonicalize: impl FnOnce(&std::path::Path) -> std::io::Result<PathBuf>,
+) -> Result<()> {
+    let path = reqwest::Url::parse(uri)?
+        .to_file_path()
+        .map_err(|_| anyhow::anyhow!("Invalid source path"))?;
+    ensure!(
+        canonicalize(&path)? == expected,
+        "Unexpected destination file"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn extraction_checks_canonical_local_uri_and_rejects_other_files() -> Result<()> {
+    use std::path::Path;
+    let alias = Path::new(if cfg!(windows) {
+        "C:/Alias/Some Source.rs"
+    } else {
+        "/Alias/Some Source.rs"
+    });
+    let expected = Path::new(if cfg!(windows) {
+        "C:/physical/src/main.rs"
+    } else {
+        "/physical/src/main.rs"
+    });
+    let uri = reqwest::Url::from_file_path(alias).map_err(|_| anyhow::anyhow!("fixture URI"))?;
+    assert!(uri.as_str().contains("%20"));
+    verify_destination(uri.as_str(), expected, |path| {
+        assert_eq!(path, alias);
+        Ok(expected.to_owned())
+    })?;
+    assert!(verify_destination(uri.as_str(), expected, |path| Ok(path.to_owned())).is_err());
+    assert!(
+        verify_destination(uri.as_str(), expected, |_| Err(
+            std::io::ErrorKind::NotFound.into()
+        ))
+        .is_err()
+    );
+    assert!(
+        verify_destination("https://example.org/main.rs", expected, |_| panic!(
+            "not a local URI"
+        ))
+        .is_err()
+    );
+    Ok(())
 }
 
 pub fn verify(input: Input, candidate: String) -> Result<Plan> {
@@ -395,4 +459,183 @@ pub fn verify(input: Input, candidate: String) -> Result<Plan> {
         risks,
         call_at,
     })
+}
+
+pub struct Applied {
+    pub call: Option<NodeId>,
+    pub source_changed: bool,
+}
+
+impl EditorSession {
+    pub fn request_extraction(
+        &mut self,
+        store: &'static dyn DocumentStore,
+        nodes: &BTreeSet<NodeId>,
+        name: &str,
+    ) -> Result<mpsc::Receiver<Result<Plan>>> {
+        ensure!(self.job.is_none(), "Stop Cargo before refactoring");
+        let doc = self.document.as_ref().context("Open a Rust document")?;
+        doc.check_snapshot_with(store)?;
+        let input = selection_from_snapshot(doc, self.function, &self.graph, nodes, name)?;
+        let layout_warning = !self.graph.notes.is_empty()
+            || !self.graph.folds.is_empty()
+            || !self.graph.routes.is_empty()
+            || !self.graph.bookmarks.is_empty();
+        let snapshot = self
+            .analyzer
+            .snapshot(&doc.path, &input.source, doc.revision().value())?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("extract-function".into())
+            .spawn(move || {
+                let result = request(store, &snapshot, input).map(|mut plan| {
+                    if layout_warning {
+                        plan.risks.push("New helper uses a fresh layout. Notes, groups, bookmarks and bends on replaced nodes may be lost. Undo restores them.".into());
+                    }
+                    plan
+                });
+                let _ = tx.send(result);
+            })?;
+        Ok(rx)
+    }
+
+    /// Commit the caller replacement and its persisted layout as one undo step.
+    pub fn apply_extraction(
+        &mut self,
+        store: &dyn DocumentStore,
+        plan: &Plan,
+        pan: [f32; 2],
+        zoom: f32,
+    ) -> Result<Applied> {
+        ensure!(self.job.is_none(), "Stop Cargo before refactoring");
+        let doc = self.document.as_mut().context("File closed")?;
+        if let Some(reason) = doc.read_only_reason() {
+            bail!("Read only. {reason}");
+        }
+        doc.check_snapshot_with(store)?;
+        ensure!(
+            doc.identity == plan.input.path
+                && self.function == plan.input.function
+                && doc.preview(self.function, &self.graph)? == plan.input.source,
+            "The caller changed. Preview again."
+        );
+        let parsed = Functions::parse(&plan.updated)?;
+        let caller = parsed.items.get(self.function).context("Caller missing")?;
+        let (mut graph, spans) = caller.graph_with_spans(&plan.updated)?;
+        let base = caller.body_range().context("Caller has no body")?.start;
+        let mut absolute = spans.clone();
+        absolute.shift(base);
+        let call = absolute.node_at(plan.call_at);
+        let prior = doc.source_spans(self.function, &self.graph)?;
+        preserve_layout(&self.graph, &prior, &mut graph, &absolute, plan, call);
+        graph.validate_saved()?;
+        let before = doc.snapshot();
+        doc.save_rendered_with(
+            store,
+            self.function,
+            &graph,
+            (pan, zoom, call),
+            (plan.updated.clone(), spans),
+        )?;
+        let files = doc.edits_since(before)?;
+        let _ = self
+            .analyzer
+            .sync(&doc.path, &doc.source, doc.revision().value());
+        self.graph = graph.clone();
+        self.baseline = graph;
+        let source_changed = self.checkpoint("Extract function", files)?;
+        self.checks.local_error = self.graph.validate().err().map(|error| error.to_string());
+        Ok(Applied {
+            call,
+            source_changed,
+        })
+    }
+}
+
+// Unchanged fragments keep their layout by source position. Matching only
+// text would swap identical literals or references after the selection.
+fn preserve_layout(
+    old: &Graph,
+    old_spans: &NodeSpans,
+    new: &mut Graph,
+    new_spans: &NodeSpans,
+    p: &Plan,
+    call: Option<NodeId>,
+) {
+    let range = &p.input.range;
+    let delta = p.replacement.len() as isize - range.len() as isize;
+    let positions: BTreeMap<_, _> = new_spans
+        .entries()
+        .map(|(r, id)| ((r.start, r.end), id))
+        .collect();
+    let mut remap = BTreeMap::from([(NodeId(0), NodeId(0))]);
+    let mut taken = BTreeSet::from([NodeId(0)]);
+    let mut anchor = None;
+    for (r, id) in old_spans.entries() {
+        if id == NodeId(0) {
+            continue;
+        }
+        if range.start <= r.start && r.end <= range.end {
+            if let Some(n) = old.nodes.get(&id) {
+                anchor.get_or_insert(n.position);
+            }
+            continue;
+        }
+        let start = if r.start >= range.end {
+            r.start.saturating_add_signed(delta)
+        } else {
+            r.start
+        };
+        let end = if r.end >= range.end {
+            r.end.saturating_add_signed(delta)
+        } else {
+            r.end
+        };
+        if let Some(&next) = positions.get(&(start, end))
+            && !remap.contains_key(&id)
+            && taken.insert(next)
+        {
+            remap.insert(id, next);
+        }
+    }
+    for (&id, &next) in &remap {
+        if let (Some(a), Some(b)) = (old.nodes.get(&id), new.nodes.get_mut(&next)) {
+            b.position = a.position;
+            if let Some(note) = old.notes.get(&id) {
+                new.notes.insert(next, note.clone());
+            }
+        }
+    }
+    if let Some(id) = call
+        && let Some(pos) = anchor
+        && let Some(node) = new.nodes.get_mut(&id)
+    {
+        node.position = pos;
+    }
+    new.frames = old.frames.clone();
+    new.bookmarks = old.bookmarks.clone();
+    for b in &mut new.bookmarks {
+        b.node = b.node.and_then(|id| remap.get(&id).copied());
+    }
+    for fold in &old.folds {
+        let mut f = fold.clone();
+        f.members = fold
+            .members
+            .iter()
+            .filter_map(|id| remap.get(id).copied())
+            .collect();
+        if f.members.len() == fold.members.len() {
+            new.folds.push(f);
+        }
+    }
+    for route in &old.routes {
+        let mut r = route.clone();
+        if let (Some(&a), Some(&b)) = (remap.get(&r.link.from.node), remap.get(&r.link.to.node)) {
+            r.link.from.node = a;
+            r.link.to.node = b;
+            if new.links.contains(&r.link) {
+                new.routes.push(r);
+            }
+        }
+    }
 }

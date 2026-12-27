@@ -1,90 +1,109 @@
-use std::{collections::BTreeMap,fs,path::Path};
 use anyhow::{Context, Result};
-use blueprint_domain::rust_nodes::{Documentation,RustFunction,standard::StandardLibrary};
-pub fn load_from(root: &Path, crate_name: &str, docs_base: &str) -> Result<StandardLibrary> {
-    let mut functions = Vec::new();
-    let mut types = BTreeMap::new();
-    let mut pending = vec![root.to_owned()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else if let Some((kind, name)) = item_name(&path) {
-                let html = fs::read_to_string(&path)?;
-                let module = path
-                    .parent()
-                    .context("Missing rustdoc module")?
-                    .strip_prefix(root)?;
-                let qualified = if kind == "primitive" {
-                    name.to_owned()
-                } else {
-                    [crate_name]
-                        .into_iter()
-                        .chain(module.iter().filter_map(|part| part.to_str()))
-                        .chain([name])
-                        .collect::<Vec<_>>()
-                        .join("::")
-                };
-                let relative = path.strip_prefix(root)?;
-                let url = format!(
-                    "{docs_base}/{}",
-                    relative.to_string_lossy().replace('\\', "/")
-                );
-                if kind == "fn" {
-                    if let Some((body, meta)) = html
-                        .split_once("<pre class=\"rust item-decl\"><code>")
-                        .and_then(|(_, rest)| rest.split_once("</code></pre>"))
-                        && !meta
-                            .split("<details")
-                            .next()
-                            .unwrap_or_default()
-                            .contains("class=\"stab unstable\"")
-                        && let Some(mut node) = parse(qualified, body)
-                    {
-                        node.docs.summary = summary(meta);
-                        node.docs.url = Some(url);
-                        functions.push(node);
-                    }
-                } else {
-                    if let Some((_, body)) = html.split_once("<main") {
-                        let signature = body
-                            .split_once("<pre class=\"rust item-decl\"><code>")
-                            .and_then(|(_, rest)| rest.split_once("</code></pre>"))
-                            .map_or_else(|| qualified.clone(), |(code, _)| plain_text(code));
-                        types.insert(
-                            qualified.clone(),
-                            Documentation {
-                                signature,
-                                summary: summary(body),
-                                url: Some(url.clone()),
-                            },
-                        );
-                    }
-                    if matches!(kind, "struct" | "enum")
-                        || (kind == "primitive"
-                            && !matches!(
-                                name,
-                                "array"
-                                    | "slice"
-                                    | "tuple"
-                                    | "unit"
-                                    | "pointer"
-                                    | "fn"
-                                    | "reference"
-                                    | "never"
-                            ))
-                    {
-                        functions.extend(methods(&qualified, &html, &url));
-                    }
-                }
-            }
+use blueprint_domain::rust_nodes::{Documentation, RustFunction, standard::StandardLibrary};
+use std::{collections::BTreeMap, path::Path};
+
+/// Builds a library from rustdoc items supplied by a platform adapter.
+pub struct IndexBuilder<'a> {
+    crate_name: &'a str,
+    docs_base: &'a str,
+    functions: Vec<RustFunction>,
+    types: BTreeMap<String, Documentation>,
+}
+
+impl<'a> IndexBuilder<'a> {
+    pub fn new(crate_name: &'a str, docs_base: &'a str) -> Self {
+        Self {
+            crate_name,
+            docs_base,
+            functions: Vec::new(),
+            types: BTreeMap::new(),
         }
     }
-    functions.sort_by(|a, b| a.path.cmp(&b.path));
-    functions.dedup_by(|a, b| a.path == b.path);
-    Ok(StandardLibrary { functions, types })
+
+    /// The adapter reads only recognized rustdoc item files.
+    pub fn push(
+        &mut self,
+        relative: &Path,
+        read_html: impl FnOnce() -> Result<String>,
+    ) -> Result<()> {
+        let Some((kind, name)) = item_name(relative) else {
+            return Ok(());
+        };
+        let html = read_html()?;
+        let module = relative.parent().context("Missing rustdoc module")?;
+        let qualified = if kind == "primitive" {
+            name.to_owned()
+        } else {
+            [self.crate_name]
+                .into_iter()
+                .chain(module.iter().filter_map(|part| part.to_str()))
+                .chain([name])
+                .collect::<Vec<_>>()
+                .join("::")
+        };
+        let url = format!(
+            "{}/{}",
+            self.docs_base,
+            relative.to_string_lossy().replace('\\', "/")
+        );
+        if kind == "fn" {
+            if let Some((body, meta)) = html
+                .split_once("<pre class=\"rust item-decl\"><code>")
+                .and_then(|(_, rest)| rest.split_once("</code></pre>"))
+                && !meta
+                    .split("<details")
+                    .next()
+                    .unwrap_or_default()
+                    .contains("class=\"stab unstable\"")
+                && let Some(mut node) = parse(qualified, body)
+            {
+                node.docs.summary = summary(meta);
+                node.docs.url = Some(url);
+                self.functions.push(node);
+            }
+        } else {
+            if let Some((_, body)) = html.split_once("<main") {
+                let signature = body
+                    .split_once("<pre class=\"rust item-decl\"><code>")
+                    .and_then(|(_, rest)| rest.split_once("</code></pre>"))
+                    .map_or_else(|| qualified.clone(), |(code, _)| plain_text(code));
+                self.types.insert(
+                    qualified.clone(),
+                    Documentation {
+                        signature,
+                        summary: summary(body),
+                        url: Some(url.clone()),
+                    },
+                );
+            }
+            if matches!(kind, "struct" | "enum")
+                || (kind == "primitive"
+                    && !matches!(
+                        name,
+                        "array"
+                            | "slice"
+                            | "tuple"
+                            | "unit"
+                            | "pointer"
+                            | "fn"
+                            | "reference"
+                            | "never"
+                    ))
+            {
+                self.functions.extend(methods(&qualified, &html, &url));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> StandardLibrary {
+        self.functions.sort_by(|a, b| a.path.cmp(&b.path));
+        self.functions.dedup_by(|a, b| a.path == b.path);
+        StandardLibrary {
+            functions: self.functions,
+            types: self.types,
+        }
+    }
 }
 
 fn item_name(path: &Path) -> Option<(&str, &str)> {
@@ -175,4 +194,32 @@ fn summary(html: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_a_library_from_relative_items_without_filesystem_io() -> Result<()> {
+        let mut index = IndexBuilder::new("alias", "https://example.invalid/docs");
+        index.push(Path::new("index.html"), || anyhow::bail!("not a Rust item"))?;
+        let item = Path::new("nested").join("fn.answer.html");
+        for _ in 0..2 {
+            index.push(&item, || {
+                Ok(String::from(
+                    r#"<pre class="rust item-decl"><code>pub fn answer() -> i64</code></pre>"#,
+                ))
+            })?;
+        }
+        let library = index.finish();
+        assert_eq!(library.functions.len(), 1);
+        let function = &library.functions[0];
+        assert_eq!(function.path, "alias::nested::answer");
+        assert_eq!(
+            function.docs.url.as_deref(),
+            Some("https://example.invalid/docs/nested/fn.answer.html"),
+        );
+        Ok(())
+    }
 }

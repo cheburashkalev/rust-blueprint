@@ -1,27 +1,19 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::{Command, Output},
-    sync::mpsc::{self, Receiver},
-    thread,
 };
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use super::{cargo_command, write_project};
-use crate::{
-    dependencies::{CargoSetup, Lockfile},
-    rust_nodes::standard::StandardLibrary,
-};
+use super::{CargoInvocation, CargoOutput, cargo_command};
+use crate::rust_nodes::standard::StandardLibrary;
 
 pub type LibraryIndex = BTreeMap<String, StandardLibrary>;
 
-pub struct LibraryBuild {
-    pub setup: CargoSetup,
-    pub index: LibraryIndex,
-    pub documentation_errors: Vec<String>,
-}
+/// Reads generated documentation; locating and walking files are host operations.
+pub type LoadLibraryDocs =
+    fn(target: &Path, crate_name: &str, alias: &str, docs_base: &str) -> Result<StandardLibrary>;
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -31,14 +23,12 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct Resolution {
-    root: Option<String>,
     nodes: Vec<ResolvedPackage>,
 }
 
 #[derive(Deserialize)]
 struct ResolvedPackage {
     id: String,
-    dependencies: Vec<String>,
     #[serde(default)]
     deps: Vec<DependencyEdge>,
 }
@@ -64,114 +54,23 @@ struct Target {
     kind: Vec<String>,
 }
 
-pub fn index_dependencies(
-    execute: crate::ports::CommandOutput,
-    setup: CargoSetup,
-    context: impl super::WakeUi,
-) -> Result<Receiver<Result<LibraryBuild>>> {
-    let (tx, rx) = mpsc::channel();
-    thread::Builder::new()
-        .name("cargo-index".into())
-        .spawn(move || {
-            if tx.send(build_index(execute, setup)).is_ok() {
-                context.request_repaint();
-            }
-        })?;
-    Ok(rx)
-}
-
-fn build_index(
-    execute: crate::ports::CommandOutput,
-    mut setup: CargoSetup,
-) -> Result<LibraryBuild> {
-    let mut index = BTreeMap::new();
-    let mut documentation_errors = Vec::new();
-    if setup.dependencies.is_empty() {
-        setup.cargo_lock = None;
-        return Ok(LibraryBuild {
-            setup,
-            index,
-            documentation_errors,
-        });
-    }
-    let dir = tempfile::tempdir()?;
-    write_project("fn main() {}\n", dir.path(), &setup)?;
-    let metadata = checked(
-        execute,
-        cargo_command(dir.path()).args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--filter-platform",
-            "host-tuple",
-        ]),
-        "Cargo could not resolve dependencies",
-    )?;
-    let metadata: Metadata = serde_json::from_slice(&metadata.stdout)?;
-    let resolved = metadata
-        .resolve
-        .nodes
-        .iter()
-        .find(|node| Some(node.id.as_str()) == metadata.resolve.root.as_deref())
-        .context("Cargo did not identify the generated package")?;
-
-    let mut versions = BTreeMap::new();
-    let mut libraries = Vec::new();
-    for (name, _) in setup.dependencies.iter() {
-        let package = metadata
-            .packages
-            .iter()
-            .find(|package| package.name == name && resolved.dependencies.contains(&package.id))
-            .with_context(|| format!("Cargo did not resolve {name}"))?;
-        let target = package
-            .targets
-            .iter()
-            .find(|target| {
-                target
-                    .kind
-                    .iter()
-                    .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "dylib" | "proc-macro"))
-            })
-            .with_context(|| format!("{name} has no Rust library target"))?;
-        versions.insert(name.to_owned(), package.version.clone());
-        libraries.push((package, target.name.replace('-', "_")));
-    }
-    setup.cargo_lock = Some(Lockfile {
-        content: std::fs::read_to_string(dir.path().join("Cargo.lock"))
-            .context("Cargo did not produce a lockfile")?,
-        versions,
-    });
-    for (package, crate_name) in libraries {
-        match index_package(
-            execute,
-            dir.path(),
-            package,
-            &crate_name,
-            &crate_name,
-            &dir.path().join("target"),
-        ) {
-            Ok(library) => {
-                index.insert(package.name.clone(), library);
-            }
-            Err(error) => documentation_errors.push(format!("{}: {error:#}", package.name)),
-        }
-    }
-    Ok(LibraryBuild {
-        setup,
-        index,
-        documentation_errors,
-    })
-}
-
 pub(super) fn index_workspace_dependencies(
     execute: crate::ports::CommandOutput,
     manifest: &Path,
     project: &super::CargoProject,
+    manifests: &dyn super::cargo_dependencies::ManifestStore,
+    load_docs: LoadLibraryDocs,
 ) -> Result<(LibraryIndex, Vec<String>)> {
     let package = project
         .packages
         .iter()
-        .find(|package| package.manifest_path.canonicalize().ok().as_deref() == Some(manifest))
+        .find(|package| {
+            manifests
+                .canonicalize(&package.manifest_path)
+                .ok()
+                .as_deref()
+                == Some(manifest)
+        })
         .context("The selected Cargo package is no longer in this workspace")?;
     let mut index = LibraryIndex::new();
     let mut issues = Vec::new();
@@ -241,6 +140,7 @@ pub(super) fn index_workspace_dependencies(
             &crate_name,
             &alias,
             &target_directory,
+            load_docs,
         ) {
             Ok(library) => {
                 index.insert(alias, library);
@@ -258,6 +158,7 @@ fn index_package(
     crate_name: &str,
     alias: &str,
     target: &Path,
+    load_docs: LoadLibraryDocs,
 ) -> Result<StandardLibrary> {
     let specification = format!("{}@{}", package.name, package.version);
     checked(
@@ -268,47 +169,32 @@ fn index_package(
             .args(["-p", &specification]),
         "Cargo could not build library documentation",
     )?;
-    let root = docs_directory(target, crate_name)?;
     let url = format!(
         "https://docs.rs/{}/{}/{crate_name}",
         package.name, package.version
     );
-    crate::rustdoc::load_from(&root, alias, &url)
+    load_docs(target, crate_name, alias, &url)
 }
 
 fn checked(
     execute: crate::ports::CommandOutput,
-    command: &mut Command,
+    command: &CargoInvocation,
     message: &str,
-) -> Result<Output> {
+) -> Result<CargoOutput> {
     let output = execute(command).with_context(|| message.to_owned())?;
     ensure!(
-        output.status.success(),
+        output.success,
         "{message}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(output)
 }
 
-fn docs_directory(target: &Path, crate_name: &str) -> Result<std::path::PathBuf> {
-    let primary = target.join("doc").join(crate_name);
-    if primary.join("index.html").is_file() {
-        return Ok(primary);
-    }
-    for entry in std::fs::read_dir(target)? {
-        let candidate = entry?.path().join("doc").join(crate_name);
-        if candidate.join("index.html").is_file() {
-            return Ok(candidate);
-        }
-    }
-    anyhow::bail!("Rustdoc did not generate an index for {crate_name}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        dependencies::Dependency,
+        dependencies::{Dependency, Lockfile},
         graph::Graph,
         project::{export, open, save},
     };
@@ -328,7 +214,7 @@ mod tests {
         let source = "fn main() { println!(\"{}\", semver::Version::new(1, 2, 3)); }";
         let initial_project = export(source, temp.path(), &graph.cargo)?;
         checked(
-            Command::output,
+            CargoInvocation::capture_for_test,
             cargo_command(&initial_project).args(["generate-lockfile", "--offline"]),
             "Could not create test lockfile",
         )?;
@@ -346,7 +232,7 @@ mod tests {
             expected
         );
         let output = checked(
-            Command::output,
+            CargoInvocation::capture_for_test,
             cargo_command(&exported).args([
                 "run",
                 "--offline",

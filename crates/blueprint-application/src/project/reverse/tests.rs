@@ -207,6 +207,7 @@ impl Transform for Counter {
     let source_path = dir.path().join("trait_impl.rs");
     std::fs::write(&source_path, &updated)?;
     let compilation = std::process::Command::new("rustc")
+        .current_dir(dir.path())
         .args(["--edition=2024", "--crate-type=lib"])
         .arg(&source_path)
         .output()?;
@@ -256,6 +257,7 @@ impl Transform for Counter {
     let source_path = dir.path().join("inline_impl.rs");
     std::fs::write(&source_path, inline_updated)?;
     let compilation = std::process::Command::new("rustc")
+        .current_dir(dir.path())
         .args(["--edition=2024", "--crate-type=lib"])
         .arg(&source_path)
         .output()?;

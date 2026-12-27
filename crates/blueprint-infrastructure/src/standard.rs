@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use blueprint_application::rustdoc::load_from;
+use blueprint_application::rustdoc::IndexBuilder;
 use blueprint_domain::rust_nodes::{Documentation, standard::StandardLibrary};
 use std::{
     collections::BTreeMap,
@@ -167,4 +167,44 @@ fn source_traits(root: &Path) -> Result<StandardLibrary> {
         functions: Vec::new(),
         types,
     })
+}
+
+pub(crate) fn workspace_docs(
+    target: &Path,
+    crate_name: &str,
+    alias: &str,
+    docs_base: &str,
+) -> Result<StandardLibrary> {
+    load_from(&docs_directory(target, crate_name)?, alias, docs_base)
+}
+
+fn docs_directory(target: &Path, crate_name: &str) -> Result<std::path::PathBuf> {
+    let primary = target.join("doc").join(crate_name);
+    if primary.join("index.html").is_file() {
+        return Ok(primary);
+    }
+    for entry in std::fs::read_dir(target)? {
+        let candidate = entry?.path().join("doc").join(crate_name);
+        if candidate.join("index.html").is_file() {
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!("Rustdoc did not generate an index for {crate_name}")
+}
+
+fn load_from(root: &Path, crate_name: &str, docs_base: &str) -> Result<StandardLibrary> {
+    let mut index = IndexBuilder::new(crate_name, docs_base);
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+            } else {
+                index.push(path.strip_prefix(root)?, || Ok(fs::read_to_string(&path)?))?;
+            }
+        }
+    }
+    Ok(index.finish())
 }

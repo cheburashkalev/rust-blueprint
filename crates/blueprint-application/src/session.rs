@@ -34,6 +34,7 @@ pub struct EditorSession {
     pub problems: Vec<Problem>,
     pub checks: checks::Checks,
     pub job: Option<RunJob>,
+    pub(crate) execution_origin: Option<crate::execution::ExecutionOrigin>,
     pub trace_map: Option<project::tracing::TraceMap>,
     pub trace_events: std::collections::VecDeque<project::tracing::TraceEvent>,
     pub trace_debug_objects: BTreeMap<u64, String>,
@@ -41,10 +42,13 @@ pub struct EditorSession {
     pub last_node_execution: BTreeMap<(String, NodeId), u128>,
     pub debugger_stopped_nodes: std::collections::BTreeSet<(String, NodeId)>,
     pub debug_snapshot: Option<project::DebugSnapshot>,
+    pub debug_stop_history: std::collections::VecDeque<crate::execution::DebugStopHistoryEntry>,
     pub trace_map_stale: bool,
     pub plugins: Plugins,
     pub analyzer: analyzer::Analyzer,
+    pub test_failures: Vec<crate::test_results::FailedTest>,
     pub active_cargo_configuration: Option<CargoConfiguration>,
+    pub execution_preferences: crate::execution::preferences::ExecutionPreferences,
     pub standard: Option<crate::rust_nodes::standard::StandardLibrary>,
 }
 
@@ -80,6 +84,7 @@ impl EditorSession {
             problems: vec![],
             checks: Default::default(),
             job: None,
+            execution_origin: None,
             trace_map: None,
             trace_events: std::collections::VecDeque::new(),
             trace_debug_objects: BTreeMap::new(),
@@ -87,10 +92,13 @@ impl EditorSession {
             last_node_execution: BTreeMap::new(),
             debugger_stopped_nodes: std::collections::BTreeSet::new(),
             debug_snapshot: None,
+            debug_stop_history: Default::default(),
             trace_map_stale: false,
             plugins,
             analyzer,
+            test_failures: Vec::new(),
             active_cargo_configuration: None,
+            execution_preferences: Default::default(),
             standard: None,
             graph,
         }
@@ -175,7 +183,7 @@ impl EditorSession {
             self.graph = graph;
         }
         let reload_error = if transaction.explorer.is_none() && !transaction.files.is_empty() {
-            self.reload_after_history().err()
+            self.reload_after_history(store).err()
         } else {
             None
         };
@@ -187,11 +195,11 @@ impl EditorSession {
         }))
     }
 
-    fn reload_after_history(&mut self) -> Result<()> {
+    fn reload_after_history(&mut self, store: &dyn crate::ports::DocumentStore) -> Result<()> {
         let Some(document) = &self.document else {
             return Ok(());
         };
-        let fresh = Document::open(&document.path)
+        let fresh = Document::open_with(store, &document.path)
             .with_context(|| format!("Failed to reload {}", document.path.display()))?;
         if let Ok(saved) = fresh.select_graph(self.function) {
             self.baseline = saved;
@@ -233,19 +241,19 @@ impl EditorSession {
         }
     }
 
-    pub fn ensure_json_library(&mut self, execute: crate::ports::CommandOutput) -> Result<()> {
+    pub fn ensure_json_library(&mut self, services: crate::ports::Services) -> Result<()> {
         let (Some(project), Some(doc)) = (&self.project, &self.document) else {
             return Ok(());
         };
         if !self.graph.uses_json_values() {
             return Ok(());
         }
-        let source = doc.path.canonicalize()?;
+        let source = services.documents.canonicalize(&doc.path)?;
         let owner = project
             .packages
             .iter()
             .filter_map(|pkg| {
-                let manifest = pkg.manifest_path.canonicalize().ok()?;
+                let manifest = services.documents.canonicalize(&pkg.manifest_path).ok()?;
                 let directory = manifest.parent()?;
                 source
                     .starts_with(directory)
@@ -254,22 +262,22 @@ impl EditorSession {
             .max_by_key(|(depth, _)| *depth)
             .context("Cannot locate the package for the JSON graph")?
             .1;
-        if project::cargo_dependencies::ensure_json_library(owner)? {
-            self.project = Some(CargoProject::open_with(&owner.manifest_path, execute)?);
+        if project::cargo_dependencies::ensure_json_library(owner, services.manifests)? {
+            self.project = Some(CargoProject::open_with(&owner.manifest_path, services.command_output)?);
         }
         Ok(())
     }
 
     pub fn save(
         &mut self,
-        execute: crate::ports::CommandOutput,
+        services: crate::ports::Services,
         camera: ([f32; 2], f32, Option<NodeId>),
         destination: Option<PathBuf>,
     ) -> Result<bool> {
         if let Some(doc) = &self.document {
-            doc.check_snapshot()?;
+            doc.check_snapshot_with(services.documents)?;
         }
-        self.ensure_json_library(execute)?;
+        self.ensure_json_library(services)?;
         let signature_changed = self.document.as_ref().is_some_and(|doc| {
             doc.pending_http_output(self.function, &self.graph)
                 .is_some()
@@ -282,12 +290,12 @@ impl EditorSession {
                 .is_some_and(|f| f.has_body())
             {
                 let before = doc.snapshot();
-                doc.save_view(self.function, &self.graph, camera)?;
+                doc.save_view_with(services.documents, self.function, &self.graph, camera)?;
                 self.edit_history.attach_save(doc.edits_since(before)?);
             }
         } else {
             let path = destination.context("Save cancelled")?;
-            project::save(&self.graph, &path)?;
+            project::save_using(&self.graph, &path, services.project_artifacts)?;
             self.standalone = Some(path);
         }
         self.baseline = self.graph.clone();

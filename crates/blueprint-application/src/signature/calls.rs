@@ -2,11 +2,10 @@
 //! argument boundaries and distinguishes calls from imports and value uses.
 use crate::analysis::{Query, Reply, resolve};
 use crate::analyzer::Snapshot;
-use crate::history;
+use crate::{history, ports::DocumentStore};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -227,6 +226,7 @@ impl Change {
 
     pub fn review(
         &self,
+        documents: &dyn DocumentStore,
         session: &Snapshot,
         path: &Path,
         source: &str,
@@ -234,7 +234,7 @@ impl Change {
     ) -> Result<Review> {
         let docs = session.snapshot_docs();
         let Reply::References(locations) =
-            resolve(session, path, source, offset, Query::References)?
+            resolve(documents, session, path, source, offset, Query::References)?
         else {
             bail!("Expected references")
         };
@@ -255,7 +255,7 @@ impl Change {
             let text = if target == path {
                 source.to_owned()
             } else {
-                fs::read_to_string(&target)?
+                String::from_utf8(documents.read(&target)?)?
             };
             if let Some(expected) = docs.get(&target) {
                 ensure!(

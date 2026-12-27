@@ -8,71 +8,69 @@ pub(super) struct Insertion {
     pub choices: Vec<(usize, usize)>,
 }
 
-pub(super) fn bend(a: f32, b: f32) -> f32 {
-    ((b - a).abs() * 0.5).max(45.)
-}
+const HIT_PX: f32 = 10.;
 
-fn distance_sq(p: [f32; 2], a: [f32; 2], b: [f32; 2], radius: f32) -> f32 {
-    let offset = bend(a[0], b[0]);
-    if p[1] < a[1].min(b[1]) - radius
-        || p[1] > a[1].max(b[1]) + radius
-        || p[0] < a[0].min(b[0] - offset) - radius
-        || p[0] > b[0].max(a[0] + offset) + radius
-    {
-        return f32::INFINITY;
+pub(super) fn pick_wire(
+    graph: &crate::graph::Graph,
+    view: &folds::View,
+    skip: Option<NodeId>,
+    p: [f32; 2],
+    zoom: f32,
+    include_projections: bool,
+) -> Option<(Link, usize)> {
+    if !zoom.is_finite() || zoom <= 0. {
+        return None;
     }
-    let mut previous = a;
-    let mut best = f32::INFINITY;
-    for i in 1..=32 {
-        let t = i as f32 / 32.;
-        let u = 1. - t;
-        let s = t * t * (3. - 2. * t);
-        let q = [
-            a[0] + (b[0] - a[0]) * s + 3. * u * t * (u - t) * offset,
-            a[1] + (b[1] - a[1]) * s,
-        ];
-        let dx = q[0] - previous[0];
-        let dy = q[1] - previous[1];
-        let x = p[0] - previous[0];
-        let y = p[1] - previous[1];
-        let f = ((x * dx + y * dy) / (dx * dx + dy * dy).max(f32::EPSILON)).clamp(0., 1.);
-        best = best.min((x - f * dx).powi(2) + (y - f * dy).powi(2));
-        previous = q;
-    }
-    best
+    let radius = HIT_PX / zoom;
+    let (wire, segment, _) = graph.links.iter().filter_map(|&wire| {
+        let direct = view.direct(wire);
+        if (!direct && !include_projections) || Some(wire.from.node) == skip || Some(wire.to.node) == skip {
+            return None;
+        }
+        let start = pin_offset(graph.nodes.get(&wire.from.node)?, wire.from.slot, true);
+        let end = pin_offset(graph.nodes.get(&wire.to.node)?, wire.to.slot, false);
+        let (start, end) = view.endpoints(wire, start, end)?;
+        let route = if direct { graph.route_points(wire) } else { &[] };
+        wire_curve::segments(start, route, end)
+            .enumerate()
+            .filter_map(|(index, curve)| {
+                let distance = curve.distance_sq(p, radius);
+                (distance <= radius * radius).then_some((wire, index, distance))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+    }).min_by(|a, b| a.2.total_cmp(&b.2))?;
+    Some((wire, segment))
 }
 
 impl Editor {
     pub(super) fn wire_hit(&self, skip: Option<NodeId>, p: [f32; 2]) -> Option<(Link, usize)> {
-        let view = folds::View::new(&self.session.graph, self.canvas_state.scope);
-        let radius = 10. / self.zoom;
-        let (wire, segment, _) = self.session
-            .graph
-            .links
-            .iter()
-            .filter_map(|&wire| {
-                if !view.direct(wire) || Some(wire.from.node) == skip || Some(wire.to.node) == skip
-                {
-                    return None;
-                }
-                let mut a =
-                    pin_offset(self.session.graph.nodes.get(&wire.from.node)?, wire.from.slot, true);
-                let b = pin_offset(self.session.graph.nodes.get(&wire.to.node)?, wire.to.slot, false);
-                self.session.graph
-                    .route_points(wire)
-                    .iter()
-                    .copied()
-                    .chain([b])
-                    .enumerate()
-                    .filter_map(|(segment, end)| {
-                        let d = distance_sq(p, a, end, radius);
-                        a = end;
-                        (d <= radius * radius).then_some((wire, segment, d))
-                    })
-                    .min_by(|a, b| a.2.total_cmp(&b.2))
-            })
-            .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        Some((wire, segment))
+        let graph = &self.session.graph;
+        let view = folds::View::new(graph, self.canvas_state.scope);
+        pick_wire(graph, &view, skip, p, self.zoom, false)
+    }
+
+    pub(super) fn hovered_wire_at(&self, p: [f32; 2], view: &folds::View) -> Option<Link> {
+        let graph = &self.session.graph;
+        let covers = |(pos, size): ([f32; 2], [f32; 2])| {
+            (0..2).all(|axis| (pos[axis]..=pos[axis] + size[axis]).contains(&p[axis]))
+        };
+        // Wires paint behind cards; don't highlight a hidden part of a wire.
+        if view.covers_card(p) || graph.nodes.iter().any(|(&id, node)| {
+            if !view.visible(id) || !covers((node.position, node_size(node))) {
+                return false;
+            }
+            if !break_display::is_break(node) {
+                return true;
+            }
+            let exit = graph.break_targets(id).map(|targets| {
+                let wired = graph.links.iter().any(|link| link.to == (Pin { node: id, slot: 1 }));
+                break_display::Display::new(node, &targets, wired)
+            });
+            covers((node.position, painted_node_size(node, exit.as_ref())))
+        }) {
+            return None;
+        }
+        pick_wire(graph, view, None, p, self.zoom, true).map(|(link, _)| link)
     }
 
     pub(super) fn insertion_at(&self, id: NodeId, p: [f32; 2]) -> Option<Insertion> {

@@ -1,9 +1,16 @@
+pub mod diagnostics;
+pub mod local_usage;
+pub mod references;
+
 use super::checks::Phase;
-use crate::analyzer::{Position, Session, Snapshot, session::Documents};
+use crate::analyzer::{
+    Position, Session, Snapshot,
+    session::{Documents, Stamp, StdSourcePath},
+};
+use crate::ports::DocumentStore;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -32,24 +39,31 @@ pub struct ReferenceLocation {
 /// A query belongs to a specific document snapshot and byte offset.
 struct Running {
     receiver: mpsc::Receiver<Result<Reply>>,
-    /// The document revision the query was issued against.
-    revision: u64,
+    stamp: Stamp,
 }
 
 #[derive(Default)]
 pub struct Analyzer {
     connect: Option<crate::analyzer::session::Connect>,
+    documents: Option<&'static dyn DocumentStore>,
+    std_source_path: Option<StdSourcePath>,
     session: Option<Session>,
     running: Option<Running>,
     pub phase: Phase,
-    /// The revision the caller most recently reported for the open document.
-    current_revision: u64,
+    /// Full identity of the document currently presented to the analyzer.
+    current: Option<Stamp>,
 }
 
 impl Analyzer {
-    pub fn new(connect: crate::analyzer::session::Connect) -> Self {
+    pub fn new(
+        connect: crate::analyzer::session::Connect,
+        documents: &'static dyn DocumentStore,
+        std_source_path: StdSourcePath,
+    ) -> Self {
         Self {
             connect: Some(connect),
+            documents: Some(documents),
+            std_source_path: Some(std_source_path),
             ..Self::default()
         }
     }
@@ -63,7 +77,8 @@ impl Analyzer {
             .as_ref()
             .context("Missing analyzer session")?
             .view
-            .clone())
+            .clone()
+            .with_std_source_path(self.std_source_path))
     }
     pub fn sync(&mut self, path: &Path, source: &str, revision: u64) -> Result<()> {
         self.sync_document(path, source, revision).inspect_err(|_| {
@@ -72,8 +87,11 @@ impl Analyzer {
         })
     }
     fn sync_document(&mut self, path: &Path, source: &str, revision: u64) -> Result<()> {
-        let path = path.canonicalize()?;
-        let cargo = path.ancestors().find(|p| p.join("Cargo.toml").is_file());
+        let documents = self.documents.context("No analyzer document store")?;
+        let path = documents.canonicalize(path)?;
+        let cargo = path
+            .ancestors()
+            .find(|p| documents.is_file(&p.join("Cargo.toml")));
         let root = cargo
             .or_else(|| path.parent())
             .context("Missing source directory")?
@@ -91,15 +109,14 @@ impl Analyzer {
                 Arc::new(|| {}),
             )?);
         }
-        self.current_revision = revision;
         let session = self.session.as_mut().context("Missing analyzer session")?;
-        let changed = session.sync_with_revision(
-            Documents::from([(path.clone(), session.view.shared_text(&path, source))]),
-            revision,
-        )?;
-        if changed && self.phase != Phase::Idle {
+        let text = session.view.shared_text(&path, source);
+        session.sync_with_revision(Documents::from([(path, text)]), revision)?;
+        let stamp = session.view.stamp().clone();
+        if self.current.as_ref() != Some(&stamp) && self.phase != Phase::Idle {
             self.invalidate();
         }
+        self.current = Some(stamp);
         Ok(())
     }
 
@@ -115,14 +132,19 @@ impl Analyzer {
         self.running = None;
         let session = self.snapshot(path, &source, revision)?;
         self.phase = Phase::Failed;
-        let path = path.canonicalize()?;
+        let documents = self.documents.context("No analyzer document store")?;
+        let stamp = self
+            .current
+            .clone()
+            .context("Missing analyzer document snapshot")?;
         let (sender, receiver) = mpsc::channel();
-        let worker_path = path;
+        let worker_path = stamp.path.clone();
         let worker_source = source;
         std::thread::Builder::new()
             .name("blueprint-analyzer-query".into())
             .spawn(move || {
                 let _ = sender.send(resolve(
+                    documents,
                     &session,
                     &worker_path,
                     &worker_source,
@@ -130,7 +152,7 @@ impl Analyzer {
                     query,
                 ));
             })?;
-        self.running = Some(Running { receiver, revision });
+        self.running = Some(Running { receiver, stamp });
         self.phase = Phase::Checking;
         Ok(())
     }
@@ -145,7 +167,7 @@ impl Analyzer {
     }
     pub fn poll(&mut self) -> Option<Result<Reply>> {
         let running = self.running.as_ref()?;
-        if running.revision != self.current_revision {
+        if self.current.as_ref() != Some(&running.stamp) {
             self.invalidate();
             return None;
         }
@@ -173,6 +195,7 @@ impl Analyzer {
         self.running = None;
         self.phase = Phase::Idle;
         self.session = None;
+        self.current = None;
     }
 }
 
@@ -217,7 +240,8 @@ struct Hover {
     contents: Contents,
 }
 
-pub fn resolve(
+pub(crate) fn resolve(
+    documents: &dyn DocumentStore,
     session: &Snapshot,
     path: &Path,
     source: &str,
@@ -264,14 +288,14 @@ pub fn resolve(
             };
             let target = reqwest::Url::parse(&location.uri)?
                 .to_file_path()
-                .map_err(|_| anyhow::anyhow!("Definition is not a local file"))?
-                .canonicalize()?;
+                .map_err(|_| anyhow::anyhow!("Definition is not a local file"))?;
+            let target = documents.canonicalize(&target)?;
             let text = if target == path {
                 source.to_owned()
             } else if let Some(text) = session.text(&target) {
                 text.to_owned()
             } else {
-                fs::read_to_string(&target)?
+                String::from_utf8(documents.read(&target)?)?
             };
             let lines = crate::project::SourceLocation::line_starts(&text);
             let offset = location.range.start.offset(&text, &lines)?;
@@ -288,17 +312,18 @@ pub fn resolve(
                 let target = reqwest::Url::parse(&location.uri)?
                     .to_file_path()
                     .map_err(|_| anyhow::anyhow!("Reference is not a local file"))?;
+                let target = documents.canonicalize(&target).unwrap_or(target);
                 let text = if target == path {
                     source.to_owned()
                 } else if let Some(text) = session.text(&target) {
                     text.to_owned()
                 } else {
-                    fs::read_to_string(&target)?
+                    String::from_utf8(documents.read(&target)?)?
                 };
                 let lines = crate::project::SourceLocation::line_starts(&text);
                 let offset = location.range.start.offset(&text, &lines)?;
                 references.push(ReferenceLocation {
-                    path: target.canonicalize().unwrap_or(target),
+                    path: target,
                     offset,
                 });
             }
@@ -311,26 +336,56 @@ pub fn resolve(
 
 #[cfg(test)]
 #[test]
-fn bp103_old_revision_and_same_revision_edit_drop_late_answers() {
-    for edit in [false, true] {
+fn bp103_old_revision_document_and_same_revision_edit_drop_late_answers() {
+    let request = Stamp {
+        path: PathBuf::from("main.rs"),
+        revision: 1,
+        text: "fn main() {}".into(),
+    };
+    for (current, accepted) in [
+        (request.clone(), true),
+        (
+            Stamp {
+                path: PathBuf::from("other.rs"),
+                ..request.clone()
+            },
+            false,
+        ),
+        (
+            Stamp {
+                revision: 2,
+                ..request.clone()
+            },
+            false,
+        ),
+        (
+            Stamp {
+                text: "fn main() { f(); }".into(),
+                ..request.clone()
+            },
+            false,
+        ),
+    ] {
         let (sender, receiver) = mpsc::channel();
         let mut analyzer = Analyzer {
-            current_revision: if edit { 1 } else { 2 },
+            current: Some(current),
             running: Some(Running {
                 receiver,
-                revision: 1,
+                stamp: request.clone(),
             }),
             phase: Phase::Checking,
             ..Default::default()
         };
-        if edit {
-            analyzer.invalidate();
-            assert!(sender.send(Ok(Reply::Hover("old".into()))).is_err());
-        } else {
-            assert!(sender.send(Ok(Reply::Hover("old".into()))).is_ok());
-        }
-        assert!(analyzer.poll().is_none());
-        assert_eq!(analyzer.phase, Phase::Stale);
+        assert!(sender.send(Ok(Reply::Hover("old".into()))).is_ok());
+        assert_eq!(analyzer.poll().is_some(), accepted);
+        assert_eq!(
+            analyzer.phase,
+            if accepted {
+                Phase::Passed
+            } else {
+                Phase::Stale
+            }
+        );
         assert!(!analyzer.busy());
     }
 }

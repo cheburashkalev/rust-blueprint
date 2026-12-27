@@ -4,18 +4,14 @@ use super::*;
 mod tests;
 use crate::gpui_editor::input::TextInput;
 use crate::graph::Operator;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
+#[cfg(test)]
+use anyhow::ensure;
 use gpui::{Entity, Focusable, Window};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::gpui_editor) enum Literal {
-    Boolean,
-    Number(String),
-    Text(bool),
-    TextPattern,
-    Char,
-    Enum(Vec<String>),
-}
+pub(in crate::gpui_editor) use blueprint_application::literals::Literal;
+#[cfg(test)]
+use blueprint_application::literals::string_literal_value;
 pub(super) struct Edit {
     pin: Pin,
     original: String,
@@ -30,167 +26,6 @@ impl Edit {
         !matches!(self.kind, Literal::Enum(_))
             && !self.input.read(cx).is_multiline()
     }
-}
-
-impl Literal {
-    pub(in crate::gpui_editor) fn is_text(&self) -> bool {
-        matches!(self, Self::Text(_) | Self::TextPattern)
-    }
-
-    pub(in crate::gpui_editor) fn preserves_newlines(&self) -> bool {
-        self.is_text() || matches!(self, Self::Char)
-    }
-
-    fn multiline(&self, displayed: &str) -> bool {
-        self.preserves_newlines() && displayed.contains(['\n', '\r'])
-    }
-
-    fn edits_inline(&self, displayed: &str) -> bool {
-        !matches!(self, Self::Boolean | Self::Enum(_)) && !self.multiline(displayed)
-    }
-
-    /// Decode only representations that this typed editor owns. Arbitrary
-    /// existing Rust stays verbatim in the graph and is never editable text.
-    pub(in crate::gpui_editor) fn stored_text(&self, raw: &str) -> Option<String> {
-        match self {
-            Self::Text(owned) => string_literal_value(raw, *owned),
-            Self::TextPattern => string_literal_value(raw, false),
-            Self::Boolean => syn::parse_str::<syn::LitBool>(raw).ok().map(|v| v.value.to_string()),
-            Self::Char => syn::parse_str::<syn::LitChar>(raw).ok()
-                .filter(|v| v.suffix().is_empty()).map(|v| v.value().to_string()),
-            Self::Number(ty) => {
-                let expr = syn::parse_str::<syn::Expr>(raw).ok()?;
-                let (lit, minus) = match expr {
-                    syn::Expr::Lit(v) => (v.lit, ""),
-                    syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => {
-                        let syn::Expr::Lit(v) = *u.expr else { return None };
-                        (v.lit, "-")
-                    }
-                    _ => return None,
-                };
-                let (value, suffix) = match &lit {
-                    syn::Lit::Int(v) => (v.base10_digits(), v.suffix()),
-                    syn::Lit::Float(v) => (v.base10_digits(), v.suffix()),
-                    _ => return None,
-                };
-                if !(suffix.is_empty() || suffix == ty || ty == "number") {
-                    return None;
-                }
-                let value = format!("{minus}{value}");
-                self.parse(&value).ok().map(|_| value)
-            }
-            Self::Enum(options) => options.iter().find(|option| option.as_str() == raw.trim()).cloned(),
-        }
-    }
-
-    pub(in crate::gpui_editor) fn caption(&self, source: Option<&str>) -> String {
-        if let Some(raw) = source {
-            return self.stored_text(raw).map_or_else(|| "Replace value…".into(), |value| {
-                if value.is_empty() { "\"\"".into() } else { value.escape_debug().to_string() }
-            });
-        }
-        match self {
-            Self::TextPattern => "+ text (&str)".into(),
-            Self::Text(_) => "+ text".into(),
-            Self::Char => "+ char".into(),
-            Self::Boolean => "Set true".into(),
-            Self::Number(ty) => format!("+ {ty}"),
-            Self::Enum(_) => "Choose value".into(),
-        }
-    }
-
-    pub(in crate::gpui_editor) fn parse(&self, raw: &str) -> Result<String> {
-        let text = raw.trim();
-        match self {
-            Self::Text(_) | Self::TextPattern => {
-                let quoted = format!("{raw:?}");
-                Ok(if matches!(self, Self::Text(true)) {
-                    format!("::std::string::String::from({quoted})")
-                } else {
-                    quoted
-                })
-            }
-            Self::Char => {
-                let mut characters = raw.chars();
-                let ch = characters.next().context("Enter one character")?;
-                ensure!(characters.next().is_none(), "Enter one character without quotes");
-                Ok(format!("{ch:?}"))
-            }
-            Self::Boolean => Ok(text
-                .parse::<bool>()
-                .context("Use true or false")?
-                .to_string()),
-            Self::Enum(options) => options
-                .iter()
-                .find(|o| o.as_str() == text || o.rsplit("::").next() == Some(text))
-                .cloned()
-                .context("Choose a listed variant"),
-            Self::Number(ty) => {
-                ensure!(
-                    !text.starts_with('_') && !text.starts_with("+_") && !text.starts_with("-_"),
-                    "Expected a number"
-                );
-                let number = text.replace('_', "");
-                let valid = match ty.as_str() {
-                    "f32" => number.parse::<f32>().is_ok_and(f32::is_finite),
-                    "f64" => number.parse::<f64>().is_ok_and(f64::is_finite),
-                    "number" => {
-                        number.parse::<i128>().is_ok()
-                            || number.parse::<u128>().is_ok()
-                            || (number.contains(['.', 'e', 'E'])
-                                && number.parse::<f64>().is_ok_and(f64::is_finite))
-                    }
-                    "i8" => number.parse::<i8>().is_ok(),
-                    "i16" => number.parse::<i16>().is_ok(),
-                    "i32" => number.parse::<i32>().is_ok(),
-                    "i64" => number.parse::<i64>().is_ok(),
-                    "i128" => number.parse::<i128>().is_ok(),
-                    "isize" => number.parse::<isize>().is_ok(),
-                    "u8" => number.parse::<u8>().is_ok(),
-                    "u16" => number.parse::<u16>().is_ok(),
-                    "u32" => number.parse::<u32>().is_ok(),
-                    "u64" => number.parse::<u64>().is_ok(),
-                    "u128" => number.parse::<u128>().is_ok(),
-                    "usize" => number.parse::<usize>().is_ok(),
-                    _ => false,
-                };
-                ensure!(valid, "Invalid or out-of-range {ty} value");
-                let mut source = number.trim_start_matches('+').to_owned();
-                if source.starts_with('.') {
-                    source.insert(0, '0');
-                } else if source.starts_with("-.") {
-                    source.insert(1, '0');
-                }
-                if ty.starts_with('f') && !source.contains(['.', 'e', 'E']) {
-                    source.push_str(".0");
-                }
-                ensure!(
-                    matches!(
-                        syn::parse_str::<syn::Expr>(&source)?,
-                        syn::Expr::Lit(_) | syn::Expr::Unary(_)
-                    ),
-                    "Expected a numeric literal"
-                );
-                Ok(source)
-            }
-        }
-    }
-}
-
-fn string_literal_value(raw: &str, owned: bool) -> Option<String> {
-    let raw = raw.trim();
-    if !owned {
-        return syn::parse_str::<syn::LitStr>(raw).ok().map(|s| s.value());
-    }
-    let syn::Expr::Call(call) = syn::parse_str::<syn::Expr>(raw).ok()? else { return None };
-    let syn::Expr::Path(path) = *call.func else { return None };
-    let path = quote::ToTokens::to_token_stream(&path).to_string().replace(' ', "");
-    if !matches!(path.as_str(), "String::from" | "::std::string::String::from"
-        | "std::string::String::from" | "::alloc::string::String::from" | "alloc::string::String::from")
-        || call.args.len() != 1 { return None; }
-    let syn::Expr::Lit(arg) = call.args.first()? else { return None };
-    let syn::Lit::Str(text) = &arg.lit else { return None };
-    Some(text.value())
 }
 
 fn string_kind(raw: &str, nominal: super::super::pin_palette::Nominal) -> Option<Literal> {
@@ -287,25 +122,10 @@ impl Editor {
     }
 
     pub(in crate::gpui_editor) fn change_literal(&mut self, pin: Pin, text: Option<&str>) -> Result<()> {
-        ensure!(!self.session.graph.links.iter().any(|link| link.to == pin), "Disconnect this input before editing");
         let kind = self.literal_kind(pin).context("Connect a value or wait for a concrete type")?;
-        let value = if let Some(text) = text {
-            Some(kind.parse(text)?)
-        } else {
-            ensure!(self.session.graph.nodes.get(&pin.node).and_then(|node| node.default_at(pin.slot))
-                .is_none_or(|raw| kind.stored_text(raw).is_some()),
-                "Saved expressions are read-only; replace with a typed value or connect a wire");
-            None
-        };
-        let node = self.session
-            .graph
-            .nodes
-            .get_mut(&pin.node)
-            .context("Missing node")?;
-        if node.default_at(pin.slot) == value.as_deref() {
+        if !self.session.set_typed_input(pin, &kind, text)? {
             return Ok(());
         }
-        node.set_default(pin.slot, value)?;
         if self.selected == Some(pin.node) {
             self.panel.fields.clear();
         }

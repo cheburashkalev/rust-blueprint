@@ -1,4 +1,5 @@
 use super::shell::Command;
+use blueprint_application::ports::{DocumentStore, Services};
 use super::*;
 use anyhow::{Result, ensure};
 use gpui::{AnyElement, div, rgb};
@@ -31,8 +32,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
-fn opened_date(path: &Path) -> String {
-    let modified = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+fn opened_date(modified: Option<std::time::SystemTime>) -> String {
     let Some(modified) = modified else {
         return String::new();
     };
@@ -44,21 +44,22 @@ fn opened_date(path: &Path) -> String {
     format!("{d} {month} {y}")
 }
 
-pub(super) fn open_in_os(path: &Path, cx: &gpui::App) -> Result<()> {
-    ensure!(path.is_file(), "Файл не найден: {}", path.display());
-    let url = reqwest::Url::from_file_path(path.canonicalize()?)
+pub(super) fn open_in_os(store: &dyn DocumentStore, path: &Path, cx: &gpui::App) -> Result<()> {
+    ensure!(store.is_file(path), "Файл не найден: {}", path.display());
+    let url = reqwest::Url::from_file_path(store.canonicalize(path)?)
         .map_err(|_| anyhow::anyhow!("Не удалось открыть {}", path.display()))?;
     cx.open_url(url.as_str());
     Ok(())
 }
-pub(super) fn docs_root() -> PathBuf {
-    let dirs = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_owned));
+pub(super) fn docs_root(services: &Services) -> PathBuf {
+    let dirs = services.settings.executable_directory();
     dirs.as_deref()
         .into_iter()
         .flat_map(Path::ancestors)
-        .find(|p| p.join("floorplan/index.html").is_file() && p.join("README.md").is_file())
+        .find(|p| {
+            services.documents.is_file(&p.join("floorplan/index.html"))
+                && services.documents.is_file(&p.join("README.md"))
+        })
         .unwrap_or_else(|| Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")))
         .to_owned()
 }
@@ -73,7 +74,7 @@ impl Editor {
         self.welcome = false;
     }
     pub(super) fn welcome_docs(&self) -> Vec<(&'static str, &'static str, PathBuf)> {
-        let root = docs_root();
+        let root = docs_root(&self.services);
         [
             (
                 "Справочник нод",
@@ -88,7 +89,7 @@ impl Editor {
             ),
         ]
         .into_iter()
-        .filter(|(_, _, path)| path.is_file())
+        .filter(|(_, _, path)| self.services.documents.is_file(path))
         .collect()
     }
     pub(super) fn welcome(&self, cx: &mut Context<Editor>) -> AnyElement {
@@ -120,7 +121,7 @@ impl Editor {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            let date = opened_date(&path);
+            let date = opened_date(self.services.settings.modified_time(&path));
             let dir = path
                 .parent()
                 .map(|p| p.display().to_string())
@@ -197,7 +198,7 @@ impl Editor {
                     .hover(|s| s.text_color(rgb(0xa8d2f0)).bg(rgb(0x232932)))
                     .child(format!("{title} · {file}"))
                     .on_click(cx.listener(move |e, _, _, cx| {
-                        e.report(open_in_os(&path, cx));
+                        e.report(open_in_os(e.services.documents, &path, cx));
                         cx.notify();
                     })),
             );

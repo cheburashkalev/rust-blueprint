@@ -183,10 +183,14 @@ struct SpanLine {
 }
 
 impl Problem {
-    pub fn from_rustc_json(line: &str, root: &Path) -> Option<Self> {
+    pub fn from_rustc_json(
+        files: &dyn crate::ports::DocumentStore,
+        line: &str,
+        root: &Path,
+    ) -> Option<Self> {
         serde_json::from_str::<Diagnostic>(line)
             .ok()?
-            .into_problem(root, None, None)
+            .into_problem(files, root, None, None)
             .0
     }
 }
@@ -194,6 +198,7 @@ impl Problem {
 impl Diagnostic {
     pub fn into_problem(
         self,
+        files: &dyn crate::ports::DocumentStore,
         root: &Path,
         manifest: Option<&Path>,
         generated: Option<&Path>,
@@ -213,18 +218,18 @@ impl Diagnostic {
                 })
                 .find_map(|span| {
                     let mut path = root.join(&span.file_name);
-                    if !path.is_file()
+                    if !files.is_file(&path)
                         && let Some(package) = manifest.and_then(Path::parent)
                     {
                         path = package.join(&span.file_name);
                     }
                     if span.line_start == 0
                         || !path.extension().is_some_and(|ext| ext == "rs")
-                        || !path.is_file()
+                        || !files.is_file(&path)
                     {
                         return None;
                     }
-                    let identity = path.canonicalize().unwrap_or_else(|_| path.clone());
+                    let identity = files.canonicalize(&path).unwrap_or_else(|_| path.clone());
                     Some(SourceLocation {
                         generated: generated.is_some_and(|main| main == path || main == identity),
                         identity,
@@ -348,4 +353,66 @@ impl Diagnostic {
         });
         (problem, output)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rustc_spans_use_injected_workspace_and_package_paths() -> anyhow::Result<()> {
+    use crate::{
+        history::FileEdit,
+        ports::{DocumentStore, SaveDocument, ValidateRecovery},
+    };
+    use anyhow::{Context, bail};
+    use std::io;
+
+    struct SourcePaths;
+    impl DocumentStore for SourcePaths {
+        fn read(&self, _: &Path) -> io::Result<Vec<u8>> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+        fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+            Ok(Path::new("canonical").join(path))
+        }
+        fn is_file(&self, path: &Path) -> bool {
+            path == Path::new("workspace/pkg/src/main.rs")
+        }
+        fn save_document(&self, _: SaveDocument<'_>) -> anyhow::Result<()> {
+            bail!("read-only source lookup")
+        }
+        fn recover_document(&self, _: &Path, _: ValidateRecovery) -> anyhow::Result<()> {
+            bail!("read-only source lookup")
+        }
+        fn check(&self, _: &FileEdit, _: bool) -> anyhow::Result<()> {
+            bail!("read-only source lookup")
+        }
+        fn write(&self, _: &FileEdit, _: bool) -> anyhow::Result<()> {
+            bail!("read-only source lookup")
+        }
+    }
+
+    let line = serde_json::json!({
+        "message":"error", "level":"error", "spans":[{
+            "file_name":"src/main.rs", "is_primary":true,
+            "line_start":1, "column_start":9, "line_end":1, "column_end":13,
+            "text":[{"text":"let x = true;"}]
+        }]
+    });
+    let diagnostic: Diagnostic = serde_json::from_value(line)?;
+    let (problem, _) = diagnostic.into_problem(
+        &SourcePaths,
+        Path::new("workspace"),
+        Some(Path::new("workspace/pkg/Cargo.toml")),
+        None,
+    );
+    let loc = problem
+        .and_then(|p| p.location)
+        .context("missing compiler span")?;
+    assert_eq!(loc.path, Path::new("workspace/pkg/src/main.rs"));
+    assert_eq!(
+        loc.identity,
+        Path::new("canonical/workspace/pkg/src/main.rs")
+    );
+    assert_eq!(loc.checked_range("let x = true;\n"), Some(8..12));
+    assert_eq!(loc.checked_range("let x = false;\n"), None);
+    Ok(())
 }

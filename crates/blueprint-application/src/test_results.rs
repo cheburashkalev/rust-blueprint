@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use crate::project::{CargoConfiguration, CargoProject, CargoTestScope};
+use crate::{ports::DocumentStore, project::{CargoAction, CargoConfiguration, CargoProject, CargoTestScope}};
 
 #[derive(Clone, Debug)]
-pub(super) struct FailedTest {
+pub struct FailedTest {
     pub name: String,
     pub source: Option<PathBuf>,
     pub line: Option<usize>,
@@ -18,7 +18,8 @@ struct ParsedFailure {
     line: Option<usize>,
 }
 
-pub(super) fn parse(
+fn parse(
+    store: &dyn DocumentStore,
     output: &str,
     project: &CargoProject,
     package_id: Option<&str>,
@@ -72,13 +73,13 @@ pub(super) fn parse(
             let source = failure
                 .source
                 .as_deref()
-                .and_then(|path| resolve_source(path, project, package_id, scope, &failure.name));
+                .and_then(|path| resolve_source(store, path, project, package_id, scope, &failure.name));
             let tested_function = source
                 .as_deref()
                 .zip(failure.line)
                 .and_then(|(path, line)| {
-                    std::fs::read_to_string(path)
-                        .ok()
+                    store.read(path)
+                        .ok().and_then(|bytes| String::from_utf8(bytes).ok())
                         .and_then(|text| function_marker_before_line(&text, line))
                 });
             FailedTest {
@@ -126,15 +127,16 @@ fn panic_location(line: &str) -> Option<(Option<String>, PathBuf, usize)> {
 }
 
 fn resolve_source(
+    store: &dyn DocumentStore,
     source: &Path,
     project: &CargoProject,
     package_id: Option<&str>,
     scope: CargoTestScope,
     test_name: &str,
 ) -> Option<PathBuf> {
-    if source.is_absolute() && source.is_file() {
-        return source
-            .canonicalize()
+    if source.is_absolute() && store.is_file(source) {
+        return store
+            .canonicalize(source)
             .ok()
             .or_else(|| Some(source.to_owned()));
     }
@@ -145,16 +147,16 @@ fn resolve_source(
     for package in packages {
         if let Some(root) = package.manifest_path.parent() {
             let candidate = root.join(source);
-            if candidate.is_file() {
-                candidates.push(candidate.canonicalize().unwrap_or(candidate));
+            if store.is_file(&candidate) {
+                candidates.push(store.canonicalize(&candidate).unwrap_or(candidate));
             }
         }
     }
     let workspace_candidate = project.workspace_root.join(source);
-    if workspace_candidate.is_file() {
+    if store.is_file(&workspace_candidate) {
         candidates.push(
-            workspace_candidate
-                .canonicalize()
+            store
+                .canonicalize(&workspace_candidate)
                 .unwrap_or(workspace_candidate),
         );
     }
@@ -167,7 +169,7 @@ fn resolve_source(
     let matching = candidates
         .iter()
         .filter(|candidate| {
-            std::fs::read_to_string(candidate).is_ok_and(|source| {
+            store.read(candidate).ok().and_then(|bytes| String::from_utf8(bytes).ok()).is_some_and(|source| {
                 source.contains(&format!("fn {leaf}")) || source.contains(&format!("fn {leaf} ("))
             })
         })
@@ -195,6 +197,17 @@ mod tests {
     use anyhow::Result;
     use std::fs;
 
+    struct Local;
+    impl DocumentStore for Local {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> { fs::read(path) }
+        fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> { fs::canonicalize(path) }
+        fn is_file(&self, path: &Path) -> bool { path.is_file() }
+        fn save_document(&self, _: crate::ports::SaveDocument<'_>) -> Result<()> { anyhow::bail!("read-only test") }
+        fn recover_document(&self, _: &Path, _: crate::ports::ValidateRecovery) -> Result<()> { anyhow::bail!("read-only test") }
+        fn check(&self, _: &crate::history::FileEdit, _: bool) -> Result<()> { anyhow::bail!("read-only test") }
+        fn write(&self, _: &crate::history::FileEdit, _: bool) -> Result<()> { anyhow::bail!("read-only test") }
+    }
+
     #[test]
     fn maps_test_panics_to_generated_source_and_function_marker() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -205,6 +218,7 @@ mod tests {
         manifest?;
         let project = CargoProject::open(&directory.path().join("Cargo.toml"))?;
         let failures = parse(
+            &Local,
             "test rust_blueprint_tests_calculate::test_calculate ... FAILED\n---- rust_blueprint_tests_calculate::test_calculate stdout ----\nthread 'rust_blueprint_tests_calculate::test_calculate' panicked at src/lib.rs:9:9:\n",
             &project,
             None,
@@ -235,5 +249,20 @@ mod tests {
         assert_eq!(path, PathBuf::from("C:\\workspace\\src\\lib.rs"));
         assert_eq!(line, 17);
         Ok(())
+    }
+}
+
+
+impl crate::session::EditorSession {
+    pub fn record_failed_tests(&mut self, store: &dyn DocumentStore, console: &str) {
+        let Some(project) = &self.project else { return };
+        let configuration = self.active_cargo_configuration.as_ref()
+            .filter(|configuration| configuration.action == CargoAction::Test);
+        self.test_failures = parse(store, console, project,
+            configuration.map(|config| config.package_id.as_str()),
+            configuration.map_or(CargoTestScope::Target, |config| config.test_scope));
+        for failure in &mut self.test_failures {
+            failure.configuration = configuration.cloned();
+        }
     }
 }

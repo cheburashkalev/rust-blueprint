@@ -66,28 +66,33 @@ fn sheet() -> Result<Graph> {
 }
 
 #[test]
-fn data_wires_and_pins_share_types_and_change_when_rewired() -> Result<()> {
+fn rewiring_every_integer_preserves_its_type_and_the_shared_teal_wires() -> Result<()> {
     use crate::gpui_editor::{pin_display::PinView, pin_palette};
+    use blueprint_application::pin_types::INTEGER_PRIMITIVES;
     let mut graph = Graph::empty();
-    graph.set_entry_inputs(vec![
-        EntryInput { name: "small".into(), rust_type: "i32".into() },
-        EntryInput { name: "large".into(), rust_type: "i64".into() },
-    ]);
+    graph.set_entry_inputs(INTEGER_PRIMITIVES.into_iter().map(|ty| EntryInput {
+        name: format!("v_{ty}"), rust_type: ty.into(),
+    }).collect());
     let select = graph.add(Kind::Select, [240., 0.])?;
     let print = graph.add(Kind::Print, [480., 0.])?;
     let from = Pin { node: select, slot: 0 };
     graph.connect(Link { from, to: Pin { node: print, slot: 1 } })?;
-    for (slot, rgb) in [(1, pin_palette::INT), (2, pin_palette::INT64)] {
+    for (i, ty) in INTEGER_PRIMITIVES.into_iter().enumerate() {
+        let slot = i + 1;
         graph.connect(Link {
             from: Pin { node: NodeId(0), slot },
             to: Pin { node: select, slot: 1 },
         })?;
         let labels = graph.inferred_pins()?;
         let view = PinView::new(&graph.nodes[&select], 0, true, labels.label(from, true)).context("Select output")?;
-        assert_eq!(view.tone.map(|tone| tone.rgb), Some(rgb));
+        assert_eq!(view.data_type(), Some(ty));
+        let tone = view.tone.context("resolved pin tint")?;
+        assert_eq!(tone.rgb, pin_palette::INTEGER);
+        assert_eq!(tone.label_rgb(false), pin_palette::INTEGER);
+        assert_eq!(tone.label_rgb(true), pin_palette::INTEGER);
         let geometry = wire_geometry(&graph, None);
         assert_eq!(geometry.wires.len(), 2);
-        assert!(geometry.wires.iter().all(|wire| wire.2 == rgb));
+        assert!(geometry.wires.iter().all(|wire| wire.stroke.tint == pin_palette::INTEGER));
     }
     Ok(())
 }
@@ -125,7 +130,7 @@ fn unsigned_int64_library_pin_wire_and_default_keep_the_rust_type() -> Result<()
         ).context("pin")?;
         Ok((displayed.type_text().to_owned(), displayed.tone.map(|tone| tone.rgb)))
     };
-    assert_eq!(view(&graph, destination, false)?, ("u64".into(), Some(pin_palette::INT64)));
+    assert_eq!(view(&graph, destination, false)?, ("u64".into(), Some(pin_palette::INTEGER)));
     assert_eq!(view(&graph, destination, true)?, ("Duration".into(), None));
     assert_eq!(graph.nodes[&call].default_at(0), Some("300"));
     let inline_code = crate::compiler::generate_body(&graph)?;
@@ -136,10 +141,10 @@ fn unsigned_int64_library_pin_wire_and_default_keep_the_rust_type() -> Result<()
     graph.connect(Link { from: source, to: destination })?;
     let saved = serde_json::to_string(&graph)?;
     let reopened: Graph = serde_json::from_str(&saved)?;
-    assert_eq!(view(&reopened, source, true)?, ("u64".into(), Some(pin_palette::INT64)));
+    assert_eq!(view(&reopened, source, true)?, ("u64".into(), Some(pin_palette::INTEGER)));
     assert_eq!(view(&reopened, destination, false)?, view(&reopened, source, true)?);
     assert_eq!(view(&reopened, destination, true)?, ("Duration".into(), None));
-    assert_eq!(wire_geometry(&reopened, None).wires.last().map(|wire| wire.2), Some(pin_palette::INT64));
+    assert_eq!(wire_geometry(&reopened, None).wires.last().map(|wire| wire.stroke.tint), Some(pin_palette::INTEGER));
     assert_eq!(reopened.nodes[&call].default_at(0), Some("300"));
     let wired_code = crate::compiler::generate_body(&reopened)?;
     assert!(wired_code.contains("::from_millis") && wired_code.contains("duration_ms"));
@@ -159,14 +164,16 @@ fn all_pin_type_labels_are_legible_on_normal_and_highlighted_rows() {
     }
     use style::{BODY, HIGHLIGHT};
     use crate::gpui_editor::pin_palette::*;
-    for rgb in [BOOLEAN, BYTE, INT, INT64, FLOAT, STRING, CHAR, STR] {
+    for rgb in [BOOLEAN, INTEGER, FLOAT, STRING, CHAR, STR] {
         let tone = Tone { rgb, collection: false };
-        for (highlight, background) in [(false, BODY), (true, HIGHLIGHT)] {
+        let active_background = if rgb == INTEGER { INTEGER_HIGHLIGHT } else { HIGHLIGHT };
+        for (highlight, background) in [(false, BODY), (true, active_background)] {
             let text = tone.label_rgb(highlight);
             let ratio = (luminance(text) + 0.05) / (luminance(background) + 0.05);
             assert!(ratio >= 4.5, "{rgb:06x} / {text:06x}: {ratio}");
         }
     }
+    assert!((luminance(INTEGER) + 0.05) / (luminance(INTEGER_WATCH) + 0.05) >= 4.5);
 }
 
 #[test]
@@ -288,8 +295,8 @@ fn rendered_pin_centers_hit_the_same_port_at_three_scales_and_dpis() -> Result<(
             },
         )),
     );
-    assert_eq!(geometry.wires[1].2, style::DIM_WIRE);
-    assert_eq!(geometry.wires[0].2, color(Signal::Flow));
+    assert_eq!(geometry.wires[1].stroke.tint, style::DIM_WIRE);
+    assert_eq!(geometry.wires[0].stroke.tint, 0xffffff);
     Ok(())
 }
 
@@ -833,7 +840,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         let pointer = e.canvas_state.origin.get() + point(px(340.), px(420.));
                         let offer = |e: &mut Editor| -> Result<()> {
                             e.start_wire(src, true, false, false, pointer);
-                            assert_eq!(e.wire_preview(dst, false)?, "Choose explicit conversion…");
+                            assert_eq!(e.wire_preview(dst, false)?.label, "Choose explicit conversion…");
                             e.complete_wire(dst, false);
                             assert!(e.canvas_state.wire_menu.is_some());
                             assert_eq!(e.session.graph, start);
@@ -931,7 +938,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
 #[test]
 #[ignore = "renders the user's saved scratch graph in hidden GPUI; set BLUEPRINT_BORROW_TINT_SNAKE"]
 fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Result<()> {
-    use crate::gpui_editor::{pin_display::PinViews, pin_palette::{self, INT64}};
+    use crate::gpui_editor::{pin_display::PinViews, pin_palette::{self, INTEGER}};
     use gpui::{AnyWindowHandle, AppContext, WindowOptions};
     use std::{path::PathBuf, time::{Duration, Instant}};
 
@@ -962,7 +969,7 @@ fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Resul
                 let pins = PinViews::new(e, &inferred);
                 let expected = pin_palette::tone("i64", Default::default()).context("i64 tone")?;
                 let geometry = projected_wires(
-                    &e.session.graph, None, &folds::View::new(&e.session.graph, None), None, None, 0,
+                    &e.session.graph, None, None, &folds::View::new(&e.session.graph, None), None, None, 0,
                     &inferred, |pin| pins.get(pin, true)?.tone.map(|tone| tone.rgb),
                 );
                 for id in [NodeId(88), NodeId(100)] {
@@ -971,15 +978,15 @@ fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Resul
                     assert_eq!(item.type_text(), "&i64");
                     assert_eq!(item.tone, Some(expected));
                     assert_eq!(item.main_canvas_label(false, item.tone.map(|tone| tone.label_rgb(false))),
-                        ("&i64", Some(INT64)));
+                        ("&i64", Some(INTEGER)));
                     let iterable = pins.get(Pin {node: id, slot: 1}, false).context("Iterable")?;
                     assert!(style::collection_type(iterable.type_text()));
                     let node = &e.session.graph.nodes[&id];
                     let point = pin_offset(node, 2, true);
-                    let colors: Vec<_> = geometry.wires.iter().filter(|wire| wire.0 == point)
-                        .map(|wire| wire.2).collect();
+                    let colors: Vec<_> = geometry.wires.iter().filter(|wire| wire.curve.0[0] == point)
+                        .map(|wire| wire.stroke.tint).collect();
                     assert!(!colors.is_empty(), "no wire from {id:?}");
-                    assert!(colors.iter().all(|&rgb| rgb == INT64), "{id:?}: {colors:?}");
+                    assert!(colors.iter().all(|&rgb| rgb == INTEGER), "{id:?}: {colors:?}");
                 }
                 assert_eq!(e.session.live_source()?.as_bytes(), original);
                 assert_eq!(std::fs::read(&path)?, original);
@@ -1012,7 +1019,7 @@ fn mutable_borrow_marks_outer_types_without_changing_pin_type_or_color() -> Resu
         assert_eq!(view.mutable_borrow.map(|b| b.collection), expected, "{ty}");
         assert_eq!(view.type_text(), if ty == "{unknown}" { "?" } else { ty });
         if ty == "&mut i64" {
-            assert_eq!(view.tone.map(|tone| tone.rgb), Some(pin_palette::INT64));
+            assert_eq!(view.tone.map(|tone| tone.rgb), Some(pin_palette::INTEGER));
         }
     }
     assert!(PinView::new(&entry, 0, true, Some("&mut i64")).context("Exec")?.mutable_borrow.is_none());
@@ -1140,7 +1147,7 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                         assert_eq!(views.get(pin,false).context("wired call pin")?.mutable_borrow.is_some(),expected);
                     }
                     let from=views.get(source_pin,true).context("mutable source")?;
-                    assert_eq!(from.tone.map(|t|t.rgb),Some(crate::gpui_editor::pin_palette::INT64));
+                    assert_eq!(from.tone.map(|t|t.rgb),Some(crate::gpui_editor::pin_palette::INTEGER));
                     assert_eq!(inferred.label(source_pin,true).unwrap_or(from.type_text()).replace(' ', ""), "&muti64");
                     assert!(e.session.graph.links.contains(&Link{from:source_pin,to:mutable_call}));
                     Ok(())
@@ -1180,8 +1187,8 @@ fn variable_get_uses_one_row_and_a_port_only_hitbox() -> Result<()> {
     assert_eq!(style::pin_at(get, [get.position[0] + size[0] + 2., center[1]]), None);
     let wires = wire_geometry(&graph, None);
     assert!(wires.connected_pins.contains(&(true, wire.from)));
-    assert_eq!(wires.wires[0].0, center);
-    assert_eq!(wires.wires[0].2, pin_palette::INT64);
+    assert_eq!(wires.wires[0].curve.0[0], center);
+    assert_eq!(wires.wires[0].stroke.tint, pin_palette::INTEGER);
 
     let long_name = "a_pretty_long_variable_whose_complete_name_is_available_in_the_tooltip";
     let wide = variable_get_test_node(long_name, "&mut i64")?;
@@ -1295,8 +1302,8 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                 for (i,(name,ty,expected,collection,mutable)) in [
                     ("enabled","bool",crate::gpui_editor::pin_palette::BOOLEAN,false,false),
                     ("stored_title","::std::string::String",crate::gpui_editor::pin_palette::STRING,false,false),
-                    ("items","::std::vec::Vec<i64>",crate::gpui_editor::pin_palette::INT64,true,false),
-                    ("borrowed_value","&mut i64",crate::gpui_editor::pin_palette::INT64,false,true),
+                    ("items","::std::vec::Vec<i64>",crate::gpui_editor::pin_palette::INTEGER,true,false),
+                    ("borrowed_value","&mut i64",crate::gpui_editor::pin_palette::INTEGER,false,true),
                 ].into_iter().enumerate() {
                     let id=e.session.graph.place(variable_get_test_node(name,ty)?,[35.,210.+46.*i as f32])?;
                     assert_eq!(style::variable_get_name(&e.session.graph.nodes[&id]),Some(name));
@@ -1319,7 +1326,7 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                     let wire=wire_geometry(&e.session.graph,None);
                     assert!(wire.connected_pins.contains(&(true,link.from)));
                     let anchor=pin_offset(&e.session.graph.nodes[&get],0,true);
-                    assert!(wire.wires.iter().any(|w|w.0==anchor));
+                    assert!(wire.wires.iter().any(|w|w.curve.0[0]==anchor));
                 })?;
             }
             Ok(())

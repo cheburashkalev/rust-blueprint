@@ -8,9 +8,7 @@ pub struct Nominal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scalar {
     Bool,
-    U8,
-    I32,
-    Integer64,
+    Integer,
     Float,
     OwnedString,
     Char,
@@ -30,12 +28,16 @@ fn ungroup(mut ty: &Type) -> &Type {
     }
 }
 
+/// Exact Rust primitive spellings supported by the shared integer palette.
+pub const INTEGER_PRIMITIVES: [&str; 12] = [
+    "i8", "i16", "i32", "i64", "i128", "isize",
+    "u8", "u16", "u32", "u64", "u128", "usize",
+];
+
 fn primitive(name: &str) -> Option<Scalar> {
     Some(match name {
         "bool" => Scalar::Bool,
-        "u8" => Scalar::U8,
-        "i32" => Scalar::I32,
-        "i64" | "u64" => Scalar::Integer64,
+        name if INTEGER_PRIMITIVES.contains(&name) => Scalar::Integer,
         "f32" | "f64" => Scalar::Float,
         "char" => Scalar::Char,
         "&str" => Scalar::Str,
@@ -154,7 +156,7 @@ pub fn needs_definition(raw: &str) -> bool {
         .is_some()
 }
 
-pub fn definition(reply: &serde_json::Value) -> Nominal {
+pub fn definition(snapshot: &crate::analyzer::Snapshot, reply: &serde_json::Value) -> Nominal {
     let entries = match reply {
         serde_json::Value::Array(items) => items.as_slice(),
         serde_json::Value::Object(_) => std::slice::from_ref(reply),
@@ -162,7 +164,7 @@ pub fn definition(reply: &serde_json::Value) -> Nominal {
     };
     let mut known = Nominal::default();
     for entry in entries {
-        let Some(path) = super::empty_string::rust_library_path(entry) else {
+        let Some(path) = super::empty_string::rust_library_path(snapshot, entry) else {
             return Nominal::default();
         };
         let path = path.to_string_lossy().replace('\\', "/");

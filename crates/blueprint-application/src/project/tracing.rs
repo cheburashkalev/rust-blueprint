@@ -252,9 +252,11 @@ fn stable_identity_source_edits(
 
 /// Finds named Rust structs whose traced receiver methods can carry an
 /// injected identity safely across the project's temporary trace sources.
+/// The caller supplies filesystem identities; this analysis never opens paths.
 pub fn stable_debug_object_types(
     sources: &std::collections::BTreeMap<PathBuf, String>,
     trace_map: &TraceMap,
+    path_identity: impl Fn(&Path) -> PathBuf,
 ) -> BTreeSet<String> {
     use syn::{spanned::Spanned, visit::Visit};
 
@@ -353,10 +355,10 @@ pub fn stable_debug_object_types(
         }
     }
 
-    #[derive(Default)]
     struct TracedReceivers<'a> {
         current_path: PathBuf,
         functions: &'a [TraceFunction],
+        paths: &'a BTreeMap<&'a Path, PathBuf>,
         owners: BTreeSet<String>,
     }
     impl<'ast> Visit<'ast> for TracedReceivers<'_> {
@@ -383,11 +385,7 @@ pub fn stable_debug_object_types(
                 }
                 let range = function.span().byte_range();
                 self.functions.iter().any(|trace_function| {
-                    trace_function
-                        .source_path
-                        .canonicalize()
-                        .unwrap_or_else(|_| trace_function.source_path.clone())
-                        == self.current_path
+                    self.paths.get(trace_function.source_path.as_path()) == Some(&self.current_path)
                         && trace_function.name == function.sig.ident.to_string()
                         && trace_function.source_range.start <= range.start
                         && range.end <= trace_function.source_range.end
@@ -499,6 +497,15 @@ pub fn stable_debug_object_types(
     let mut traced = BTreeSet::new();
     let mut explicit_copy = BTreeSet::new();
     let mut unsafe_uses = BTreeSet::new();
+    let mut paths = BTreeMap::new();
+    for path in sources
+        .keys()
+        .chain(trace_map.functions.iter().map(|f| &f.source_path))
+    {
+        paths
+            .entry(path.as_path())
+            .or_insert_with(|| path_identity(path));
+    }
     for (path, source) in sources {
         let Ok(file) = syn::parse_file(source) else {
             continue;
@@ -511,11 +518,11 @@ pub fn stable_debug_object_types(
                 .or_default()
                 .push(Declaration { safe });
         }
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         let mut local_receivers = TracedReceivers {
-            current_path: canonical,
+            current_path: paths[path.as_path()].clone(),
             functions: &trace_map.functions,
-            ..Default::default()
+            paths: &paths,
+            owners: BTreeSet::new(),
         };
         local_receivers.visit_file(&file);
         traced.extend(local_receivers.owners);
@@ -615,7 +622,11 @@ pub enum TraceEventKind {
 
 /// Instrument generated source in memory for a trace run. Source files opened by
 /// the editor are never modified by this pass.
-pub fn instrument_code(code: &str, trace_map: &TraceMap) -> Result<String> {
+pub fn instrument_code(
+    code: &str,
+    trace_map: &TraceMap,
+    path_identity: impl Fn(&Path) -> PathBuf,
+) -> Result<String> {
     let sources = BTreeMap::from([(
         trace_map
             .functions
@@ -624,7 +635,7 @@ pub fn instrument_code(code: &str, trace_map: &TraceMap) -> Result<String> {
             .unwrap_or_default(),
         code.to_owned(),
     )]);
-    let stable_types = stable_debug_object_types(&sources, trace_map);
+    let stable_types = stable_debug_object_types(&sources, trace_map, path_identity);
     instrument_code_inner(code, trace_map, true, None, &stable_types, None)
 }
 
@@ -633,8 +644,16 @@ pub fn instrument_code_with_paths(
     trace_map: &TraceMap,
     inject_runtime: bool,
     path_edits: &[(Range<usize>, String)],
+    path_identity: impl Fn(&Path) -> PathBuf,
 ) -> Result<String> {
-    instrument_code_with_paths_and_runtime(code, trace_map, inject_runtime, path_edits, None)
+    instrument_code_with_paths_and_runtime(
+        code,
+        trace_map,
+        inject_runtime,
+        path_edits,
+        None,
+        path_identity,
+    )
 }
 
 pub fn instrument_code_with_paths_and_runtime(
@@ -643,6 +662,7 @@ pub fn instrument_code_with_paths_and_runtime(
     inject_runtime: bool,
     path_edits: &[(Range<usize>, String)],
     runtime_file: Option<&Path>,
+    path_identity: impl Fn(&Path) -> PathBuf,
 ) -> Result<String> {
     let sources = BTreeMap::from([(
         trace_map
@@ -652,7 +672,7 @@ pub fn instrument_code_with_paths_and_runtime(
             .unwrap_or_default(),
         code.to_owned(),
     )]);
-    let stable_types = stable_debug_object_types(&sources, trace_map);
+    let stable_types = stable_debug_object_types(&sources, trace_map, path_identity);
     instrument_code_with_paths_and_runtime_and_objects(
         code,
         trace_map,
@@ -3541,6 +3561,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stable_receiver_identity_uses_normalized_paths_without_opening_files() -> Result<()> {
+        let source = "struct Object { value: i32 }\nimpl Object { fn inspect(&self) -> i32 { self.value } }\n";
+        let original = PathBuf::from("Alias/Source.rs");
+        let recorded = PathBuf::from("Actual/source.rs");
+        let sources = BTreeMap::from([(original.clone(), source.to_owned())]);
+        let mut map = TraceMap::new();
+        map.add_function(TraceFunction {
+            id: "fixture::Object::inspect".into(),
+            name: "inspect".into(),
+            source_path: recorded.clone(),
+            source_range: 0..source.len(),
+            nodes: Vec::new(),
+        })?;
+        assert!(stable_debug_object_types(&sources, &map, Path::to_owned).is_empty());
+        let normalized = stable_debug_object_types(&sources, &map, |path| {
+            if path == original || path == recorded {
+                PathBuf::from("canonical/source.rs")
+            } else {
+                path.to_owned()
+            }
+        });
+        assert_eq!(normalized, BTreeSet::from(["Object".into()]));
+        Ok(())
+    }
+
+    #[test]
     fn trace_instrumentation_keeps_tail_expressions_valid() -> Result<()> {
         use syn::spanned::Spanned;
 
@@ -3575,7 +3621,7 @@ mod tests {
             }],
         })?;
 
-        let instrumented = instrument_code(source, &map)?;
+        let instrumented = instrument_code(source, &map, Path::to_owned)?;
         syn::parse_file(&instrumented)?;
         assert!(instrumented.contains("enter_node_guard"));
         Ok(())
@@ -3636,7 +3682,7 @@ mod tests {
             nodes: Vec::new(),
         })?;
 
-        let instrumented = instrument_code(source, &map)?;
+        let instrumented = instrument_code(source, &map, Path::to_owned)?;
         syn::parse_file(&instrumented)?;
         let trace_types = generated_trace_snapshot_types(&parsed);
         let generated = trace_snapshot_impls(&parsed, map.build_id, &trace_types);

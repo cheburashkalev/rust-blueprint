@@ -450,17 +450,18 @@ pub(super) fn catalog(
 }
 
 pub(super) fn swatch(value: &str) -> Div {
-    swatch_with(value, super::super::pin_palette::tone(value, Default::default()).map(|tone| tone.rgb))
+    swatch_with(value, None)
 }
 
 pub(super) fn swatch_with(value: &str, tone: Option<u32>) -> Div {
+    let tone = tone.or_else(|| {
+        super::super::pin_palette::tone(value, Default::default()).map(|tone| tone.rgb)
+    });
     let signal = match value {
         "bool" => Signal::Bool,
         "char" | "&str" | "String" => Signal::Text,
         "f32" | "f64" => Signal::Float,
         "serde_json::Value" => Signal::Json,
-        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
-        | "usize" => Signal::Int,
         _ => Signal::Rust,
     };
     div()
@@ -476,6 +477,37 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::project::reverse::Functions;
+
+    #[test]
+    fn type_picker_lists_all_integers_separately_with_the_same_teal_swatch() {
+        use blueprint_application::pin_types::INTEGER_PRIMITIVES;
+        let mut found = BTreeSet::new();
+        builtins(|value, _, _| {
+            if INTEGER_PRIMITIVES.contains(&value) {
+                found.insert(value.to_owned());
+            }
+        });
+        assert_eq!(found, INTEGER_PRIMITIVES.map(str::to_owned).into_iter().collect());
+        let mut choices = Vec::new();
+        builtins(|value, _, hint| {
+            if matches!(value, "i32" | "i64") {
+                choices.push((value.to_owned(), hint.to_owned()));
+            }
+        });
+        assert_eq!(choices, [
+            ("i32".to_owned(), "Signed 32-bit integer".to_owned()),
+            ("i64".to_owned(), "Signed 64-bit integer".to_owned()),
+        ]);
+        let teal = Some(gpui::Fill::from(rgb(0x22c99a)));
+        for value in INTEGER_PRIMITIVES.into_iter().chain(["&i8", "&mut usize", "[i16; 2]", "::std::vec::Vec<u128>"]) {
+            assert_eq!(swatch(value).style().background, teal, "{value}");
+            assert_eq!(swatch_with(value, None).style().background, teal, "{value}");
+        }
+        for (value, unchanged) in [("bool", 0xa32a44), ("f64", 0xa5e644),
+            ("char", 0xba9bf4), ("::std::string::String", 0xe833b3), ("crate::i32", 0x91baf1)] {
+            assert_eq!(swatch(value).style().background, Some(gpui::Fill::from(rgb(unchanged))));
+        }
+    }
 
     #[test]
     fn lifetime_arguments_use_the_names_bound_by_the_current_impl_and_method() -> anyhow::Result<()>

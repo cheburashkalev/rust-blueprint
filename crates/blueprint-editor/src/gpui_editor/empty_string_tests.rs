@@ -84,7 +84,7 @@ fn main() {
     let path = dir.path().join("src/main.rs").canonicalize()?;
     let doc = Document::open(&path)?;
     let mut analyzer =
-        crate::gpui_editor::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+        crate::gpui_editor::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
     for name in ["same_name", "main"] {
         let index = doc
             .functions
@@ -231,7 +231,7 @@ fn native_empty_string_upgrades_saved_frame_without_touching_source() -> Result<
                         let parsed: Value = serde_json::from_str(line).ok()?;
                         let message = parsed.get("message")?.as_object()?;
                         let item = serde_json::to_string(message).ok()?;
-                        crate::project::Problem::from_rustc_json(&item, &root)
+                        crate::project::Problem::from_rustc_json(&blueprint_infrastructure::storage::Disk, &item, &root)
                     })
                     .find(|p| {
                         p.code.as_deref() == Some("unused_assignments")

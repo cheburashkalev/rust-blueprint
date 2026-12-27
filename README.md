@@ -222,7 +222,7 @@ cargo run --release --locked
 
 Кнопка [Add arm](docs/bp09/match-add.png) вставляет перед `_` неактивный образец `_ if false`. Замените его нужным условием. Если общего варианта ещё нет, кнопка добавляет `_`. Стрелки перемещают вариант вместе с проводом. Перед удалением отсоедините его провод. Для нескольких инструкций выберите **Block**, для одного выражения — **Expression**.
 
-У **For** отредактируйте **Binding pattern** и подключите **Iterable** или введите выражение, например `0..5`. Для **While** задайте условие. **Body** выполняется на каждой итерации, **Then** — после цикла. Вложенными циклами можно управлять через метку цикла и **Target label** у `break` или `continue`.
+У **For** отредактируйте **Binding pattern** и подключите **Iterable** или введите выражение, например `0..5`. Для **While** задайте условие. **Body** выполняется на каждой итерации, **Then** — после цикла. У **Break** поле **Target** показывает охватывающий цикл или блок. Без метки используется ближайшая допустимая цель; доступную внешнюю цель можно выбрать явно и открыть через **Go to target**. `continue` сохраняет поле **Target label**.
 
 [Матрица создания, импорта, редактирования, генерации и повторного открытия](docs/bp09/README.md) · [Каталог портов](docs/bp09/catalog.md)
 
@@ -316,9 +316,12 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/echo -ContentType appl
 
 ```powershell
 cargo test --locked -p blueprint-application --test session
+cargo test --locked -p blueprint-application --test architecture
 cargo check --locked --no-default-features -p blueprint-domain -p blueprint-compiler -p blueprint-application -p blueprint-infrastructure
 ./scripts/check-architecture.ps1
 ```
+
+Прикладная сессия принимает файловые и инструментальные сервисы через порты. Она готовит транзакции документов и команды Cargo, а приложение связывает их с нативными адаптерами. Тест `architecture` проверяет, что рабочий прикладной код не открывает файлы напрямую и не создаёт системные процессы. Сохранённые Cargo-конфигурации, точки останова и Watches принадлежат прикладной сессии и по-прежнему читаются из прежнего формата `gpui.json`.
 
 ## Проверка
 

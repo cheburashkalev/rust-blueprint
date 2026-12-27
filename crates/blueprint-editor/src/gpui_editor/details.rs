@@ -1,6 +1,7 @@
 #[path = "details_arguments.rs"]
 mod argument_defaults;
 
+use super::canvas::break_display;
 use super::inspector::{Properties, action, checkbox};
 use super::{
     Editor,
@@ -343,7 +344,15 @@ impl Editor {
             return self.local_details(id, name, rust_type, *mutable, cx);
         }
         let mut content = Properties::default();
-        content.group("Node").value("Name", node.display_name());
+        let break_targets = break_display::is_break(&node).then(|| self.session.graph.break_targets(id)).flatten();
+        let break_display = break_targets.as_ref().map(|targets| {
+            let wired = self.session.graph.links.iter().any(|link| {
+                link.to == crate::graph::Pin { node: id, slot: 1 }
+            });
+            break_display::Display::new(&node, targets, wired)
+        });
+        let name = break_display.as_ref().map_or_else(|| node.display_name().into_owned(), |exit| exit.title.clone());
+        content.group("Node").value("Name", name);
         if let Some(syntax) = &node.syntax
             && syntax.variadic.is_some()
         {
@@ -538,7 +547,74 @@ impl Editor {
             Kind::Literal | Kind::Integer | Kind::Text | Kind::Boolean => "Value",
             _ => "Rust / value",
         };
-        if let Some(label) = node.jump_label() {
+        if let (Some(targets), Some(exit)) = (&break_targets, &break_display) {
+            let group = content.group("Flow Control");
+            let current = break_display::current_target(&node, targets);
+            let read_only = self.session.document.as_ref().and_then(Document::read_only_reason).is_some();
+            let options = break_display::target_options(targets, exit.has_saved_value);
+            if read_only || options.is_empty() {
+                group.value("Target", current);
+            } else {
+                group.row("Target", self.select_option(("break-target", id.0), &current, options, cx,
+                    move |editor, next, _, cx| {
+                        if editor.selected != Some(id) {
+                            return;
+                        }
+                        editor.finish_literal(cx);
+                        let result = editor.apply_argument(cx).and_then(|()| editor.session.set_break_target(id, next)).map(|changed| {
+                            if changed {
+                                editor.panel.fields.clear();
+                                editor.panel.arguments.retain(|pin, _| pin.node != id);
+                                editor.record_change("Change Break target", Vec::new());
+                            }
+                        });
+                        editor.property_result(result, cx);
+                    }));
+            }
+            if let Some(resolved) = &targets.resolved {
+                let caption = match resolved.kind {
+                    crate::graph::BreakTargetKind::LabeledBlock => "Go to block",
+                    crate::graph::BreakTargetKind::Loop(_) => "Go to loop",
+                };
+                group.control("Navigate to break target", action(("break-go-to", id.0), caption)
+                    .on_click(cx.listener(move |editor, _, _, cx| {
+                        if editor.selected != Some(id) {
+                            return;
+                        }
+                        let Some(target) = editor.session.graph.break_targets(id).and_then(|targets| targets.resolved) else {
+                            return;
+                        };
+                        editor.finish_literal(cx);
+                        editor.canvas_state.selection.clear();
+                        editor.clear_comments();
+                        editor.selected = Some(target.id);
+                        editor.frame_selection();
+                        cx.notify();
+                    })));
+            }
+            if !read_only && !exit.supports_value && node.default_at(1).is_some() {
+                group.control("Repair imported break value", action(("break-clear-value", id.0), "Clear saved value")
+                    .on_click(cx.listener(move |editor, _, _, cx| {
+                        if editor.selected != Some(id) {
+                            return;
+                        }
+                        editor.finish_literal(cx);
+                        let result = editor.session.clear_break_saved_value(id).map(|changed| {
+                            if changed {
+                                editor.panel.arguments.retain(|pin, _| pin.node != id);
+                                editor.record_change("Clear saved Break value", Vec::new());
+                            }
+                        });
+                        editor.property_result(result, cx);
+                    })));
+            }
+            if let Some(problem) = &exit.diagnostic {
+                group.value("Status", problem.clone());
+            }
+            if self.session.graph.links.iter().any(|link| link.from.node == id) {
+                group.value("Legacy link", "An older graph saved an execution link after Break. It is not an exit target.");
+            }
+        } else if let Some(label) = node.jump_label() {
             content.group("Flow Control").row(
                 "Target label",
                 self.field(Field::JumpLabel, label.to_owned(), cx),
@@ -928,9 +1004,9 @@ impl Editor {
         }
         if let Some(label) = match node.kind {
             Kind::Loop(LoopKind::For, _) => Some("Iterable if unwired"),
-            Kind::RustAction(RustAction::Return(_) | RustAction::Break(_)) => {
-                Some("Value if unwired")
-            }
+            Kind::RustAction(RustAction::Return(_)) => Some("Value if unwired"),
+            Kind::RustAction(RustAction::Break(_))
+                if break_display.as_ref().is_some_and(|exit| exit.supports_value) => Some("Value if unwired"),
             _ => None,
         } {
             content.group("Flow Control").argument_row(
@@ -1030,6 +1106,9 @@ impl Editor {
         let views = super::pin_display::PinViews::new(self, &inferred);
         for (out, title) in [(false, "Input Pins"), (true, "Output Pins")] {
             for slot in 0..node.pin_count(out) {
+                if break_display.as_ref().is_some_and(|exit| !exit.shows_pin(out, slot)) {
+                    continue;
+                }
                 let pin = crate::graph::Pin { node: id, slot };
                 let Some(view) = views.get(pin, out) else { continue };
                 let ty = if let Some(action) = &adapter {
@@ -1043,7 +1122,14 @@ impl Editor {
                 } else {
                     view.type_text().to_owned()
                 };
-                content.group(title).value(view.name, ty);
+                let name = if slot == 1 && !out
+                    && break_display.as_ref().is_some_and(|exit| !exit.supports_value)
+                {
+                    "Saved value"
+                } else {
+                    view.name
+                };
+                content.group(title).value(name, ty);
             }
         }
         content

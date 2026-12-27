@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
 use std::io::{Read, Seek};
+#[cfg(any(test, feature = "test-support"))]
 use tempfile::NamedTempFile;
 
 pub struct PreparedRender {
@@ -18,6 +20,7 @@ impl PreparedRender {
 
 // A journal is confined to the adjacent source and sidecar. Never interpret
 // paths from the journal or replay a source write when opening a project.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Serialize, Deserialize)]
 struct PendingSave {
     version: u32,
@@ -31,7 +34,8 @@ pub fn pending_path(source: &Path) -> PathBuf {
     sidecar_path(source).with_extension("json.pending")
 }
 
-pub fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(path.parent().context("Missing parent directory")?)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
@@ -46,6 +50,7 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
     Ok(file)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl PendingSave {
     fn publish(&self, path: &Path) -> Result<fs::File> {
         let file = stage(path, &serde_json::to_vec(self)?)?;
@@ -57,7 +62,38 @@ impl PendingSave {
     }
 }
 
-pub fn recover(source: &Path) -> Result<()> {
+pub(super) fn validate_pending_layout(current_source: &str, current: Option<&[u8]>, after: &[u8]) -> Result<()> {
+    if let Some(bytes) = current {
+        let previous: SavedFile = serde_json::from_slice(bytes)?;
+        ensure!(
+            (1..=ports::FORMAT).contains(&previous.version),
+            "Cannot replace a newer graph format"
+        );
+    }
+    let mut saved: SavedFile = serde_json::from_slice(after)?;
+    saved.resolve_ports()?;
+    let functions = Functions::parse(current_source)?;
+    let active = saved
+        .views
+        .iter()
+        .find(|view| view.active)
+        .context("Missing active view")?;
+    let function = functions
+        .items
+        .iter()
+        .filter(|f| f.name == active.name)
+        .nth(active.occurrence)
+        .context("Missing recovered function")?;
+    ensure!(
+        current_source.get(function.item_range.clone()) == Some(active.source.as_str()),
+        "Pending graph no longer matches its function"
+    );
+    active.graph.validate_saved()?;
+    Ok(())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn recover(source: &Path) -> Result<()> {
     let path = pending_path(source);
     let file = match fs::File::options().read(true).write(true).open(&path) {
         Ok(file) => file,
@@ -80,32 +116,7 @@ pub fn recover(source: &Path) -> Result<()> {
     let current_layout = read_optional(&layout)?;
     let current = current_layout.as_deref();
     if current_source == pending.source_after && current == before {
-        if let Some(bytes) = current {
-            let previous: SavedFile = serde_json::from_slice(bytes)?;
-            ensure!(
-                (1..=ports::FORMAT).contains(&previous.version),
-                "Cannot replace a newer graph format"
-            );
-        }
-        let mut saved: SavedFile = serde_json::from_slice(after)?;
-        saved.resolve_ports()?;
-        let functions = Functions::parse(&current_source)?;
-        let active = saved
-            .views
-            .iter()
-            .find(|view| view.active)
-            .context("Missing active view")?;
-        let function = functions
-            .items
-            .iter()
-            .filter(|f| f.name == active.name)
-            .nth(active.occurrence)
-            .context("Missing recovered function")?;
-        ensure!(
-            current_source.get(function.item_range.clone()) == Some(active.source.as_str()),
-            "Pending graph no longer matches its function"
-        );
-        active.graph.validate_saved()?;
+        validate_pending_layout(&current_source, current, after)?;
         let staged = stage(&layout, after)?;
         ensure!(
             read_optional(&layout)? == current_layout
@@ -127,14 +138,37 @@ pub fn recover(source: &Path) -> Result<()> {
 }
 
 impl Document {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_rendered_transaction(
+        &self,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+        rendered: (String, NodeSpans),
+    ) -> Result<PreparedRender> {
+        self.check_snapshot()?;
+        self.prepare_rendered(index, graph, camera, rendered)
+    }
+
+    pub fn prepare_rendered_transaction_with(
+        &self,
+        store: &dyn crate::ports::DocumentStore,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+        rendered: (String, NodeSpans),
+    ) -> Result<PreparedRender> {
+        self.check_snapshot_with(store)?;
+        self.prepare_rendered(index, graph, camera, rendered)
+    }
+
+    fn prepare_rendered(
         &self,
         index: usize,
         graph: &Graph,
         camera: ([f32; 2], f32, Option<NodeId>),
         (updated, spans): (String, NodeSpans),
     ) -> Result<PreparedRender> {
-        self.check_snapshot()?;
         graph.validate_saved()?;
         ensure!(
             camera.0.iter().all(|v| v.is_finite()) && camera.1.is_finite() && camera.1 > 0.0,
@@ -227,6 +261,45 @@ impl Document {
         self.sidecar_bytes = Some(prepared.bytes);
     }
 
+    pub fn save_view_with(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+    ) -> Result<()> {
+        let rendered = self.render_function(index, graph)?;
+        self.save_rendered_with(store, index, graph, camera, rendered)
+    }
+
+    pub fn save_rendered_with(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+        rendered: (String, NodeSpans),
+    ) -> Result<()> {
+        self.check_snapshot_with(store)?;
+        let prepared = self.prepare_rendered(index, graph, camera, rendered)?;
+        let saved = store.save_document(crate::ports::SaveDocument {
+            path: &self.path,
+            identity: &self.identity,
+            source_before: &self.source,
+            source_after: &prepared.source,
+            layout_before: self.sidecar_bytes.as_deref(),
+            layout_after: &prepared.bytes,
+        });
+        if saved.is_err() {
+            // Retain the document; a concurrent write/journal, if present, must be resolved by reopening.
+            let _ = self.check_snapshot_with(store);
+        }
+        saved?;
+        self.finish_rendered_transaction(prepared);
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_view(
         &mut self,
         index: usize,
@@ -237,6 +310,7 @@ impl Document {
         self.save_rendered(index, graph, camera, rendered)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_rendered(
         &mut self,
         index: usize,

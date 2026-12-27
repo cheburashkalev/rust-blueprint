@@ -39,7 +39,6 @@ mod sidebar;
 mod signature;
 mod source;
 use blueprint_application::symbols;
-mod test_results;
 mod trace_view;
 mod visual_macros;
 mod welcome;
@@ -47,7 +46,7 @@ mod welcome;
 use crate::{
     graph::{Graph, Kind, NodeId},
     project::{
-        self, CargoAction, CargoConfiguration, CargoProject, CargoTestScope, RunJob,
+        self, CargoAction, CargoProject, CargoTestScope, RunJob,
     },
 };
 use anyhow::{Context as _, Result};
@@ -60,7 +59,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -111,22 +110,7 @@ actions!(
     ]
 );
 
-#[derive(Clone)]
-struct RecordedPinPreview {
-    thread: i64,
-    frame: i64,
-    expression: String,
-    value: project::DebugVariable,
-}
-
-#[derive(Clone)]
-struct DebugStopHistoryEntry {
-    pin_previews: VecDeque<RecordedPinPreview>,
-    snapshot: project::DebugSnapshot,
-    inspected_frames: std::collections::BTreeMap<(i64, i64), project::DebugSnapshot>,
-    trace_sequence: Option<u64>,
-    timestamp_millis: u128,
-}
+use blueprint_application::execution::{DebugStopHistoryEntry, preferences::ExecutionPreferences};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -180,7 +164,6 @@ struct Editor {
     trace_expanded_watches: std::collections::BTreeSet<(u64, String, Vec<usize>)>,
     debug_pane: trace_view::DebugPane,
     recorded_frame_selection: Option<(u64, i64, i64)>,
-    debug_stop_history: VecDeque<DebugStopHistoryEntry>,
     debug_history_expanded: bool,
     data_flow_breakpoints_open: bool,
     data_flow_trace_open: bool,
@@ -222,7 +205,6 @@ struct Editor {
     test_arguments: Vec<TestArgumentInput>,
     test_expected: Option<Entity<input::TextInput>>,
     test_target: Option<(PathBuf, usize, String)>,
-    test_failures: Vec<test_results::FailedTest>,
     cargo_config_action: CargoAction,
     cargo_config_test_scope: CargoTestScope,
     pending_visual_macro: Option<(visual_macros::Definition, [f32; 2], String)>,
@@ -265,15 +247,6 @@ struct Settings {
     #[serde(skip)]
     action_test_path: Option<PathBuf>,
     advanced_rust_nodes: bool,
-    breakpoints: breakpoints::Store,
-    #[serde(default)]
-    graph_watches: Vec<breakpoints::GraphWatch>,
-    #[serde(default)]
-    expression_watches: Vec<breakpoints::ExpressionWatch>,
-    #[serde(default = "default_watch_id")]
-    next_watch_id: u64,
-    dap_adapter: Option<PathBuf>,
-    cargo_configurations: Vec<CargoConfiguration>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -294,38 +267,57 @@ impl Default for Settings {
             #[cfg(test)]
             action_test_path: None,
             advanced_rust_nodes: false,
-            breakpoints: Default::default(),
-            graph_watches: Vec::new(),
-            expression_watches: Vec::new(),
-            next_watch_id: 1,
-            dap_adapter: None,
-            cargo_configurations: Vec::new(),
         }
     }
 }
 
-fn default_watch_id() -> u64 {
-    1
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SettingsFile {
+    #[serde(flatten)]
+    ui: Settings,
+    #[serde(flatten)]
+    execution: ExecutionPreferences,
 }
-impl Settings {
-    fn load(store: &dyn blueprint_application::ports::SettingsStore) -> Self {
-        let mut s: Self = store.load().ok()
+
+#[derive(Serialize)]
+struct SettingsFileRef<'a> {
+    #[serde(flatten)]
+    ui: &'a Settings,
+    #[serde(flatten)]
+    execution: &'a ExecutionPreferences,
+}
+
+impl SettingsFile {
+    fn load(services: blueprint_application::ports::Services) -> Self {
+        let store = services.settings;
+        let mut settings: Self = store.load().ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_else(|| Self {
-                recent: store.legacy_recent().unwrap_or_default(),
+                ui: Settings {
+                    recent: store.legacy_recent().unwrap_or_default(),
+                    ..Default::default()
+                },
                 ..Default::default()
             });
-        s.recent.retain(|p| CargoProject::is_blueprint_manifest(p));
-        s
-    }
-
-    fn save(&self, store: &dyn blueprint_application::ports::SettingsStore) -> Result<()> {
-        store.save(&serde_json::to_vec(self)?)
+        settings.ui.recent.retain(|p| CargoProject::is_blueprint_manifest_with(p, services.manifests));
+        settings
     }
 
     #[cfg(test)]
     fn save_to(&self, path: &std::path::Path) -> Result<()> {
-        blueprint_infrastructure::storage::save_settings_to(path,&serde_json::to_vec(self)?)
+        blueprint_infrastructure::storage::save_settings_to(path, &serde_json::to_vec(&SettingsFileRef {
+            ui: &self.ui, execution: &self.execution,
+        })?)
+    }
+}
+
+impl Editor {
+    fn save_settings(&self) -> Result<()> {
+        self.services.settings.save(&serde_json::to_vec(&SettingsFileRef {
+            ui: &self.settings,
+            execution: &self.session.execution_preferences,
+        })?)
     }
 }
 
@@ -333,6 +325,46 @@ impl Settings {
 mod cargo_configuration_settings_tests {
     use super::*;
 
+    #[test]
+    fn legacy_flat_execution_settings_are_read_and_written_without_changing_keys() -> Result<()> {
+        let raw = serde_json::json!({
+            "left_width": 351.0,
+            "breakpoints": {"next_id": 12, "breakpoints": [{
+                "id": 11, "path": "src/main.rs", "line": 3, "enabled": true,
+                "anchor": {"line":"run()","before":"fn main()","after":"}"},
+                "resolved_line": 99, "adapter_message": "temporary",
+                "hit_condition": ">= 2"
+            }]},
+            "graph_watches": [{
+                "id": 15, "path": "src/main.rs",
+                "target": {"function_name":"main","occurrence":0,"node":42},
+                "slot":0,"name":"Index","expression":"v42"
+            }],
+            "expression_watches": [{"id":16,"expression":"v42 * 2"}],
+            "next_watch_id": 17,
+            "dap_adapter": "adapter/codelldb.exe",
+            "cargo_configurations": []
+        });
+        let loaded: SettingsFile = serde_json::from_value(raw)?;
+        assert_eq!(loaded.ui.left_width, 351.0);
+        let point = &loaded.execution.breakpoints.all()[0];
+        assert_eq!(point.hit_condition.as_deref(), Some(">= 2"));
+        assert_eq!(point.resolved_line, None);
+        assert_eq!(point.adapter_message, None);
+        assert!(!loaded.execution.graph_watches[0].output);
+        assert_eq!(loaded.execution.next_watch_id, 17);
+        let encoded = serde_json::to_value(SettingsFileRef {
+            ui: &loaded.ui, execution: &loaded.execution,
+        })?;
+        assert_eq!(encoded["expression_watches"][0]["expression"], "v42 * 2");
+        assert_eq!(encoded["dap_adapter"], "adapter/codelldb.exe");
+        assert!(encoded.get("ui").is_none() && encoded.get("execution").is_none());
+        assert!(encoded["breakpoints"]["breakpoints"][0].get("resolved_line").is_none());
+        let legacy_without_debug: SettingsFile = serde_json::from_str(r#"{"left_width":380.0}"#)?;
+        assert_eq!(legacy_without_debug.execution.next_watch_id, 1);
+        assert_eq!(legacy_without_debug.ui.right_width, Settings::default().right_width);
+        Ok(())
+    }
     #[test]
     fn graph_pin_watches_round_trip_in_user_settings() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -353,20 +385,20 @@ mod cargo_configuration_settings_tests {
             name: "Add · Output".into(),
             expression: "v42".into(),
         };
-        let mut settings = Settings::default();
-        settings.graph_watches.push(watch.clone());
-        let expression_watch = breakpoints::ExpressionWatch {
+        let mut settings = SettingsFile::default();
+        settings.execution.graph_watches.push(watch.clone());
+        let expression_watch = blueprint_application::execution::preferences::ExpressionWatch {
             id: 8,
             expression: "account.balance > 0".into(),
         };
-        settings.expression_watches.push(expression_watch.clone());
-        settings.next_watch_id = 9;
+        settings.execution.expression_watches.push(expression_watch.clone());
+        settings.execution.next_watch_id = 9;
         settings.save_to(&path)?;
 
-        let restored: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
-        assert_eq!(restored.graph_watches, vec![watch]);
-        assert_eq!(restored.expression_watches, vec![expression_watch]);
-        assert_eq!(restored.next_watch_id, 9);
+        let restored: SettingsFile = serde_json::from_slice(&std::fs::read(path)?)?;
+        assert_eq!(restored.execution.graph_watches, vec![watch]);
+        assert_eq!(restored.execution.expression_watches, vec![expression_watch]);
+        assert_eq!(restored.execution.next_watch_id, 9);
         Ok(())
     }
 
@@ -374,7 +406,7 @@ mod cargo_configuration_settings_tests {
     fn cargo_configurations_round_trip_in_user_settings_without_environment_values() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("gpui.json");
-        let configuration = CargoConfiguration {
+        let configuration = project::CargoConfiguration {
             name: "app smoke test".into(),
             manifest: directory.path().join("Cargo.toml"),
             package_id: "path+file:///workspace/app#app@0.1.0".into(),
@@ -388,8 +420,8 @@ mod cargo_configuration_settings_tests {
             program_arguments: vec!["smoke".into()],
             working_directory: directory.path().to_owned(),
         };
-        let mut settings = Settings::default();
-        settings.cargo_configurations.push(configuration.clone());
+        let mut settings = SettingsFile::default();
+        settings.execution.cargo_configurations.push(configuration.clone());
         settings.save_to(&path)?;
 
         let encoded = std::fs::read(&path)?;
@@ -400,8 +432,8 @@ mod cargo_configuration_settings_tests {
         assert!(!stored.contains_key("environment"));
         assert!(!stored.contains_key("env"));
 
-        let restored: Settings = serde_json::from_slice(&encoded)?;
-        assert_eq!(restored.cargo_configurations, vec![configuration]);
+        let restored: SettingsFile = serde_json::from_slice(&encoded)?;
+        assert_eq!(restored.execution.cargo_configurations, vec![configuration]);
 
         let mut legacy = json;
         legacy["cargo_configurations"][0]
@@ -412,12 +444,12 @@ mod cargo_configuration_settings_tests {
             .as_object_mut()
             .context("configuration object")?
             .remove("test_filter");
-        let restored: Settings = serde_json::from_value(legacy)?;
+        let restored: SettingsFile = serde_json::from_value(legacy)?;
         assert_eq!(
-            restored.cargo_configurations[0].test_scope,
+            restored.execution.cargo_configurations[0].test_scope,
             CargoTestScope::Target
         );
-        assert_eq!(restored.cargo_configurations[0].test_filter, "");
+        assert_eq!(restored.execution.cargo_configurations[0].test_filter, "");
         Ok(())
     }
 }
@@ -533,9 +565,10 @@ impl Editor {
         let graph = Graph::demo();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let SettingsFile { ui: settings, execution } = SettingsFile::load(services);
         let mut editor = Self {
             services,
-            session: blueprint_application::session::EditorSession::new(graph, (services.load_plugins)(), analyzer::Analyzer::new(services.analyzer)),
+            session: blueprint_application::session::EditorSession::new(graph, (services.load_plugins)(), analyzer::Analyzer::new(services.analyzer, services.documents, services.std_source_path)),
             focus,
             selected: None,
             pan: [6., 8.],
@@ -564,7 +597,6 @@ impl Editor {
             trace_expanded_watches: std::collections::BTreeSet::new(),
             debug_pane: Default::default(),
             recorded_frame_selection: None,
-            debug_stop_history: VecDeque::new(),
             debug_history_expanded: false,
             data_flow_breakpoints_open: false,
             data_flow_trace_open: false,
@@ -619,7 +651,6 @@ impl Editor {
             test_arguments: Vec::new(),
             test_expected: None,
             test_target: None,
-            test_failures: Vec::new(),
             cargo_config_action: CargoAction::Run,
             cargo_config_test_scope: CargoTestScope::Target,
             pending_visual_macro: None,
@@ -627,13 +658,14 @@ impl Editor {
             welcome: true,
             clone_loader: None,
             view_menu: false,
-            settings: Settings::load(services.settings),
+            settings,
             libs: Default::default(),
             file_actions: Default::default(),
             sidebar: Default::default(),
             standard_loader: None,
             bounds: [800., 500.],
         };
+        editor.session.execution_preferences = execution;
         // Generic bounds need the trait index even with advanced nodes hidden.
         editor.reload_standard_catalog(cx);
         editor.watch_jobs(cx);
@@ -657,6 +689,9 @@ impl Editor {
         self.source_view = None;
         self.maintain_folds();
         let graph_changed = self.session.graph != self.session.previous;
+        if graph_changed {
+            self.clear_route_point();
+        }
         match self.session.checkpoint(label, files) {
             Ok(true) => self.clear_diagnostic_views(),
             Ok(false) => {}
@@ -690,6 +725,7 @@ impl Editor {
         self.source_view = None;
         if change.graph_changed {
             self.clear_comments();
+            self.clear_route_point();
         }
         self.validate_scope();
         self.selected = self.selected.filter(|id| self.session.graph.nodes.contains_key(id));

@@ -565,6 +565,7 @@ enum Step {
     Else(usize),
     End(usize),
     EndStatement(usize),
+    LeaveBreakScope,
     ElseChain(usize),
     Arm(usize, NodeId, usize),
     EndArm(usize, bool, usize, NodeId, usize),
@@ -578,6 +579,7 @@ impl Flow<'_> {
     pub fn emit(&self, entry: NodeId, request: Option<NodeId>, code: &mut String) -> Result<bool> {
         let destination = |node, slot| self.outputs.get(&Pin { node, slot }).copied();
         let mut pending = vec![Step::Visit(destination(entry, 0), 1)];
+        let mut break_scopes = Vec::new();
         let mut serves = false;
         while let Some(step) = pending.pop() {
             let (id, depth) = match step {
@@ -606,6 +608,10 @@ impl Flow<'_> {
                 }
                 Step::EndStatement(depth) => {
                     writeln!(code, "{}}};", "    ".repeat(depth))?;
+                    continue;
+                }
+                Step::LeaveBreakScope => {
+                    break_scopes.pop();
                     continue;
                 }
                 Step::ElseChain(depth) => {
@@ -821,7 +827,13 @@ impl Flow<'_> {
                         RustAction::Assign(semicolon) | RustAction::Evaluate(semicolon) => {
                             (true, semicolon)
                         }
-                        RustAction::Return(semicolon) | RustAction::Break(semicolon) => {
+                        RustAction::Return(semicolon) => (false, semicolon),
+                        RustAction::Break(semicolon) => {
+                            if let Some(targets) = self.graph.break_targets_in_scopes(id, &break_scopes)
+                                && let Some(problem) = targets.diagnostic
+                            {
+                                anyhow::bail!(problem);
+                            }
                             (false, semicolon)
                         }
                         RustAction::Continue
@@ -1026,6 +1038,7 @@ impl Flow<'_> {
                     };
                     let separator = code_separator(header, &indent, " ");
                     writeln!(code, "{header}{separator}{{")?;
+                    break_scopes.push(id);
                     pending.extend([
                         Step::Visit(destination(id, 1), depth),
                         if semicolon {
@@ -1033,6 +1046,7 @@ impl Flow<'_> {
                         } else {
                             Step::End(depth)
                         },
+                        Step::LeaveBreakScope,
                         Step::Visit(then, depth + 1),
                     ]);
                     self.record(start..code.len(), id);

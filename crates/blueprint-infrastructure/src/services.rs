@@ -18,18 +18,18 @@ impl ProjectRunner for NativeRunner {
                 setup,
                 trace: Some(map),
             } => run_traced(code, setup, map, ()),
-            Launch::Check { command, root } => check_cargo(command, root, ()),
+            Launch::Check { command, root } => check_cargo(materialize_cargo(&command), root, ()),
             Launch::Cargo {
                 command,
                 root,
                 isolated,
-            } => run_cargo_interactive(command, root, isolated, ()),
+            } => run_cargo_interactive(materialize_cargo(&command), root, isolated, ()),
             Launch::Trace {
                 command,
                 root,
                 target,
                 map,
-            } => run_cargo_traced(command, root, target, map, ()),
+            } => run_cargo_traced(materialize_cargo(&command), root, target, map, ()),
             Launch::Debug {
                 command,
                 root,
@@ -37,7 +37,7 @@ impl ProjectRunner for NativeRunner {
                 adapter,
                 breakpoints,
                 map,
-            } => debug_cargo(command, root, target, adapter, breakpoints, map, ()),
+            } => debug_cargo(materialize_cargo(&command), root, target, adapter, breakpoints, map, ()),
         }
     }
     fn trace_node(&self, frame: &DebugFrame, map: &TraceMap) -> Option<(String, NodeId)> {
@@ -61,14 +61,18 @@ impl ProjectRunner for NativeRunner {
 }
 pub fn services() -> Services {
     Services {
-        command_output: std::process::Command::output,
+        command_output,
         analyzer: crate::analyzer::connect,
+        std_source_path: crate::analyzer::std_source_path,
         runner: &NativeRunner,
         clone_repo: crate::network::clone_repo,
         fetch_crates: crate::network::fetch,
         documents: &crate::storage::Disk,
+        manifests: &crate::storage::Disk,
+        project_artifacts: &crate::project::artifacts::DiskArtifacts,
         settings: &crate::storage::Disk,
         standard_library: crate::standard::load,
+        load_library_docs: crate::standard::workspace_docs,
         load_plugins: crate::plugins::load,
     }
 }

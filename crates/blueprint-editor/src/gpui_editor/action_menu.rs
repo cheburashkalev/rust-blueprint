@@ -404,7 +404,7 @@ impl Editor {
                     .as_ref()
                     .is_some_and(|c| c.packages[*p].is_http_api())
             })
-            .map(|_| self.session.is_active_entrypoint(self.session.function));
+            .map(|_| self.session.is_active_entrypoint(self.services.documents, self.session.function));
         let mut choices: Vec<Choice> = self
             .node_catalog()?
             .into_iter()
@@ -1002,7 +1002,7 @@ impl Editor {
                     ) {
                         Ok(_) => {
                             self.settings.note_action(key);
-                            if let Err(error) = self.settings.save_action_preferences(self.services.settings) {
+                            if let Err(error) = self.save_action_preferences() {
                                 self.report(Err(error));
                             }
                             self.panel.menu = None;
@@ -1027,7 +1027,7 @@ impl Editor {
                         self.panel.menu = None;
                         self.changed();
                         self.settings.note_action(key);
-                        if let Err(error) = self.settings.save_action_preferences(self.services.settings) {
+                        if let Err(error) = self.save_action_preferences() {
                             self.report(Err(error));
                         }
                         window.focus(&self.focus, cx);
@@ -1060,7 +1060,7 @@ impl Editor {
         menu.scroll
             .scroll_to_item(menu.active, ScrollStrategy::Center);
         window.focus(&menu.query.read(cx).focus_handle(cx), cx);
-        if let Err(error) = self.settings.save_action_preferences(self.services.settings) {
+        if let Err(error) = self.save_action_preferences() {
             self.report(Err(error));
         }
         cx.notify();
@@ -1132,7 +1132,7 @@ impl Editor {
                     if e.searching_actions() {
                         e.watch_jobs(cx);
                     }
-                    let result = e.settings.save_action_preferences(e.services.settings);
+                    let result = e.save_action_preferences();
                     e.report(result);
                     cx.notify();
                 }

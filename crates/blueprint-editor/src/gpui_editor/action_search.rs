@@ -218,19 +218,23 @@ impl Settings {
         self.recent_actions.insert(0, key);
         self.recent_actions.truncate(12);
     }
-    pub(in crate::gpui_editor) fn save_action_preferences(&self, store: &dyn blueprint_application::ports::SettingsStore) -> anyhow::Result<()> {
+}
+
+impl super::Editor {
+    pub(in crate::gpui_editor) fn save_action_preferences(&self) -> anyhow::Result<()> {
         #[cfg(test)]
         {
-            let _ = store;
-            if let Some(path) = self.action_test_path.as_deref() {
-                return self.save_to(path);
+            let bytes = serde_json::to_vec(&crate::gpui_editor::SettingsFileRef {
+                ui: &self.settings,
+                execution: &self.session.execution_preferences,
+            })?;
+            if let Some(path) = self.settings.action_test_path.as_deref() {
+                return blueprint_infrastructure::storage::save_settings_to(path, &bytes);
             }
             let dir = tempfile::tempdir()?;
-            self.save_to(&dir.path().join("gpui.json"))
+            blueprint_infrastructure::storage::save_settings_to(&dir.path().join("gpui.json"), &bytes)
         }
         #[cfg(not(test))]
-        {
-            self.save(store)
-        }
+        self.save_settings()
     }
 }

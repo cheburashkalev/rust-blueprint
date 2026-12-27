@@ -156,7 +156,7 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                         }
                         let at = pin_offset(node, 1, false);
                         assert_eq!(style::pin_at(node, [at[0] + 40., at[1]]), None);
-                        assert!(wire_geometry(&e.session.graph, hover).wires.iter().any(|(_, to, _, _)| *to == at));
+                        assert!(wire_geometry(&e.session.graph, hover).wires.iter().any(|wire| wire.curve.0[3] == at));
                         cx.notify();
                     })?;
                     window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;

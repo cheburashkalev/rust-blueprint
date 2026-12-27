@@ -276,7 +276,7 @@ fn main() {
     let dir = tempfile::tempdir()?;
     crate::project::write_project(source, dir.path(), &Default::default())?;
     let path = dir.path().join("src/main.rs").canonicalize()?;
-    let mut analyzer = super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect);
+    let mut analyzer = super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
     let snapshot = analyzer.snapshot(&path, source, 1)?;
     let cases = [
         ("let v1 = receive();", 1, 1, None),

@@ -1,6 +1,9 @@
 use super::*;
 #[path = "comment_ui.rs"]
 mod ui;
+#[cfg(test)]
+#[path = "comment_resize_tests.rs"]
+mod resize_tests;
 use crate::gpui_editor::{input::TextInput, shortcuts};
 use crate::graph::{CommentFrame, Graph};
 use gpui::{Entity, Focusable, Window};
@@ -14,15 +17,80 @@ pub(super) struct Comments {
     pub drag: Option<Move>,
     pub edit: Option<Draft>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ResizeHandle {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl ResizeHandle {
+    fn sides(self) -> [i8; 2] {
+        match self {
+            Self::TopLeft => [-1, -1],
+            Self::Top => [0, -1],
+            Self::TopRight => [1, -1],
+            Self::Left => [-1, 0],
+            Self::Right => [1, 0],
+            Self::BottomLeft => [-1, 1],
+            Self::Bottom => [0, 1],
+            Self::BottomRight => [1, 1],
+        }
+    }
+
+    fn cursor(self) -> CursorStyle {
+        match self {
+            Self::TopLeft | Self::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+            Self::TopRight | Self::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+            Self::Left | Self::Right => CursorStyle::ResizeLeftRight,
+            Self::Top | Self::Bottom => CursorStyle::ResizeUpDown,
+        }
+    }
+
+    fn resize(
+        self,
+        mut position: [f32; 2],
+        mut size: [f32; 2],
+        shift: [f32; 2],
+    ) -> ([f32; 2], [f32; 2]) {
+        for (axis, side) in self.sides().into_iter().enumerate() {
+            // A click or movement along the other axis must not adjust an
+            // old frame that was saved below today's drag minimum.
+            if side == 0 || shift[axis] == 0. {
+                continue;
+            }
+            let previous = size[axis];
+            size[axis] = (previous + shift[axis] * f32::from(side))
+                .max([160., 96.][axis]);
+            if side < 0 {
+                position[axis] += previous - size[axis];
+            }
+        }
+        (position, size)
+    }
+}
+
 pub(super) struct Move {
     index: usize,
     start: [f32; 2],
-    resize: bool,
+    resize: Option<ResizeHandle>,
+    position: [f32; 2],
     size: [f32; 2],
     frames: Vec<(usize, [f32; 2])>,
     nodes: Vec<(NodeId, [f32; 2])>,
     bends: Vec<(usize, usize, [f32; 2])>,
 }
+impl Move {
+    pub(in crate::gpui_editor::canvas) fn cursor(&self) -> Option<CursorStyle> {
+        self.resize.map(ResizeHandle::cursor)
+    }
+}
+
 pub(super) struct Draft {
     target: Target,
     title: Entity<TextInput>,
@@ -74,6 +142,7 @@ impl Editor {
             .filter(|&i| self.session.graph.frames.get(i).is_some())
     }
     pub(in crate::gpui_editor) fn select_frame(&mut self, index: usize) {
+        self.clear_route_point();
         self.selected = None;
         self.canvas_state.selection.clear();
         self.canvas_state.comments.selected = Some(index);
@@ -138,12 +207,17 @@ impl Editor {
         );
     }
 
-    pub(super) fn begin_comment(&mut self, index: usize, start: [f32; 2], resize: bool) {
+    pub(super) fn begin_comment(
+        &mut self,
+        index: usize,
+        start: [f32; 2],
+        resize: Option<ResizeHandle>,
+    ) {
         self.cancel_canvas_gesture();
         let Some(f) = self.session.graph.frames.get(index) else {
             return;
         };
-        let (ids, indices) = if !resize && f.move_contents {
+        let (ids, indices) = if resize.is_none() && f.move_contents {
             enclosed(&self.session.graph, index)
         } else {
             (BTreeSet::new(), vec![index])
@@ -170,6 +244,7 @@ impl Editor {
             index,
             start,
             resize,
+            position: f.position,
             size: f.size,
             frames,
             nodes,
@@ -184,9 +259,12 @@ impl Editor {
         };
         let shift = [at[0] - d.start[0], at[1] - d.start[1]];
         let moved = |p: [f32; 2]| [p[0] + shift[0], p[1] + shift[1]];
-        if d.resize {
-            let size = moved(d.size);
-            self.session.graph.frames[d.index].size = [size[0].max(160.), size[1].max(96.)];
+        if let Some(handle) = d.resize {
+            let (position, size) = handle.resize(d.position, d.size, shift);
+            if let Some(frame) = self.session.graph.frames.get_mut(d.index) {
+                frame.position = position;
+                frame.size = size;
+            }
             return;
         }
         for &(i, p) in &d.frames {

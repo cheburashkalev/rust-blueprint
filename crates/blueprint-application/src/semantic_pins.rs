@@ -525,7 +525,7 @@ pub fn resolve_nominal_locations(
         .iter()
         .zip(replies)
         .filter_map(|(&(pin, _), reply)| {
-            let known = pin_types::definition(&reply);
+            let known = pin_types::definition(snapshot, &reply);
             (known.string || known.vec).then_some((pin, known))
         })
         .collect()
@@ -1060,7 +1060,7 @@ pub fn resolve_argument_facts(
         && let Ok(replies) = request_pin_batches(snapshot, path, source, &definitions)
     {
         for (pin, reply) in identity_pins.into_iter().zip(replies) {
-            let proof = pin_types::definition(&reply);
+            let proof = pin_types::definition(snapshot, &reply);
             identities
                 .entry(pin)
                 .and_modify(|old| {
@@ -1663,7 +1663,7 @@ pub fn resolve_with_nominals(
         && let Ok(replies) = snapshot.request_many(path, &analysis_source, &proof_requests)
     {
         for (pin, reply) in proof_pins.into_iter().zip(replies) {
-            let known = pin_types::definition(&reply);
+            let known = pin_types::definition(snapshot, &reply);
             nominals
                 .entry(pin)
                 .and_modify(|old| {

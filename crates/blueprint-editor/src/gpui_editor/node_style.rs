@@ -47,7 +47,7 @@ pub(super) const BORDER: f32 = 1.;
 pub(super) const VALUE_HEIGHT: f32 = 30.;
 pub(super) const PIN_BOX: f32 = 20.;
 pub(super) const PIN_INSET: f32 = BORDER + PIN_BOX * 0.5;
-pub(super) const RADIUS: f32 = 5.;
+pub(super) const RADIUS: f32 = 7.;
 pub(super) const FONT: f32 = 12.;
 pub(super) const CAPTION: f32 = 10.;
 pub(super) const DETAIL_ZOOM: f32 = 0.65;
@@ -168,13 +168,18 @@ pub(super) fn card_radius(node: &Node) -> f32 {
         VARIABLE_GET_ROW * 0.5 + BORDER
     } else if variable_set_name(node).is_some() {
         10.
+    } else if collection_card(node) == Some(CollectionCard::Get) {
+        5.
     } else {
         RADIUS
     }
 }
 
 pub(super) fn shows_value_footer(node: &Node) -> bool {
-    !node.value.is_empty() && variable_get_name(node).is_none() && variable_set_name(node).is_none()
+    !node.value.is_empty()
+        && !super::break_display::is_break(node)
+        && variable_get_name(node).is_none()
+        && variable_set_name(node).is_none()
 }
 
 pub(super) fn card_width(node: &Node) -> f32 {
@@ -330,7 +335,45 @@ impl gpui::Render for Hint {
     }
 }
 
-pub(super) fn header_color(node: &Node) -> u32 {
+/// Visual class of a card's effective pins; never derived from its title or
+/// from a data type. In particular this reflects Each/On Exec mode changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CardFlow {
+    DataOnly,
+    Exec,
+}
+
+pub(super) fn card_flow(node: &Node) -> CardFlow {
+    if [false, true].into_iter().any(|output| {
+        (0..node.pin_count(output))
+            .any(|slot| matches!(node.pin(slot, output), Some((_, Signal::Flow))))
+    }) {
+        CardFlow::Exec
+    } else {
+        CardFlow::DataOnly
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FaceColors {
+    pub top: u32,
+    pub body: u32,
+}
+
+pub(super) fn face_colors(node: &Node) -> FaceColors {
+    let (top, body) = match card_flow(node) {
+        CardFlow::DataOnly => (0x68734b_u32, 0x171918),
+        CardFlow::Exec => (0x4a6878_u32, 0x181b20),
+    };
+    // Keep a restrained hint of the old semantic colors (operator, event,
+    // control, collection) within the two stock palettes; data pins are
+    // painted independently from their resolved Rust type.
+    let accent = header_accent(node);
+    let channel = |shift: u32| (((top >> shift) & 255) * 5 + ((accent >> shift) & 255)) / 6;
+    FaceColors { top: (channel(16) << 16) | (channel(8) << 8) | channel(0), body }
+}
+
+fn header_accent(node: &Node) -> u32 {
     if collection_builder(node) {
         return 0x354e37;
     }

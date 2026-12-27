@@ -70,3 +70,27 @@ pub fn connect(
         root, detached, stop, docs,
     )?))
 }
+
+/// Certify that an LSP target is in the actual Rustup rust-src tree. Do
+/// not classify similarly named project files as standard library types.
+pub fn std_source_path(path: &Path) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let target = path.canonicalize().ok()?;
+    let rustup = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join(".rustup"))
+        });
+    let root = rustup?.join("toolchains").canonicalize().ok()?;
+    let mut relative = target.strip_prefix(root).ok()?.components();
+    relative.next()?;
+    Some(
+        relative
+            .as_path()
+            .strip_prefix("lib/rustlib/src/rust/library")
+            .ok()?
+            .to_owned(),
+    )
+}

@@ -68,12 +68,12 @@ fn bp00_run_reference_projects() -> Result<()> {
 fn http_template_serves_health_and_post_json_and_stops() -> Result<()> {
     let temporary = tempfile::tempdir()?;
     let manifest =
-        project::create_cargo_project(temporary.path(), "http-test", ProjectKind::HttpApi)?;
+        project::artifacts::create_cargo_project(temporary.path(), "http-test", ProjectKind::HttpApi)?;
     let root = manifest.parent().context("Project directory")?;
     let project = CargoProject::open(&manifest)?;
     assert!(project.packages[0].is_http_api());
     let ordinary =
-        project::create_cargo_project(temporary.path(), "ordinary", ProjectKind::Binary)?;
+        project::artifacts::create_cargo_project(temporary.path(), "ordinary", ProjectKind::Binary)?;
     assert!(!CargoProject::open(&ordinary)?.packages[0].is_http_api());
 
     let mut main = Graph::http_main()?;

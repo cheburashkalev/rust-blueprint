@@ -1,47 +1,15 @@
 use super::*;
-use crate::project::{RunEvent, rust_modules::ModuleTree};
+use crate::project::rust_modules::ModuleTree;
+#[cfg(test)]
+use crate::project::RunEvent;
+use blueprint_application::execution::{ExecutionEvent, TraceUpdate};
 use anyhow::{Context as _, bail, ensure};
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
 use std::sync::mpsc::TryRecvError;
 
 use blueprint_application::workspace::*;
 
-pub(super) fn graph_breakpoint_line(
-    trace_map: &project::tracing::TraceMap,
-    path: &Path,
-    target: &breakpoints::GraphTarget,
-) -> Option<usize> {
-    let function = graph_function(trace_map, path, target)?;
-    let node = function.nodes.iter().find(|node| node.id == target.node)?;
-    let source = std::fs::read_to_string(path).ok()?;
-    let prefix = source.get(..node.source_range.start)?;
-    Some(prefix.bytes().filter(|byte| *byte == b'\n').count())
-}
-
-pub(super) fn graph_function_id(
-    trace_map: &project::tracing::TraceMap,
-    path: &Path,
-    target: &breakpoints::GraphTarget,
-) -> Option<String> {
-    Some(graph_function(trace_map, path, target)?.id.clone())
-}
-
-fn graph_function<'a>(
-    trace_map: &'a project::tracing::TraceMap,
-    path: &Path,
-    target: &breakpoints::GraphTarget,
-) -> Option<&'a project::tracing::TraceFunction> {
-    let mut functions = trace_map
-        .functions
-        .iter()
-        .filter(|function| {
-            same_file(&function.source_path, path) && function.name == target.function_name
-        })
-        .collect::<Vec<_>>();
-    functions.sort_by_key(|function| function.source_range.start);
-    functions.dedup_by(|left, right| left.source_range.start == right.source_range.start);
-    functions.get(target.occurrence).copied()
-}
+use blueprint_application::execution::preferences::graph_function_id;
 
 impl Editor {
     pub(super) fn leave_document(&mut self) -> bool {
@@ -87,7 +55,7 @@ impl Editor {
             None
         };
         let signature_changed = self.session.save(
-            self.services.command_output,
+            self.services,
             (self.pan, self.zoom, self.selected),
             destination,
         )?;
@@ -112,7 +80,7 @@ impl Editor {
             .show() != MessageDialogResult::Yes {
             return Ok(());
         }
-        let fresh = Document::open(&doc.path)?;
+        let fresh = Document::open_with(self.services.documents, &doc.path)?;
         let index = doc
             .functions
             .items
@@ -136,7 +104,8 @@ impl Editor {
             .set_title("Choose a parent folder for the Rust file and its graph copy")
             .pick_folder()
         {
-            let path = doc.save_copy(
+            let path = doc.save_copy_with(
+                self.services.documents,
                 &folder,
                 self.session.function,
                 &self.session.graph,
@@ -164,15 +133,17 @@ impl Editor {
             "Stop Cargo before switching projects"
         );
         if path.extension().is_some_and(|e| e == "blueprint") {
-            let graph = project::open_with(path, &self.session.plugins)?;
+            let graph = project::open_using(self.services.documents, path, &self.session.plugins)?;
             if !self.leave_document() {
                 return Ok(());
             }
             if crate::http_api::graph::needs_server(&graph) {
-                let manifest = project::migrate_http_project(
+                let manifest = project::migrate_http_project_using(
                     path,
                     path.parent().context("Missing folder")?,
                     &self.session.plugins,
+                    self.services.documents,
+                    self.services.project_artifacts,
                 )?;
                 return self.open_manifest(&manifest, cx);
             }
@@ -197,14 +168,12 @@ impl Editor {
         self.open_manifest(path, cx)
     }
     fn open_manifest(&mut self, manifest: &Path, cx: &mut Context<Self>) -> Result<()> {
-        let p = CargoProject::open_blueprint_with(manifest, self.services.command_output)?;
+        let p = CargoProject::open_blueprint_using(manifest, self.services.command_output, self.services.manifests)?;
         let target = p
             .preferred_target(manifest)
             .context("Project has no Cargo target")?;
-        let source = p.packages[target.0].targets[target.1]
-            .src_path
-            .canonicalize()?;
-        let doc = Document::open(&source)?;
+        let source = self.services.documents.canonicalize(&p.packages[target.0].targets[target.1].src_path)?;
+        let doc = Document::open_with(self.services.documents, &source)?;
         if !self.leave_document() {
             return Ok(());
         }
@@ -228,85 +197,28 @@ impl Editor {
         self.settings.recent.retain(|p| p != &manifest);
         self.settings.recent.insert(0, manifest);
         self.settings.recent.truncate(12);
-        self.settings.save(self.services.settings)?;
+        self.save_settings()?;
         self.refresh_libraries(cx);
         Ok(())
     }
 
     fn save_cargo_configuration(&mut self, name: &str, cx: &mut Context<Self>) -> Result<()> {
-        ensure!(!name.is_empty(), "Enter a configuration name");
-        let project = self
-            .session
-            .project
-            .as_ref()
-            .context("Open a Cargo workspace first")?;
-        let (package_index, target_index) = self.session.target.context("Select a Cargo target")?;
-        let package = project
-            .packages
-            .get(package_index)
-            .context("Selected Cargo package no longer exists")?;
-        let target = package
-            .targets
-            .get(target_index)
-            .context("Selected Cargo target no longer exists")?;
-        let package_root = package
-            .manifest_path
-            .parent()
-            .context("Missing Cargo package directory")?;
-        let working_directory = self
-            .cargo_config_working_directory
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
-        let working_directory = if working_directory.is_empty() {
-            package_root.to_owned()
-        } else {
-            let path = PathBuf::from(working_directory);
-            if path.is_absolute() {
-                path
-            } else {
-                package_root.join(path)
-            }
-        }
-        .canonicalize()?;
-        ensure!(
-            working_directory.is_dir(),
-            "Cargo working directory must be an existing folder"
-        );
-        let configuration = project::CargoConfiguration {
-            name: name.to_owned(),
-            manifest: project.workspace_root.join("Cargo.toml"),
-            package_id: package.id().to_owned(),
-            target_name: target.name.clone(),
-            target_kind: target.kind.clone(),
-            action: self.cargo_config_action,
-            test_scope: self.cargo_config_test_scope,
-            test_filter: self
-                .cargo_config_test_filter
-                .read(cx)
-                .value()
-                .trim()
-                .to_owned(),
-            features: parse_features(self.cargo_config_features.read(cx).value()),
-            cargo_arguments: parse_json_arguments(
-                self.cargo_config_cargo_arguments.read(cx).value(),
-                "Cargo arguments",
-            )?,
-            program_arguments: parse_json_arguments(
-                self.cargo_config_program_arguments.read(cx).value(),
-                "Program/test arguments",
-            )?,
-            working_directory,
-        };
-        project.configured_command(&configuration)?;
-        self.settings.cargo_configurations.retain(|existing| {
-            existing.manifest != configuration.manifest || existing.name != configuration.name
-        });
-        self.settings
-            .cargo_configurations
-            .push(configuration.clone());
-        self.settings.save(self.services.settings)?;
+        use blueprint_application::execution::preferences::CargoConfigurationDraft;
+        let configuration = self.session.prepare_cargo_configuration(
+            self.services.documents,
+            CargoConfigurationDraft {
+                name,
+                action: self.cargo_config_action,
+                test_scope: self.cargo_config_test_scope,
+                test_filter: self.cargo_config_test_filter.read(cx).value(),
+                features: self.cargo_config_features.read(cx).value(),
+                cargo_arguments: self.cargo_config_cargo_arguments.read(cx).value(),
+                program_arguments: self.cargo_config_program_arguments.read(cx).value(),
+                working_directory: self.cargo_config_working_directory.read(cx).value(),
+            },
+        )?;
+        self.session.execution_preferences.remember_cargo_configuration(configuration.clone());
+        self.save_settings()?;
         self.session.active_cargo_configuration = Some(configuration);
         self.set_status(format!(
             "Cargo configuration `{name}` saved in user settings"
@@ -318,64 +230,15 @@ impl Editor {
         &mut self,
         configuration: project::CargoConfiguration,
     ) -> Result<()> {
-        let project = self
-            .session
-            .project
-            .as_ref()
-            .context("Open a Cargo workspace first")?;
-        ensure!(
-            configuration.manifest == project.workspace_root.join("Cargo.toml"),
-            "Configuration belongs to a different workspace"
-        );
-        let target = project
-            .target_index(
-                &configuration.package_id,
-                &configuration.target_name,
-                &configuration.target_kind,
-            )
-            .context("Configuration target no longer exists")?;
-        // Resolve the configuration before changing the active target.
-        project.configured_command(&configuration)?;
-        self.session.target = Some(target);
-        self.session.active_cargo_configuration = Some(configuration.clone());
-        self.set_status(format!(
-            "Cargo configuration `{}` selected",
-            configuration.name
-        ));
+        let name = configuration.name.clone();
+        self.session.activate_cargo_configuration(configuration)?;
+        self.set_status(format!("Cargo configuration `{name}` selected"));
         Ok(())
     }
+
     pub(super) fn open_source(&mut self, path: &Path, index: Option<usize>) -> Result<()> {
-        let path = path.canonicalize()?;
-        let matching_target = self.session.target_for_source(&path);
-        let root = self
-            .session
-            .project
-            .as_ref()
-            .context("Open a Rust Blueprint project first")?
-            .workspace_root
-            .canonicalize()?;
-        ensure!(
-            path.starts_with(&root),
-            "Source is outside the current project"
-        );
-        let manifest = path
-            .ancestors()
-            .skip(1)
-            .map(|d| d.join("Cargo.toml"))
-            .find(|p| p.is_file())
-            .context("Missing project manifest")?;
-        ensure!(
-            self.session
-                .project
-                .as_ref()
-                .is_some_and(|p| p.packages.iter().any(|pkg| pkg
-                    .manifest_path
-                    .canonicalize()
-                    .ok()
-                    .as_ref()
-                    == Some(&manifest))),
-            "Source belongs to a different project"
-        );
+        let path = self.session.source_in_workspace(self.services.documents, path)?;
+        let matching_target = self.session.target_for_source(self.services.documents, &path);
         if !self.leave_document() {
             return Ok(());
         }
@@ -385,7 +248,7 @@ impl Editor {
             }
             self.session.target = Some(target);
         }
-        self.install_document(Document::open(&path)?, index)
+        self.install_document(Document::open_with(self.services.documents, &path)?, index)
     }
 
     pub(super) fn focus_debug_node(
@@ -405,7 +268,7 @@ impl Editor {
             })
             .cloned()
             .context("The stopped frame has no current graph source mapping")?;
-        let source = Document::open(&trace_function.source_path)?;
+        let source = Document::open_with(self.services.documents, &trace_function.source_path)?;
         let function_index = source
             .functions
             .items
@@ -413,7 +276,7 @@ impl Editor {
             .position(|function| function.item_range.start == trace_function.source_range.start)
             .context("The graph function no longer exists in its Rust source")?;
         let already_open = self.session.document.as_ref().is_some_and(|document| {
-            same_file(&document.path, &trace_function.source_path)
+            same_file(self.services.documents, &document.path, &trace_function.source_path)
                 && self.session.function == function_index
         });
         if !already_open {
@@ -431,7 +294,12 @@ impl Editor {
     }
 
     pub(super) fn install_document(&mut self, doc: Document, index: Option<usize>) -> Result<()> {
-        let opened = self.session.install_document(doc, index)?;
+        let opened = self.session.install_document(self.services.documents, doc, index)?;
+        self.show_installed_document(opened);
+        Ok(())
+    }
+
+    pub(super) fn show_installed_document(&mut self, opened: blueprint_application::workspace::OpenedDocument) {
         self.status = opened.status;
         self.file_actions.dismiss();
         self.sidebar.outline_menu = None;
@@ -458,25 +326,22 @@ impl Editor {
             self.zoom = zoom.clamp(0.1, 2.5);
             self.selected = selected.filter(|id| self.session.graph.nodes.contains_key(id));
         }
-        Ok(())
     }
     fn refresh_files(&mut self) {
-        self.session.refresh_files();
+        self.session.refresh_files(self.services.documents);
         let Some(project) = &self.session.project else {
             return;
         };
         self.sidebar.files = Default::default();
-        let root = project
-            .workspace_root
-            .canonicalize()
+        let root = self.services.documents.canonicalize(&project.workspace_root)
             .unwrap_or_else(|_| project.workspace_root.clone());
         let mut visited = std::collections::BTreeSet::new();
         for pkg in &project.packages {
             for target in &pkg.targets {
-                if let Ok(path) = target.src_path.canonicalize()
+                if let Ok(path) = self.services.documents.canonicalize(&target.src_path)
                     && let Some(dir) = path.parent()
                 {
-                    self.sidebar.files.scan(&root, dir, &mut visited);
+                    self.sidebar.files.scan(self.services.documents, &root, dir, &mut visited);
                 }
             }
         }
@@ -492,7 +357,7 @@ impl Editor {
         }
     }
     pub(super) fn refresh_calls(&mut self) {
-        self.session.refresh_calls();
+        self.session.refresh_calls(self.services.documents);
         self.reload_actions();
     }
     pub(super) fn enter_definition(&mut self, id: NodeId) -> bool {
@@ -520,7 +385,8 @@ impl Editor {
             let bookmark = (doc.path.clone(), self.session.function, id);
             let project = self.session.project.as_ref().context("Missing project")?;
             let (p, t) = self.session.target.context("Select a target")?;
-            let tree = ModuleTree::read(
+            let tree = ModuleTree::read_with(
+                self.services.documents,
                 &project.packages[p].targets[t].src_path,
                 &project.workspace_root,
             );
@@ -528,7 +394,7 @@ impl Editor {
                 .function_file(&name)
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| doc.path.clone());
-            let dest = Document::open(&path)?;
+            let dest = Document::open_with(self.services.documents, &path)?;
             let short = name.rsplit("::").next().unwrap_or(&name);
             let index = dest
                 .functions
@@ -556,7 +422,7 @@ impl Editor {
             && self.leave_document()
         {
             let result =
-                Document::open(&path).and_then(|doc| self.install_document(doc, Some(idx)));
+                Document::open_with(self.services.documents, &path).and_then(|doc| self.install_document(doc, Some(idx)));
             if result.is_ok() {
                 self.session.navigation.pop();
                 self.selected = self.session.graph.nodes.contains_key(&id).then_some(id);
@@ -566,86 +432,7 @@ impl Editor {
         }
     }
     pub(super) fn refresh_node_issues(&mut self) {
-        self.ownership.clear();
-        self.session.moved_fields.clear();
-        self.session.node_issues = self
-            .session
-            .graph
-            .http_issues(&self.session.handlers)
-            .into_iter()
-            .collect();
-        self.session.checks.has_node_errors = !self.session.node_issues.is_empty();
-        let Some(doc) = &self.session.document else {
-            return;
-        };
-        if self.session.problems.is_empty() || self.session.graph != self.session.baseline {
-            return;
-        }
-        let Ok(spans) = doc.source_spans(self.session.function, &self.session.graph) else {
-            return;
-        };
-        let lines = project::SourceLocation::line_starts(&doc.source);
-        let identity = doc.path.canonicalize().unwrap_or_else(|_| doc.path.clone());
-        for problem in &self.session.problems {
-            self.session
-                .moved_fields
-                .extend(super::ownership::field_moves(
-                    problem,
-                    doc,
-                    &spans,
-                    &lines,
-                    &self.session.graph,
-                ));
-            if let Some(conflict) = super::ownership::Conflict::map(problem, doc, &spans, &lines) {
-                for site in &conflict.sites {
-                    self.session
-                        .node_issues
-                        .entry(site.id)
-                        .or_insert_with(|| format!("{} · {}", conflict.code, site.label));
-                }
-                self.ownership.push(conflict);
-            }
-            if let Some(loc) = &problem.location
-                && loc.matches_file(&doc.path, &identity)
-                && let Some(at) = loc.offset(&doc.source, &lines)
-                && let Some(id) = spans.node_at(at)
-            {
-                // A valid Empty String operation is not itself unused: Rust
-                // is warning about a local whose initial value is overwritten.
-                let id = if problem.code.as_deref() == Some("unused_assignments")
-                    && self.session.graph.nodes[&id]
-                        .empty_string_card_source()
-                        .is_some()
-                {
-                    let mut uses = self
-                        .session
-                        .graph
-                        .links
-                        .iter()
-                        .filter(|link| link.from.node == id);
-                    match (uses.next(), uses.next()) {
-                        (Some(link), None)
-                            if link.to.slot == 1
-                                && self.session.graph.nodes[&link.to.node].kind
-                                    == Kind::RustLet =>
-                        {
-                            link.to.node
-                        }
-                        _ => id,
-                    }
-                } else {
-                    id
-                };
-
-                let mut message = format!("{}: {}", problem.severity.label(), problem.message);
-                if let Some(location) =
-                    super::visual_macros::diagnostic_location(&self.session.graph, id)
-                {
-                    message.push_str(&format!(" · {location}"));
-                }
-                self.session.node_issues.entry(id).or_insert(message);
-            }
-        }
+        self.ownership = self.session.refresh_node_issues();
     }
     fn validate_http_workspace(&mut self) -> Result<()> {
         self.session.preflight.clear();
@@ -666,7 +453,7 @@ impl Editor {
             {
                 doc
             } else {
-                opened = Document::open(path)?;
+                opened = Document::open_with(self.services.documents, path)?;
                 &opened
             };
             for (index, f) in doc
@@ -703,7 +490,7 @@ impl Editor {
     }
     fn trace_map(&self) -> Result<project::tracing::TraceMap> {
         let mut trace_map = if let Some(project) = &self.session.project {
-            project_trace_map(project, self.session.document.as_ref())?
+            project_trace_map(self.services.documents, project, self.session.document.as_ref())?
         } else if let Some(document) = &self.session.document {
             let mut trace_map = project::tracing::TraceMap::new();
             add_document_to_trace_map(&mut trace_map, "active document", &[], document)?;
@@ -730,8 +517,8 @@ impl Editor {
             })?;
             trace_map
         };
-        for watch in &self.settings.graph_watches {
-            let Some(function_id) = graph_function_id(&trace_map, &watch.path, &watch.target)
+        for watch in &self.session.execution_preferences.graph_watches {
+            let Some(function_id) = graph_function_id(self.services.documents, &trace_map, &watch.path, &watch.target)
             else {
                 continue;
             };
@@ -766,8 +553,8 @@ impl Editor {
                         }
                         super::breakpoints::graph_call_return_type(&watch.expression, &calls)
                             .or_else(|| {
-                                std::fs::read_to_string(&watch.path)
-                                    .ok()
+                                self.services.documents.read(&watch.path)
+                                    .ok().and_then(|bytes| String::from_utf8(bytes).ok())
                                     .and_then(|source| {
                                         super::breakpoints::graph_call_return_type_from_source(
                                             &watch.expression,
@@ -807,7 +594,7 @@ impl Editor {
 
     pub(super) fn open_test_failure(&mut self, index: usize, open_function: bool) -> Result<()> {
         let failure = self
-            .test_failures
+            .session.test_failures
             .get(index)
             .context("Test result expired. Run the test again.")?
             .clone();
@@ -817,7 +604,7 @@ impl Editor {
             .context("Cargo did not report a source location for this test failure")?
             .clone();
         if open_function && let Some(function_name) = &failure.tested_function {
-            let source = std::fs::read_to_string(&path)?;
+            let source = String::from_utf8(self.services.documents.read(&path)?)?;
             let functions = project::reverse::Functions::parse(&source)?;
             if let Some(function_index) = functions
                 .items
@@ -839,13 +626,13 @@ impl Editor {
 
     pub(super) fn rerun_failed_test(&mut self, index: usize, cx: &mut Context<Self>) -> Result<()> {
         let test_name = self
-            .test_failures
+            .session.test_failures
             .get(index)
             .context("Test result expired. Run the test again.")?
             .name
             .clone();
         let mut configuration = self
-            .test_failures
+            .session.test_failures
             .get(index)
             .and_then(|failure| failure.configuration.clone())
             .or_else(|| self.session.active_cargo_configuration.clone())
@@ -880,12 +667,12 @@ impl Editor {
         ignore_debug_settings: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(job) = &self.session.job {
+        if self.session.job.is_some() {
             if check {
                 self.set_status("Wait for Cargo or use Stop before checking again.".into());
                 return;
             }
-            let result = job.stop();
+            let result = self.session.stop_execution();
             self.report(result);
             return;
         }
@@ -898,6 +685,11 @@ impl Editor {
                 && self.session.project.is_some()
                 && self.session.document.is_some()
                 && !self.session.graph_needs_save();
+            if !check_saved && let Err(error) = self.session.check_break_targets() {
+                self.show_tab(Tab::Problems);
+                self.set_status(error.to_string());
+                return Ok(());
+            }
             if !check_saved && let Some(error) = self.session.checks.local_error.clone() {
                 self.show_tab(Tab::Problems);
                 self.set_status(format!("Graph · {error}"));
@@ -940,8 +732,7 @@ impl Editor {
                 "Select a Cargo Run target before starting a DAP debug session"
             );
             let debug_candidates: Vec<_> = self
-                .settings
-                .breakpoints
+                .session.execution_preferences.breakpoints
                 .all()
                 .iter()
                 .filter(|breakpoint| {
@@ -959,8 +750,7 @@ impl Editor {
                 .cloned()
                 .collect();
             let graph_watch_candidates: Vec<_> = self
-                .settings
-                .graph_watches
+                .session.execution_preferences.graph_watches
                 .iter()
                 .filter(|watch| {
                     !check
@@ -977,7 +767,7 @@ impl Editor {
                 if check || ignore_debug_settings || running_test {
                     Vec::new()
                 } else {
-                    self.settings.expression_watches.clone()
+                    self.session.execution_preferences.expression_watches.clone()
                 };
             let needs_debug = force_debug
                 || (!ignore_debug_settings
@@ -988,64 +778,29 @@ impl Editor {
                 !needs_debug || self.session.project.is_some(),
                 "Source breakpoints and pin watches require an open Cargo project"
             );
-            let debug_adapter = self.settings.dap_adapter.clone();
+            let debug_adapter = self.session.execution_preferences.dap_adapter.clone();
             let trace_map = (trace || needs_debug)
                 .then(|| self.trace_map())
                 .transpose()?;
             let mut debug_breakpoints = Vec::new();
             let mut debug_watches = Vec::new();
             if let Some(trace_map) = trace_map.as_ref() {
-                for breakpoint in &debug_candidates {
-                    let line = breakpoint.graph_target.as_ref().map_or_else(
-                        || Some(breakpoint.line),
-                        |target| graph_breakpoint_line(trace_map, &breakpoint.path, target),
-                    );
-                    let trace_node = breakpoint.graph_target.as_ref().and_then(|target| {
-                        graph_function_id(trace_map, &breakpoint.path, target)
-                            .map(|function_id| (function_id, target.node))
-                    });
-                    if let Some(line) = line {
-                        self.settings
-                            .breakpoints
-                            .set_unbound_reason(breakpoint.id, None);
-                        self.settings
-                            .breakpoints
-                            .set_adapter_location(breakpoint.id, None, None);
-                        debug_breakpoints.push(project::DebugBreakpoint {
-                            id: breakpoint.id,
-                            path: breakpoint.path.clone(),
-                            line,
-                            trace_node,
-                            condition: breakpoint.condition.clone(),
-                            hit_condition: breakpoint.hit_condition.clone(),
-                            log_message: breakpoint.log_message.clone(),
-                        });
-                    } else {
-                        self.settings.breakpoints.set_unbound_reason(
-                            breakpoint.id,
-                            Some("Graph node has no executable Rust source range".into()),
-                        );
-                    }
-                }
+                debug_breakpoints = self.session.execution_preferences.resolve_breakpoints(
+                    self.services.documents, trace_map, &debug_candidates, true,
+                );
                 debug_watches.extend(self.pin_debug_watches(trace_map, &graph_watch_candidates));
-                debug_watches.extend(expression_watch_candidates.iter().map(|watch| {
-                    project::DebugWatch {
-                        inline_offset: None,
-                        id: watch.id,
-                        function_id: None,
-                        name: watch.expression.clone(),
-                        expression: watch.expression.clone(),
-                    }
-                }));
+                debug_watches.extend(expression_watch_candidates.iter().map(
+                    blueprint_application::execution::preferences::ExpressionWatch::as_debug_watch
+                ));
                 if !debug_candidates.is_empty() {
-                    self.settings.save(self.services.settings)?;
+                    self.save_settings()?;
                 }
             }
             let debugging = force_debug
                 || (!ignore_debug_settings
                     && (!debug_breakpoints.is_empty() || !debug_watches.is_empty()));
             if debugging {
-                super::trace_view::clear_debug_object_registry(
+                blueprint_application::execution::clear_debug_object_registry(
                     &mut self.session.trace_debug_objects,
                     &mut self.session.trace_debug_object_keys,
                     &mut self.trace_debug_object_filter,
@@ -1094,13 +849,12 @@ impl Editor {
                     }
                 };
                 ensure!(
-                    adapter.is_file(),
+                    self.services.documents.is_file(&adapter),
                     "DAP adapter does not exist: {}",
                     adapter.display()
                 );
                 for breakpoint in &debug_breakpoints {
-                    self.settings
-                        .breakpoints
+                    self.session.execution_preferences.breakpoints
                         .set_adapter_location(breakpoint.id, None, None);
                 }
                 Some(adapter)
@@ -1115,32 +869,26 @@ impl Editor {
                 debug_breakpoints,
                 debug_watches,
             )?;
-            self.session.problems.clear();
+            self.session.attach_execution(job, check && self.session.project.is_some());
             self.problem = Default::default();
             self.refresh_node_issues();
             self.console.clear();
-            self.test_failures.clear();
+            self.session.test_failures.clear();
             self.show_tab(if trace || debugging {
                 Tab::Trace
             } else {
                 Tab::Console
             });
-            self.session
-                .checks
-                .start(check && self.session.project.is_some());
-            self.session.trace_map = job.trace_map.clone();
-            self.session.trace_events.clear();
-            super::trace_view::clear_debug_object_registry(
+
+            blueprint_application::execution::clear_debug_object_registry(
                 &mut self.session.trace_debug_objects,
                 &mut self.session.trace_debug_object_keys,
                 &mut self.trace_debug_object_filter,
             );
             self.trace_selection_sequence = None;
-            self.session.last_node_execution.clear();
-            self.session.debugger_stopped_nodes.clear();
-            self.session.debug_snapshot = None;
+
             self.debug_hover_watch = None;
-            self.debug_stop_history.clear();
+            self.session.debug_stop_history.clear();
             self.recorded_frame_selection = None;
             self.debug_pane = if trace && !debugging {
                 super::trace_view::DebugPane::ExecutionTrace
@@ -1158,9 +906,7 @@ impl Editor {
             self.trace_instance_filter = None;
             self.trace_task_filter = None;
             self.trace_await_resumes_only = false;
-            self.session.trace_map_stale = false;
             self.trace_history_full_noted = false;
-            self.session.job = Some(job);
             self.status = if check {
                 "Checking workspace…"
             } else if trace {
@@ -1189,31 +935,14 @@ impl Editor {
         }
     }
     fn receive_trace_event(&mut self, event: project::tracing::TraceEvent) -> bool {
-        if self
-            .session
-            .trace_map
-            .as_ref()
-            .is_some_and(|map| map.build_id != event.build_id)
-        {
-            self.session.trace_map = None;
-            self.session.trace_events.clear();
-            super::trace_view::clear_debug_object_registry(
-                &mut self.session.trace_debug_objects,
-                &mut self.session.trace_debug_object_keys,
-                &mut self.trace_debug_object_filter,
-            );
-            self.trace_selection_sequence = None;
-            self.trace_paused_events.clear();
-            self.trace_view_paused = false;
-            self.trace_instance_filter = None;
-            self.trace_task_filter = None;
-            self.trace_await_resumes_only = false;
-            self.session.trace_map_stale = false;
-            self.console.push_str(
-                "Trace event ignored · build identity does not match the active source map.\n",
-            );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let TraceUpdate::Recorded { expired } = self.session.record_execution_trace(event.clone(), now) else {
+            self.console.push_str("Trace event ignored: build identity does not match the active source map.\n");
             return true;
-        }
+        };
         if let project::tracing::TraceEventKind::Gap {
             first_sequence,
             last_sequence,
@@ -1225,7 +954,7 @@ impl Editor {
             ));
         }
         let previous_instance = self.trace_debug_object_filter;
-        super::trace_view::update_debug_object_registry(
+        blueprint_application::execution::update_debug_object_registry(
             &mut self.session.trace_debug_objects,
             &mut self.session.trace_debug_object_keys,
             &mut self.trace_debug_object_filter,
@@ -1235,27 +964,13 @@ impl Editor {
             // Release the runtime breakpoint filter together with the UI selection.
             self.select_debug_object(None);
         }
-        if let (project::tracing::TraceEventKind::NodeEnter, Some(node)) =
-            (&event.kind, event.node_id)
-        {
-            let executed_at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis();
-            self.session
-                .last_node_execution
-                .insert((event.function_id.clone(), node), executed_at);
-            self.session
-                .debugger_stopped_nodes
-                .remove(&(event.function_id.clone(), node));
-        }
-        if self.session.trace_events.len() == 512 && !self.trace_history_full_noted {
+        if expired.is_some() && !self.trace_history_full_noted {
             self.console.push_str(
                 "Trace history buffer is full · older events are being discarded (512-event limit).\n",
             );
             self.trace_history_full_noted = true;
         }
-        if let Some(entry) = self.debug_stop_history.back_mut()
+        if let Some(entry) = self.session.debug_stop_history.back_mut()
             && self
                 .session
                 .debug_snapshot
@@ -1264,17 +979,32 @@ impl Editor {
         {
             entry.trace_sequence = Some(event.sequence);
         }
-        self.session.trace_events.push_back(event);
-        while self.session.trace_events.len() > 512 {
-            if let Some(expired) = self.session.trace_events.pop_front()
-                && !self.trace_view_paused
-                && self.trace_selection_sequence == Some(expired.sequence)
-            {
-                self.trace_selection_sequence = None;
-                self.status = "Selected event expired from Trace history".into();
-            }
+        if let Some(expired) = expired
+            && !self.trace_view_paused
+            && self.trace_selection_sequence == Some(expired)
+        {
+            self.trace_selection_sequence = None;
+            self.status = "Selected event expired from Trace history".into();
         }
         true
+    }
+
+    fn clear_execution_view(&mut self) {
+        blueprint_application::execution::clear_debug_object_registry(
+            &mut self.session.trace_debug_objects,
+            &mut self.session.trace_debug_object_keys,
+            &mut self.trace_debug_object_filter,
+        );
+        self.debug_hover_watch = None;
+        self.session.debug_stop_history.clear();
+        self.selected_debug_stop_sequence = None;
+        self.recorded_frame_selection = None;
+        self.trace_selection_sequence = None;
+        self.trace_paused_events.clear();
+        self.trace_view_paused = false;
+        self.trace_instance_filter = None;
+        self.trace_task_filter = None;
+        self.trace_await_resumes_only = false;
     }
 
     pub(super) fn poll_jobs(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1323,115 +1053,37 @@ impl Editor {
                 Err(TryRecvError::Disconnected) => self.clone_loader = None,
             }
         }
-        while self.session.job.is_some() {
-            let (pending_trace_events, run_event, final_trace_events) = {
-                let job = self.session.job.as_ref().expect("checked above");
-                let pending_trace_events = job.trace_events.try_iter().collect::<Vec<_>>();
-                let run_event = job.events.try_recv();
-                let final_trace_events = if matches!(&run_event, Ok(RunEvent::Finished(_))) {
-                    job.trace_events.try_iter().collect()
-                } else {
-                    Vec::new()
-                };
-                (pending_trace_events, run_event, final_trace_events)
-            };
-            for event in pending_trace_events {
+        while let Some(batch) = self.session.poll_execution() {
+            if batch.invalidated {
+                self.clear_execution_view();
+                dirty = true;
+            }
+            for event in batch.trace {
                 dirty |= self.receive_trace_event(event);
             }
-            match run_event {
-                Ok(RunEvent::Output(text)) => {
+            match batch.event {
+                ExecutionEvent::Idle => break,
+                ExecutionEvent::Discarded => continue,
+                ExecutionEvent::Output(text) => {
                     self.console.push_str(&text);
                     self.console_scroll.scroll_to_bottom();
                 }
-                Ok(RunEvent::Problem(problem)) => {
-                    if self.session.checks.accepts_results()
-                        && !self.session.problems.contains(&problem)
-                    {
-                        self.session.problems.push(*problem);
-                        self.refresh_node_issues();
-                    }
+                ExecutionEvent::ProblemsChanged => self.refresh_node_issues(),
+                ExecutionEvent::BreakpointResolution { id, line, message } => {
+                    self.session.execution_preferences.breakpoints.set_adapter_location(id, line, message);
                 }
-                Ok(RunEvent::BreakpointResolution { id, line, message }) => {
-                    self.settings
-                        .breakpoints
-                        .set_adapter_location(id, line, message);
-                }
-                Ok(RunEvent::DebugSnapshot(Some(snapshot))) => {
-                    if snapshot.stop_sequence != 0 {
-                        let mut recorded = snapshot.clone();
-                        recorded.watches.retain(|watch| watch.id != u64::MAX);
-                        if let Some(entry) = self
-                            .debug_stop_history
-                            .back_mut()
-                            .filter(|entry| entry.snapshot.stop_sequence == snapshot.stop_sequence)
-                        {
-                            // Trace events and lazy DAP variable expansion can refresh the
-                            // snapshot after the stop was first recorded. Keep that data with
-                            // the history row instead of freezing the initial, partial copy.
-                            if entry.snapshot.thread_id == recorded.thread_id
-                                && entry.snapshot.selected_frame_id == recorded.selected_frame_id
-                            {
-                                entry.snapshot = recorded;
-                            } else {
-                                entry.inspected_frames.insert(
-                                    (recorded.thread_id, recorded.selected_frame_id),
-                                    recorded,
-                                );
-                            }
-                        } else {
-                            let timestamp_millis = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_millis();
-                            self.debug_stop_history
-                                .push_back(super::DebugStopHistoryEntry {
-                                    pin_previews: Default::default(),
-                                    snapshot: recorded,
-                                    inspected_frames: Default::default(),
-                                    trace_sequence: self
-                                        .session
-                                        .trace_events
-                                        .back()
-                                        .map(|event| event.sequence),
-                                    timestamp_millis,
-                                });
-                            self.trace_selection_sequence = None;
-                            self.selected_debug_stop_sequence = Some(snapshot.stop_sequence);
-                            while self.debug_stop_history.len() > 64 {
-                                self.debug_stop_history.pop_front();
-                            }
-                        }
-                        if let Some(entry) = self.debug_stop_history.back_mut() {
-                            entry.remember_pin_preview(&snapshot);
-                        }
-                    }
+                ExecutionEvent::Snapshot(Some(snapshot)) => {
                     // Evaluations and lazy variable loads refresh the same stop. They
                     // must not reset the camera, selection or the active pin hover.
-                    let new_stop = self
-                        .session
-                        .debug_snapshot
-                        .as_ref()
-                        .is_none_or(|old| old.stop_sequence != snapshot.stop_sequence);
-                    let focus_changed = self.session.debug_snapshot.as_ref().is_none_or(|old| {
-                        new_stop
-                            || old.thread_id != snapshot.thread_id
-                            || old.selected_frame_id != snapshot.selected_frame_id
-                            || old.executed_node != snapshot.executed_node
-                    });
-                    if new_stop {
-                        self.session.debugger_stopped_nodes.clear();
-                    }
-                    if new_stop && let Some((function_id, node_id)) = &snapshot.executed_node {
-                        let executed_at = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis();
-                        self.session
-                            .last_node_execution
-                            .insert((function_id.clone(), *node_id), executed_at);
-                        self.session
-                            .debugger_stopped_nodes
-                            .insert((function_id.clone(), *node_id));
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis();
+                    let blueprint_application::execution::StopChange { new_stop, focus_changed, history_added } =
+                        self.session.apply_debug_snapshot(snapshot.clone(), now);
+                    if history_added {
+                        self.trace_selection_sequence = None;
+                        self.selected_debug_stop_sequence = Some(snapshot.stop_sequence);
                     }
                     if focus_changed && let Some((function_id, node_id)) = &snapshot.executed_node {
                         if let Err(error) = self.focus_debug_node(function_id, *node_id) {
@@ -1450,100 +1102,43 @@ impl Editor {
                     {
                         self.navigate_to_debug_frame(path, line);
                     }
-                    self.session.debug_snapshot = Some(snapshot);
                     self.update_debug_hover_watch(self.canvas_state.hovered_pin);
                 }
-                Ok(RunEvent::DebugSnapshot(None)) => {
+                ExecutionEvent::Snapshot(None) => {
                     if self.session.debug_snapshot.as_ref().is_some_and(|stop| {
                         self.selected_debug_stop_sequence == Some(stop.stop_sequence)
                     }) {
                         self.selected_debug_stop_sequence = None;
                     }
-                    self.session.debugger_stopped_nodes.clear();
-                    self.session.debug_snapshot = None;
+                    self.session.clear_debug_stop();
                     self.debug_hover_watch = None;
                 }
-                Ok(RunEvent::Finished(result)) => {
-                    for event in final_trace_events {
-                        self.receive_trace_event(event);
-                    }
-                    self.session.job = None;
-                    self.session.debug_snapshot = None;
+                ExecutionEvent::Finished { outcome, current } => {
+                    self.session.clear_debug_stop();
                     self.debug_hover_watch = None;
-                    super::trace_view::clear_debug_object_registry(
+                    blueprint_application::execution::clear_debug_object_registry(
                         &mut self.session.trace_debug_objects,
                         &mut self.session.trace_debug_object_keys,
                         &mut self.trace_debug_object_filter,
                     );
-                    self.session.checks.finish(result.as_deref().ok());
-                    let outcome = result.unwrap_or_else(|e| format!("{e:#}"));
-                    if outcome.starts_with("Tests failed")
-                        && self.session.checks.accepts_results()
-                        && let Some(project) = &self.session.project
-                    {
-                        let configuration =
-                            self.session.active_cargo_configuration.as_ref().filter(
-                                |configuration| configuration.action == project::CargoAction::Test,
-                            );
-                        let mut failures = super::test_results::parse(
-                            &self.console,
-                            project,
-                            configuration.map(|configuration| configuration.package_id.as_str()),
-                            configuration
-                                .map_or(project::CargoTestScope::Target, |configuration| {
-                                    configuration.test_scope
-                                }),
-                        );
-                        for failure in &mut failures {
-                            failure.configuration = configuration.cloned();
-                        }
-                        self.test_failures = failures;
+                    if current && outcome.starts_with("Tests failed") {
+                        self.session.record_failed_tests(self.services.documents, &self.console);
                     }
                     self.console.push_str(&format!("\n{outcome}\n"));
                     self.console_scroll.scroll_to_bottom();
-                    if self.session.checks.accepts_results() {
+                    if current {
                         self.status = outcome;
-                        if !self.test_failures.is_empty() {
+                        if !self.session.test_failures.is_empty() {
                             self.show_tab(Tab::Problems);
                         }
                     } else {
-                        self.session.trace_map = None;
-                        self.session.trace_events.clear();
-                        self.trace_selection_sequence = None;
-                        self.session.last_node_execution.clear();
-                        self.session.debugger_stopped_nodes.clear();
-                        self.trace_paused_events.clear();
-                        self.trace_view_paused = false;
-                        self.trace_instance_filter = None;
-                        self.trace_task_filter = None;
-                        self.trace_await_resumes_only = false;
-                        self.session.trace_map_stale = false;
-                        self.console
-                            .push_str("Stale result · source changed during the job.\n");
+                        self.clear_execution_view();
+                        self.console.push_str("Stale result: source changed during the job.\n");
                     }
                 }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.session.job = None;
-                    self.session.trace_map = None;
-                    self.session.trace_events.clear();
-                    super::trace_view::clear_debug_object_registry(
-                        &mut self.session.trace_debug_objects,
-                        &mut self.session.trace_debug_object_keys,
-                        &mut self.trace_debug_object_filter,
-                    );
-                    self.trace_selection_sequence = None;
-                    self.session.last_node_execution.clear();
-                    self.session.debugger_stopped_nodes.clear();
-                    self.session.debug_snapshot = None;
-                    self.trace_paused_events.clear();
-                    self.trace_view_paused = false;
-                    self.trace_instance_filter = None;
-                    self.trace_task_filter = None;
-                    self.trace_await_resumes_only = false;
-                    self.session.trace_map_stale = false;
-                    self.session.checks.finish(None);
-                    if self.session.checks.accepts_results() {
+                ExecutionEvent::Disconnected { current } => {
+                    self.clear_execution_view();
+                    if current {
                         self.status = "Cargo worker stopped".into();
                     }
                 }
@@ -1573,7 +1168,7 @@ impl Editor {
                 super::visual_macros::parse_type_arguments(&definition.type_parameters, &name)?;
             self.expand_visual_macro(definition, position, &arguments)?;
             self.settings.note_action(key);
-            if let Err(error) = self.settings.save_action_preferences(self.services.settings) {
+            if let Err(error) = self.save_action_preferences() {
                 self.report(Err(error));
             }
             self.pending_visual_macro = None;
@@ -1614,7 +1209,8 @@ impl Editor {
                 &arguments,
                 expected.as_deref(),
             )?;
-            self.write_outline_source(updated, Document::save_source)?;
+            let store = self.services.documents;
+            self.write_outline_source(updated, |doc, source| doc.save_source_with(store, source))?;
             self.form = None;
             return Ok(());
         }
@@ -1635,7 +1231,7 @@ impl Editor {
                 .set_title("Choose parent folder")
                 .pick_folder()
             {
-                let manifest = project::create_cargo_project(&parent, &name, kind)?;
+                let manifest = project::create_cargo_project_using(&parent, &name, kind, self.services.project_artifacts)?;
                 self.open_manifest(&manifest, cx)?;
             } else {
                 return Ok(());
@@ -1699,14 +1295,14 @@ impl Editor {
                         .src_path
                         .clone();
                     let mut root_doc;
-                    let parent = if doc.path != target_root.canonicalize()? {
-                        root_doc = Document::open(&target_root)?;
+                    let parent = if doc.path != self.services.documents.canonicalize(&target_root)? {
+                        root_doc = Document::open_with(self.services.documents, &target_root)?;
                         &mut root_doc
                     } else {
                         doc
                     };
                     let path = parent.path.with_file_name(format!("{stem}.rs"));
-                    let opened = symbols::create_module(parent, &path, Some(body))?;
+                    let opened = symbols::create_module(self.services.documents, parent, &path, Some(body))?;
                     self.install_document(opened, None)?;
                 }
                 _ => bail!("Unsupported command"),
@@ -1732,15 +1328,15 @@ mod entrypoint_tests {
         let functions = project::reverse::Functions::parse(&source)?;
 
         assert_eq!(
-            entrypoint_index_for(&target_path, &target_path, true, &source, &functions),
+            entrypoint_index_for(&blueprint_infrastructure::storage::Disk, &target_path, &target_path, true, &source, &functions),
             Some(0)
         );
         assert_eq!(
-            entrypoint_index_for(&target_path, &other_path, true, &source, &functions),
+            entrypoint_index_for(&blueprint_infrastructure::storage::Disk, &target_path, &other_path, true, &source, &functions),
             None
         );
         assert_eq!(
-            entrypoint_index_for(&target_path, &target_path, false, &source, &functions),
+            entrypoint_index_for(&blueprint_infrastructure::storage::Disk, &target_path, &target_path, false, &source, &functions),
             None
         );
         Ok(())
@@ -1755,7 +1351,7 @@ mod entrypoint_tests {
         let functions = project::reverse::Functions::parse(source)?;
 
         assert_eq!(
-            entrypoint_index_for(&target_path, &target_path, true, source, &functions),
+            entrypoint_index_for(&blueprint_infrastructure::storage::Disk, &target_path, &target_path, true, source, &functions),
             None
         );
         Ok(())
@@ -1860,7 +1456,7 @@ fn twice(input: i32) -> i32 {
             .preferred_target(&manifest)
             .context("missing target")?;
         let document = Document::open(&path)?;
-        let map = project_trace_map(&project, Some(&document))?;
+        let map = project_trace_map(&blueprint_infrastructure::storage::Disk, &project, Some(&document))?;
         let function = map
             .functions
             .iter()
@@ -1909,14 +1505,15 @@ fn twice(input: i32) -> i32 {
         };
         let package = &project.packages[target.0];
         let binary = &package.targets[target.1];
-        let job = blueprint_infrastructure::project::debug_cargo(
-            package.debug_command(binary)?,
-            root.to_owned(),
-            binary.name.clone(),
-            adapter,
-            vec![bp],
-            map,
-            (),
+        let job = blueprint_infrastructure::services().runner.start(
+            blueprint_application::ports::Launch::Debug {
+                command: package.debug_command(binary)?,
+                root: root.to_owned(),
+                target: binary.name.clone(),
+                adapter,
+                breakpoints: vec![bp],
+                map,
+            },
         )?;
         let initial_watches = vec![
             project::DebugWatch {
@@ -1940,7 +1537,7 @@ fn twice(input: i32) -> i32 {
             editor.settings.left = true;
             editor.settings.right = true;
             editor.settings.bottom_height = 300.;
-            editor.settings.breakpoints.toggle_graph(
+            editor.session.execution_preferences.breakpoints.toggle_graph(
                 &document.identity,
                 breakpoints::GraphTarget {
                     function_name: "work".into(),
@@ -1949,8 +1546,7 @@ fn twice(input: i32) -> i32 {
                 },
             );
             editor
-                .settings
-                .expression_watches
+                .session.execution_preferences.expression_watches
                 .push(breakpoints::ExpressionWatch {
                     id: 42,
                     expression: "total".into(),
@@ -1958,14 +1554,13 @@ fn twice(input: i32) -> i32 {
             editor.session.project = Some(project);
             editor.session.target = Some(target);
             editor
-                .settings
-                .expression_watches
+                .session.execution_preferences.expression_watches
                 .push(breakpoints::ExpressionWatch {
                     id: 43,
                     expression: "doubled".into(),
                 });
             ensure!(
-                editor.settings.breakpoints.all()[0]
+                editor.session.execution_preferences.breakpoints.all()[0]
                     .path
                     .starts_with(editor.debugger_root().context("debug root")?),
                 "graph breakpoint excluded from the project"
@@ -1988,7 +1583,7 @@ fn twice(input: i32) -> i32 {
                 for (id, pin, is_output) in [(44, input, false), (45, output, true)] {
                     let source = &editor.session.graph.nodes[&pin.node];
                     let label = source.pin(pin.slot, is_output).context("index pin")?.0;
-                    editor.settings.graph_watches.push(breakpoints::GraphWatch {
+                    editor.session.execution_preferences.graph_watches.push(breakpoints::GraphWatch {
                         id,
                         path: editor.source_identity(),
                         target: breakpoints::GraphTarget {
@@ -2009,10 +1604,10 @@ fn twice(input: i32) -> i32 {
                         .context("index source")?,
                     });
                 }
-                editor.settings.next_watch_id = 46;
+                editor.session.execution_preferences.next_watch_id = 46;
                 let watches = editor.pin_debug_watches(
                     editor.session.trace_map.as_ref().context("map")?,
-                    &editor.settings.graph_watches,
+                    &editor.session.execution_preferences.graph_watches,
                 );
                 ensure!(
                     watches.len() == 2 && watches.iter().all(|w| w.inline_offset.is_some()),
@@ -2024,7 +1619,7 @@ fn twice(input: i32) -> i32 {
             } else {
                 job.debug_command(project::DebugCommand::ReplaceWatches(initial_watches))?;
             }
-            editor.session.job = Some(job);
+            editor.session.attach_execution(job, false);
             cx.notify();
             Ok(())
         };
@@ -2081,6 +1676,7 @@ fn twice(input: i32) -> i32 {
                 picker::init(cx);
                 cx.open_window(
                     WindowOptions {
+                        show: false,
                         focus: false,
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             point(px(0.), px(0.)),
@@ -2131,12 +1727,12 @@ fn twice(input: i32) -> i32 {
                             );
                             ensure!(
                                 stops == expected_nodes.len() + 4
-                                    && editor.debug_stop_history.len() == stops,
+                                    && editor.session.debug_stop_history.len() == stops,
                                 "unexpected history after {stops} stops: {}",
                                 editor.console
                             );
                             for (entry, expected) in editor
-                                .debug_stop_history
+                                .session.debug_stop_history
                                 .iter()
                                 .zip(["10", "30", "30", "30"])
                             {
@@ -2144,8 +1740,7 @@ fn twice(input: i32) -> i32 {
                                     entry.snapshot.watches.iter().all(|w| w.id != u64::MAX),
                                     "hover leaked into history"
                                 );
-                                ensure!(entry.pin_previews.iter().any(|pin| pin.expression == "total"
-                                    && pin.value.value == expected && pin.frame == entry.snapshot.selected_frame_id),
+                                ensure!(entry.recorded_pin_value(&entry.snapshot, "total").is_some_and(|pin| pin.value == expected),
                                     "missing recorded pin value {expected}");
                                 ensure!(
                                     entry
@@ -2157,7 +1752,7 @@ fn twice(input: i32) -> i32 {
                                 );
                             }
                             for (index, expected) in [(0, "10"), (1, "30")] {
-                                let saved = editor.debug_stop_history[index].snapshot.clone();
+                                let saved = editor.session.debug_stop_history[index].snapshot.clone();
                                 let frame = saved.frames.iter().find(|f| f.id == saved.selected_frame_id)
                                     .context("missing recorded frame")?;
                                 editor.navigate_recorded_frame(saved.stop_sequence, saved.thread_id, frame);
@@ -2171,11 +1766,11 @@ fn twice(input: i32) -> i32 {
                                 ensure!(hint.starts_with(&format!("Stop #{} · ", saved.stop_sequence))
                                     && hint.contains(&format!("= {expected} ·")), "wrong recorded hover {hint}");
                             }
-                            let first = editor.debug_stop_history[0].snapshot.clone();
+                            let first = editor.session.debug_stop_history[0].snapshot.clone();
                             let caller = first.frames.iter().find(|frame| frame.name.contains("::main("))
                                 .context("recorded caller missing")?;
                             editor.navigate_recorded_frame(first.stop_sequence, first.thread_id, caller);
-                            let saved = editor.recorded_values(&editor.debug_stop_history[0])
+                            let saved = editor.recorded_values(&editor.session.debug_stop_history[0])
                                 .context("inspected caller was not retained")?;
                             ensure!(saved.selected_frame_id == caller.id
                                 && !saved.locals.iter().any(|v| v.name == "doubled")
@@ -2184,11 +1779,11 @@ fn twice(input: i32) -> i32 {
                                 "recorded caller values disagree with the live inspection");
                             ensure!(editor.session.function == 1
                                 && editor.recorded_frame_selection == Some((first.stop_sequence, first.thread_id, caller.id))
-                                && editor.debug_stop_history[0].snapshot == first,
+                                && editor.session.debug_stop_history[0].snapshot == first,
                                 "recorded navigation changed the original stop or lost the caller");
-                            let breakpoint = editor.settings.breakpoints.all()[0].id;
-                            let point = &editor.settings.breakpoints.all()[0];
-                            editor.settings.graph_watches.push(breakpoints::GraphWatch {
+                            let breakpoint = editor.session.execution_preferences.breakpoints.all()[0].id;
+                            let point = &editor.session.execution_preferences.breakpoints.all()[0];
+                            editor.session.execution_preferences.graph_watches.push(breakpoints::GraphWatch {
                                 id: 45, path: point.path.clone(), target: point.graph_target.clone().unwrap(),
                                 slot: 1, output: false, trace_node: None, trace_only: false,
                                 type_name: None, name: "Value".into(), expression: "item".into(),
@@ -2275,8 +1870,8 @@ fn twice(input: i32) -> i32 {
                                     "caller exposed the not-yet-initialized watch: {:?}", stop.watches);
                                 ensure!(editor.paused_location().and_then(|s| s.executed_node.as_ref()) == Some(&identity),
                                     "caller replaced the actual pause location");
-                                ensure!(editor.debug_stop_history.len() == 1
-                                    && editor.debug_stop_history[0].snapshot.selected_frame_id == origin,
+                                ensure!(editor.session.debug_stop_history.len() == 1
+                                    && editor.session.debug_stop_history[0].snapshot.selected_frame_id == origin,
                                     "caller overwrote the recorded stop");
                                 returning = true;
                                 key = Some("f10");
@@ -2527,10 +2122,12 @@ fn twice(input: i32) -> i32 {
             node: function.nodes[0].id,
         };
         assert_eq!(
-            graph_function_id(&map, &source_path, &graph_target).as_deref(),
+            graph_function_id(blueprint_infrastructure::services().documents, &map, &source_path, &graph_target).as_deref(),
             Some(function.id.as_str())
         );
-        assert!(graph_breakpoint_line(&map, &source_path, &graph_target).is_some());
+        assert!(blueprint_application::execution::preferences::graph_breakpoint_location(
+            blueprint_infrastructure::services().documents, &map, &source_path, &graph_target,
+        ).is_some());
         for node in &function.nodes {
             assert!(function.source_range.start <= node.source_range.start);
             assert!(node.source_range.end <= function.source_range.end);
@@ -2561,7 +2158,7 @@ fn twice(input: i32) -> i32 {
         let main_path = main.canonicalize()?;
         let helper_path = helper.canonicalize()?;
 
-        let map = project_trace_map(&project, None)?;
+        let map = project_trace_map(&blueprint_infrastructure::storage::Disk, &project, None)?;
 
         assert!(
             map.functions
@@ -2609,7 +2206,7 @@ fn twice(input: i32) -> i32 {
         let manifest = root.join("Cargo.toml");
         let project = CargoProject::open(&manifest)?;
 
-        let map = project_trace_map(&project, None)?;
+        let map = project_trace_map(&blueprint_infrastructure::storage::Disk, &project, None)?;
 
         let shared_functions = map
             .functions

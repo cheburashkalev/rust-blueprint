@@ -1,12 +1,10 @@
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-support"))]
+use std::{fs, io::Write};
 
 use super::history::FileEdit;
 use anyhow::{Context, Result, ensure};
-pub use persistence::{stage, PreparedRender};
+pub use persistence::PreparedRender;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -88,6 +86,15 @@ fn sidecar_path(source: &Path) -> PathBuf {
     source.with_file_name(".rust-blueprint").join(name)
 }
 
+fn read_optional_with(store: &dyn crate::ports::DocumentStore, path: &Path) -> Result<Option<Vec<u8>>> {
+    match store.read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -131,11 +138,36 @@ impl Document {
         }
         Ok(edits)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn open(path: &Path) -> Result<Self> {
         Self::read_document(path, true)
     }
 
+    pub fn open_with(store: &dyn crate::ports::DocumentStore, path: &Path) -> Result<Self> {
+        Self::read_document_with(store, path, true)
+    }
+
+    pub fn for_search_with(store: &dyn crate::ports::DocumentStore, path: &Path) -> Result<Self> {
+        Self::read_document_with(store, path, false)
+    }
+
+    fn read_document_with(store: &dyn crate::ports::DocumentStore, path: &Path, recover: bool) -> Result<Self> {
+        Self::check_path(path)?;
+        let identity = store.canonicalize(path)?;
+        let read_only = if recover {
+            store.recover_document(&identity, persistence::validate_pending_layout)
+                .err().map(|error| format!("Unfinished save. {error:#}"))
+        } else {
+            ensure!(read_optional_with(store, &persistence::pending_path(&identity))?.is_none(), "Pending save");
+            None
+        };
+        let source = String::from_utf8(store.read(&identity)?)?;
+        let layout = read_optional_with(store, &sidecar_path(&identity))?;
+        Self::hydrate(path, identity, source, layout, read_only)
+    }
+
     /// Indexing must never recover a pending save or write a sidecar.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn for_search(path: &Path) -> Result<Self> {
         Self::read_document(path, false)
     }
@@ -148,14 +180,20 @@ impl Document {
         hasher.finish()
     }
 
-    fn read_document(path: &Path, recover: bool) -> Result<Self> {
+    fn check_path(path: &Path) -> Result<()> {
         ensure!(
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("rs")),
             "Choose a .rs file"
         );
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn read_document(path: &Path, recover: bool) -> Result<Self> {
+        Self::check_path(path)?;
         let identity = fs::canonicalize(path)?;
-        let mut read_only = if recover {
+        let read_only = if recover {
             persistence::recover(&identity)
                 .err()
                 .map(|error| format!("Unfinished save. {error:#}"))
@@ -167,8 +205,12 @@ impl Document {
             None
         };
         let source = fs::read_to_string(&identity)?;
-        let functions = Functions::parse(&source)?;
         let sidecar_bytes = read_optional(&sidecar_path(&identity))?;
+        Self::hydrate(path, identity, source, sidecar_bytes, read_only)
+    }
+
+    fn hydrate(path: &Path, identity: PathBuf, source: String, sidecar_bytes: Option<Vec<u8>>, mut read_only: Option<String>) -> Result<Self> {
+        let functions = Functions::parse(&source)?;
         let mut sidecar = SavedFile {
             version: ports::FORMAT,
             last_function: 0,
@@ -622,6 +664,19 @@ impl Document {
         Ok((source, spans))
     }
 
+    pub fn save_source_with(&mut self, store: &dyn crate::ports::DocumentStore, source: &str) -> Result<()> {
+        let functions = Functions::parse(source)?;
+        self.check_snapshot_with(store)?;
+        let edit = FileEdit { path: self.identity.clone(), before: Some(self.source.clone()), after: source.to_owned() };
+        store.check(&edit, true)?;
+        store.write(&edit, true)?;
+        self.source = edit.after;
+        self.functions = functions;
+        self.revision = self.revision.next();
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_source(&mut self, source: &str) -> Result<()> {
         let functions = Functions::parse(source)?;
         self.check_snapshot()?;
@@ -637,7 +692,7 @@ impl Document {
     }
 
     pub fn save_type_parameters(&mut self, store:&dyn crate::ports::DocumentStore, source: &str) -> Result<()> {
-        self.check_snapshot()?;
+        self.check_snapshot_with(store)?;
         super::files::commit(
             store,
             vec![(
@@ -647,7 +702,7 @@ impl Document {
             )],
             Vec::new(),
         )?;
-        *self = Self::open(&self.path)?;
+        *self = Self::open_with(store, &self.path)?;
         Ok(())
     }
 
@@ -655,6 +710,32 @@ impl Document {
         self.conflict.get()
     }
 
+    pub fn check_snapshot_with(&self, store: &dyn crate::ports::DocumentStore) -> Result<()> {
+        self.ensure_writable()?;
+        let optional = |path: &Path| match store.read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        ensure!(
+            optional(&persistence::pending_path(&self.identity))?.is_none(),
+            "Unfinished save. Reopen the file before saving."
+        );
+        self.conflict.set(true);
+        ensure!(
+            optional(&sidecar_path(&self.identity))? == self.sidecar_bytes,
+            "Graph layout changed on disk. Reopen the file before saving."
+        );
+        ensure!(
+            store.canonicalize(&self.path)? == self.identity
+                && store.read(&self.identity)? == self.source.as_bytes(),
+            "{} changed on disk. Reopen it before saving.", self.path.display()
+        );
+        self.conflict.set(false);
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn check_snapshot(&self) -> Result<()> {
         self.ensure_writable()?;
         ensure!(
@@ -664,6 +745,7 @@ impl Document {
         self.check_pair()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn check_pair(&self) -> Result<()> {
         self.conflict.set(true);
         ensure!(
@@ -680,6 +762,7 @@ impl Document {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_graph(&mut self, index: usize, graph: &Graph) -> Result<()> {
         let camera = self.select_camera(index).unwrap_or(([0.0; 2], 1.0, None));
         self.save_view(index, graph, camera)

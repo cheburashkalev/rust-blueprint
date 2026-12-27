@@ -44,7 +44,7 @@
 | EXECUTION | Evaluate | 2 | 1 |
 | EXECUTION | Result | 2 | 1 |
 | EXECUTION | Return | 2 | 1 |
-| EXECUTION | break | 2 | 1 |
+| EXECUTION | break | 2 | 0 |
 | EXECUTION | continue | 1 | 1 |
 | LITERALS | Literal | 0 | 1 |
 | LITERALS | Integer | 0 | 1 |

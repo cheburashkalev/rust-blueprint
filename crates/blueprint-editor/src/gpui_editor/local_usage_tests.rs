@@ -1,4 +1,6 @@
 use super::*;
+use crate::graph::Graph;
+use blueprint_application::analysis::local_usage::Usage;
 use crate::gpui_editor::Document;
 use anyhow::{Context as _, Result, ensure};
 use std::{fs, path::Path, process::Command, sync::Arc};
@@ -16,7 +18,7 @@ fn bp074_nested_scopes_initializer_and_closure() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let source = "\u{feff}fn demo() {\r\n    let total = 1; // café\r\n    take(total);\r\n    if true { let total = 9; take(total); }\r\n    run(|total| take(total));\r\n    take(total);\r\n    let total = total + 1;\r\n    println!(\"{}\",total);\r\n}\r\n";
     let (_, graph, view) = sample(&dir.path().join("demo.rs"), source)?;
-    let index = Index::build(&view, &graph);
+    let index = Index::build(&view.text, &view.spans, &graph);
     let mut locals = index.locals.values().collect::<Vec<_>>();
     locals.sort_by_key(|u| u.declaration);
     let lines = |u: &Usage| u.uses.keys().map(|&at| view.line(at)).collect::<Vec<_>>();
@@ -42,7 +44,7 @@ fn bp074_rename_only_selected_shadow_with_analyzer() -> Result<()> {
     let path = root.join("src/main.rs");
     let source = "fn main() { let total = 41; let total = total + 1; let check = total; }\n";
     let (_, graph, view) = sample(&path, source)?;
-    let index = Index::build(&view, &graph);
+    let index = Index::build(&view.text, &view.spans, &graph);
     let (&id, usage) = index
         .locals
         .iter()
@@ -73,7 +75,7 @@ pub(in crate::gpui_editor) fn moved_problem(path: &Path) -> Result<crate::projec
     ensure!(!result.status.success(), "Expected a use after move");
     String::from_utf8(result.stderr)?
         .lines()
-        .filter_map(|line| crate::project::Problem::from_rustc_json(line, dir))
+        .filter_map(|line| crate::project::Problem::from_rustc_json(&blueprint_infrastructure::storage::Disk, line, dir))
         .find(|p| p.code.as_deref() == Some("E0382"))
         .context("missing E0382")
 }
@@ -84,7 +86,7 @@ fn bp074_real_move_and_stale_source() -> Result<()> {
     let path = dir.path().join("main.rs");
     let source = "fn main() {\n    let invoice = String::from(\"€\");\n    drop(invoice);\n    drop(invoice);\n}\n";
     let (_, graph, view) = sample(&path, source)?;
-    let index = Index::build(&view, &graph);
+    let index = Index::build(&view.text, &view.spans, &graph);
     let local = index.locals.values().next().context("invoice")?;
     let problem = moved_problem(&path)?;
     let point = problem.moved_at.first().context("move origin")?;
@@ -193,7 +195,7 @@ fn bp074_selection_and_undo_refresh_mapping() -> Result<()> {
 fn check_shadow_edits(e: &mut Editor, cx: &mut Context<Editor>, path: &Path) -> Result<()> {
     let source = "fn test() { let count:i32=1; take(count); let count:i32=2; take(count); }";
     let (doc, graph, view) = sample(path, source)?;
-    let index = Index::build(&view, &graph);
+    let index = Index::build(&view.text, &view.spans, &graph);
     let mut refs = index.locals.iter().collect::<Vec<_>>();
     refs.sort_by_key(|(_, u)| u.declaration);
     assert_eq!(refs.len(), 2);

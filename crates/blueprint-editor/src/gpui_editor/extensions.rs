@@ -175,7 +175,7 @@ impl Editor {
                 || "Rust module".into(),
                 |s| s.to_string_lossy().into_owned(),
             );
-            let source = std::fs::read_to_string(&path)?;
+            let source = String::from_utf8(self.services.documents.read(&path)?)?;
             let module = crate::rust_nodes::import(name, &source, self.session.graph.modules.len())?;
             let count = module.functions.len();
             self.session.graph.modules.push(module);

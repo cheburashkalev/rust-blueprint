@@ -608,7 +608,7 @@ fn bp123_template_library_rejects_cycles_and_excessive_nesting() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let library_path = directory.path().join("visual-macros.json");
     fs::write(&library_path, serde_json::to_vec(&legacy_json)?)?;
-    let (migrated, _) = read(&library_path)?;
+    let migrated = decode(&library_path, &fs::read_to_string(&library_path)?)?;
     assert_eq!(migrated.macros[0].id, template_id("Test Template"));
     assert_eq!(migrated.macros[0].version, 1);
     Ok(())
@@ -698,5 +698,115 @@ fn bp124_collection_template_stops_at_the_first_matching_item() -> Result<()> {
     let body = crate::compiler::generate_body(&graph)?;
     let (success, output) = compile_and_run(&format!("fn main() {{\n{body}\n}}\n"))?;
     assert!(success, "{output}\n{body}");
+    Ok(())
+}
+
+#[test]
+fn save_macro_uses_injected_storage_and_records_only_successful_transactions() -> Result<()> {
+    use crate::{analysis::Analyzer, history::FileEdit, plugins::Plugins, ports::SaveDocument};
+    use std::{
+        io,
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    #[derive(Default)]
+    struct MemoryLibrary {
+        contents: Mutex<Option<String>>,
+        write_fails: AtomicBool,
+    }
+
+    impl DocumentStore for MemoryLibrary {
+        fn read(&self, _: &Path) -> io::Result<Vec<u8>> {
+            self.contents
+                .lock()
+                .map_err(|_| io::Error::other("test lock"))?
+                .as_ref()
+                .map(|text| text.as_bytes().to_vec())
+                .ok_or_else(|| io::ErrorKind::NotFound.into())
+        }
+
+        fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+            Ok(path.to_owned())
+        }
+        fn is_file(&self, path: &Path) -> bool {
+            self.read(path).is_ok()
+        }
+        fn recover_document(&self, _: &Path, _: crate::ports::ValidateRecovery) -> Result<()> {
+            Ok(())
+        }
+        fn save_document(&self, _: SaveDocument<'_>) -> Result<()> {
+            anyhow::bail!("unexpected source/layout write")
+        }
+
+        fn check(&self, edit: &FileEdit, redo: bool) -> Result<()> {
+            let contents = self
+                .contents
+                .lock()
+                .map_err(|_| anyhow::anyhow!("test lock"))?;
+            let expected = if redo {
+                edit.before.as_deref()
+            } else {
+                Some(edit.after.as_str())
+            };
+            ensure!(expected == contents.as_deref(), "concurrent edit");
+            Ok(())
+        }
+
+        fn write(&self, edit: &FileEdit, redo: bool) -> Result<()> {
+            self.check(edit, redo)?;
+            ensure!(
+                !self.write_fails.load(Ordering::Relaxed),
+                "injected failure"
+            );
+            let mut contents = self
+                .contents
+                .lock()
+                .map_err(|_| anyhow::anyhow!("test lock"))?;
+            *contents = if redo {
+                Some(edit.after.clone())
+            } else {
+                edit.before.clone()
+            };
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("main.rs");
+    fs::write(&path, "fn main() {}")?;
+    let document = Document::open(&path)?;
+    let mut graph = document.select_graph(0)?;
+    let node = graph.add(Kind::Integer, [40., 40.])?;
+    let fragment = Fragment::capture(&graph, BTreeSet::from([node]))?;
+    let mut session = EditorSession::new(graph, Plugins::default(), Analyzer::default());
+    session.document = Some(document);
+    let store = MemoryLibrary::default();
+
+    store.write_fails.store(true, Ordering::Relaxed);
+    assert!(
+        session
+            .save_macro(&store, "Stored", "", fragment.clone())
+            .is_err()
+    );
+    assert_eq!(session.edit_history.undo_len(), 0);
+    assert!(read(&store, &library_path(&session)?)?.0.macros.is_empty());
+
+    store.write_fails.store(false, Ordering::Relaxed);
+    let first = session.save_macro(&store, "Stored", "", fragment.clone())?;
+    let second = session.save_macro(&store, "Stored", "", fragment)?;
+    assert_eq!(first.definition.id, second.definition.id);
+    assert_eq!(
+        (first.definition.version, second.definition.version),
+        (1, 2)
+    );
+    assert_eq!(session.edit_history.undo_len(), 2);
+    assert_eq!(read(&store, &library_path(&session)?)?.0.macros.len(), 2);
+    assert!(session.edit_history.apply(&store, false)?.is_some());
+    assert_eq!(read(&store, &library_path(&session)?)?.0.macros.len(), 1);
+    assert!(session.edit_history.apply(&store, true)?.is_some());
+    assert_eq!(read(&store, &library_path(&session)?)?.0.macros.len(), 2);
     Ok(())
 }

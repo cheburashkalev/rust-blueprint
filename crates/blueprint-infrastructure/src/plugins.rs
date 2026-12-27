@@ -62,7 +62,7 @@ pub fn load_from(directory: &Path) -> Plugins {
 
 fn call(path: &Path, request: Request) -> Result<Reply> {
     let mut command = Command::new(path);
-    blueprint_application::project::hide_console(&mut command);
+    crate::project::hide_console(&mut command);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

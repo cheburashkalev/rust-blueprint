@@ -1,6 +1,4 @@
 use std::{
-    fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     thread,
@@ -10,7 +8,10 @@ use anyhow::{Context, Result, ensure};
 
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike, Value, value};
 
-use super::{CargoProject, LibraryIndex, cargo_command, indexing};
+use super::{
+    CargoProject, LibraryIndex, cargo_command,
+    indexing::{self, LoadLibraryDocs},
+};
 use crate::dependencies::Dependency;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -59,6 +60,14 @@ pub struct DependencyEdit {
     pub dependency: Option<Dependency>,
 }
 
+/// Manifest IO used by dependency workflows. Replacement is conditional on
+/// the expected bytes and preserves the file's permissions.
+pub trait ManifestStore: Sync {
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf>;
+    fn read(&self, path: &Path) -> Result<String>;
+    fn replace(&self, path: &Path, expected: &str, updated: &str) -> Result<()>;
+}
+
 pub struct CargoLibraryBuild {
     pub project: CargoProject,
     pub manifest: PathBuf,
@@ -70,6 +79,8 @@ pub fn manage_dependencies(
     manifest: PathBuf,
     edit: Option<DependencyEdit>,
     execute: crate::ports::CommandOutput,
+    manifests: &'static dyn ManifestStore,
+    load_docs: LoadLibraryDocs,
     ctx: impl super::WakeUi,
 ) -> Result<Receiver<Result<CargoLibraryBuild>>> {
     let (sender, receiver) = mpsc::channel();
@@ -77,7 +88,13 @@ pub fn manage_dependencies(
         .name("cargo-project-libraries".into())
         .spawn(move || {
             if sender
-                .send(manage_with(&manifest, edit.as_ref(), execute))
+                .send(manage_with(
+                    &manifest,
+                    edit.as_ref(),
+                    execute,
+                    manifests,
+                    load_docs,
+                ))
                 .is_ok()
             {
                 ctx.request_repaint();
@@ -86,30 +103,27 @@ pub fn manage_dependencies(
     Ok(receiver)
 }
 
-#[cfg(test)]
-fn manage(manifest: &Path, edit: Option<&DependencyEdit>) -> Result<CargoLibraryBuild> {
-    manage_with(manifest, edit, std::process::Command::output)
-}
-
 fn manage_with(
     manifest: &Path,
     edit: Option<&DependencyEdit>,
     execute: crate::ports::CommandOutput,
+    manifests: &dyn ManifestStore,
+    load_docs: LoadLibraryDocs,
 ) -> Result<CargoLibraryBuild> {
-    let manifest = manifest.canonicalize()?;
+    let manifest = manifests.canonicalize(manifest)?;
     let directory = manifest.parent().context("Missing package directory")?;
-    let original = fs::read_to_string(&manifest)?;
+    let original = manifests.read(&manifest)?;
     let updated = edit
         .map(|edit| {
             ensure!(
-                edit.manifest.canonicalize()? == manifest,
+                manifests.canonicalize(&edit.manifest)? == manifest,
                 "The selected package changed"
             );
             edit_manifest(&original, edit)
         })
         .transpose()?;
     if let Some(updated) = &updated {
-        persist(&manifest, &original, updated)?;
+        manifests.replace(&manifest, &original, updated)?;
     }
     let resolved = (|| -> Result<_> {
         let output = execute(
@@ -119,7 +133,7 @@ fn manage_with(
         )
         .context("Could not resolve Cargo dependencies")?;
         ensure!(
-            output.status.success(),
+            output.success,
             "Cargo could not resolve dependencies\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -129,14 +143,16 @@ fn manage_with(
         Ok(project) => project,
         Err(error) => {
             if let Some(updated) = &updated {
-                persist(&manifest, updated, &original)
+                manifests
+                    .replace(&manifest, updated, &original)
                     .with_context(|| format!("Could not restore Cargo.toml after {error:#}"))?;
             }
             return Err(error);
         }
     };
-    let (index, issues) = match indexing::index_workspace_dependencies(execute, &manifest, &project)
-    {
+    let (index, issues) = match indexing::index_workspace_dependencies(
+        execute, &manifest, &project, manifests, load_docs,
+    ) {
         Ok(indexed) => indexed,
         Err(error) => (
             LibraryIndex::new(),
@@ -154,9 +170,12 @@ fn manage_with(
 }
 
 /// Generated JSON expressions refer to the crate by its standard Rust name.
-pub fn ensure_json_library(package: &super::CargoPackage) -> Result<bool> {
+pub fn ensure_json_library(
+    package: &super::CargoPackage,
+    manifests: &dyn ManifestStore,
+) -> Result<bool> {
     let path = &package.manifest_path;
-    let original = fs::read_to_string(path)?;
+    let original = manifests.read(path)?;
     let mut manifest = original.parse::<DocumentMut>()?;
     let deps = manifest
         .as_table_mut()
@@ -181,23 +200,8 @@ pub fn ensure_json_library(package: &super::CargoPackage) -> Result<bool> {
     } else {
         updated
     };
-    persist(path, &original, &updated)?;
+    manifests.replace(path, &original, &updated)?;
     Ok(true)
-}
-
-fn persist(path: &Path, expected: &str, updated: &str) -> Result<()> {
-    ensure!(
-        fs::read_to_string(path)? == expected,
-        "{} changed on disk. Refresh the dependencies before retrying.",
-        path.display()
-    );
-    let mut file =
-        tempfile::NamedTempFile::new_in(path.parent().context("Missing manifest directory")?)?;
-    file.write_all(updated.as_bytes())?;
-    file.as_file()
-        .set_permissions(fs::metadata(path)?.permissions())?;
-    file.persist(path)?;
-    Ok(())
 }
 
 fn edit_manifest(source: &str, edit: &DependencyEdit) -> Result<String> {

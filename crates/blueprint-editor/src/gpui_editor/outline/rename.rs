@@ -38,7 +38,7 @@ impl Editor {
                 .items
                 .iter()
                 .enumerate()
-                .any(|(index, function)| function.name == *key && self.session.is_active_entrypoint(index))
+                .any(|(index, function)| function.name == *key && self.session.is_active_entrypoint(self.services.documents, index))
         })
     }
 
@@ -194,7 +194,7 @@ impl Editor {
                         .iter()
                         .enumerate()
                         .any(|(index, function)| {
-                            function.name == key && self.session.is_active_entrypoint(index)
+                            function.name == key && self.session.is_active_entrypoint(self.services.documents, index)
                         })
                 })),
             "The active binary entry point cannot be renamed"

@@ -97,7 +97,7 @@ fn workspace_target_choices_cover_target_kinds_and_disambiguate_repeated_names()
     let mut command = project.configured_command(&run)?;
     command.env("CARGO_NET_OFFLINE", "true");
     let arguments: Vec<_> = command
-        .get_args()
+        .arguments().iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     let separator = arguments
@@ -108,7 +108,7 @@ fn workspace_target_choices_cover_target_kinds_and_disambiguate_repeated_names()
     assert!(arguments[..separator].contains(&"--quiet".into()));
     assert!(arguments[separator + 1..].contains(&"--message-format=json".into()));
     assert!(arguments[separator + 1..].contains(&"two words".into()));
-    assert_eq!(command.get_current_dir(), Some(working_directory.as_path()));
+    assert_eq!(command.directory(), working_directory.as_path());
     let persisted = serde_json::to_value(&run)?;
     assert!(persisted.get("environment").is_none());
 
@@ -132,7 +132,7 @@ fn workspace_target_choices_cover_target_kinds_and_disambiguate_repeated_names()
     };
     let command = project.configured_command(&test)?;
     let arguments: Vec<_> = command
-        .get_args()
+        .arguments().iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     assert!(arguments.iter().any(|argument| argument == "--test"));
@@ -178,7 +178,7 @@ fn workspace_target_choices_cover_target_kinds_and_disambiguate_repeated_names()
     };
     let mut command = project.configured_command(&workspace_test)?;
     let arguments: Vec<_> = command
-        .get_args()
+        .arguments().iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     assert!(arguments.iter().any(|argument| argument == "--workspace"));
@@ -213,7 +213,7 @@ fn workspace_target_choices_cover_target_kinds_and_disambiguate_repeated_names()
     };
     let command = project.configured_command(&check)?;
     let arguments: Vec<_> = command
-        .get_args()
+        .arguments().iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     assert!(arguments.iter().any(|argument| argument == "--lib"));

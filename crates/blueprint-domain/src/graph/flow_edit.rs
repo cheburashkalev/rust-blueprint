@@ -14,6 +14,7 @@ impl Node {
     /// populate their arms directly, including a valid zero-arm match.
     pub fn palette(kind: Kind) -> Self {
         let mut node = Self::new(kind);
+        node.break_terminal = matches!(kind, Kind::RustAction(RustAction::Break(_)));
         if matches!(kind, Kind::RustMatch(_)) {
             node.value = "0_i64".into();
             node.match_arms = ["0", "_"]

@@ -1,13 +1,13 @@
-use std::{fs, path::Path};
+use std::path::Path;
 
 use anyhow::Result;
 
-use super::function_asset::write_function_source;
+use super::{ProjectBundle, plan_function_source};
 use crate::graph::Graph;
 
-pub(super) fn write(root: &Path) -> Result<()> {
-    let manifest = root.join("Cargo.toml");
-    let mut document = fs::read_to_string(&manifest)?.parse::<toml_edit::DocumentMut>()?;
+pub(super) fn populate(plan: &mut ProjectBundle) -> Result<()> {
+    let manifest = Path::new("Cargo.toml");
+    let mut document = plan.text(manifest)?.parse::<toml_edit::DocumentMut>()?;
     document["package"]["metadata"]["rust-blueprint"]["template"] = toml_edit::value("http-api");
     document["dependencies"]["axum"] = toml_edit::value("0.8");
     document["dependencies"]["serde_json"] = toml_edit::value("1");
@@ -21,15 +21,19 @@ pub(super) fn write(root: &Path) -> Result<()> {
             .into(),
     );
     document["dependencies"]["tokio"] = toml_edit::value(tokio);
-    fs::write(manifest, document.to_string())?;
-    let sources = root.join("src");
-    fs::create_dir(sources.join(".rust-blueprint"))?;
-    write_function(&sources, "main", Graph::http_main()?)?;
-    write_function(&sources, "health", Graph::http_health()?)?;
+    plan.insert(manifest, document.to_string().into_bytes());
+    let sources = Path::new("src");
+    plan.extend(plan_function(sources, "main", Graph::http_main()?)?);
+    plan.extend(plan_function(sources, "health", Graph::http_health()?)?);
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn write_function(sources: &Path, name: &str, graph: Graph) -> Result<()> {
+    super::write_test_bundle(sources, &plan_function(Path::new(""), name, graph)?)
+}
+
+fn plan_function(sources: &Path, name: &str, graph: Graph) -> Result<ProjectBundle> {
     let (prefix, signature) = match name {
         "main" => (
             "mod health;\n\n",
@@ -38,11 +42,9 @@ pub fn write_function(sources: &Path, name: &str, graph: Graph) -> Result<()> {
         "health" => ("", "pub async fn health() -> axum::response::Response"),
         _ => anyhow::bail!("Unknown HTTP template function {name}"),
     };
-    write_function_source(
+    plan_function_source(
         &sources.join(format!("{name}.rs")),
         &format!("{prefix}{signature}"),
         graph,
     )
 }
-
-

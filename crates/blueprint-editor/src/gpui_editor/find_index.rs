@@ -294,17 +294,18 @@ pub(super) struct Batch {
     pub errors: Vec<String>,
 }
 fn read_file(
+    store: &dyn blueprint_application::ports::DocumentStore,
     path: &Path,
     root: Option<&Path>,
     active: Option<&(PathBuf, usize, u64)>,
     version: u64,
 ) -> anyhow::Result<Batch> {
-    let path = path.canonicalize()?;
+    let path = store.canonicalize(path)?;
     anyhow::ensure!(
         root.is_none_or(|r| path.starts_with(r)),
         "Outside workspace"
     );
-    let doc = Document::for_search(&path)?;
+    let doc = Document::for_search_with(store, &path)?;
     let stamp = doc.search_stamp();
     let current = active.filter(|(p, _, _)| *p == path);
     anyhow::ensure!(
@@ -351,6 +352,7 @@ fn read_file(
 }
 
 pub(super) fn build(
+    store: &'static dyn blueprint_application::ports::DocumentStore,
     paths: Vec<PathBuf>,
     root: Option<PathBuf>,
     active: Option<(PathBuf, usize, u64)>,
@@ -360,7 +362,7 @@ pub(super) fn build(
     std::thread::spawn(move || {
         for path in paths {
             let batch =
-                read_file(&path, root.as_deref(), active.as_ref(), version).unwrap_or_else(|err| {
+                read_file(store, &path, root.as_deref(), active.as_ref(), version).unwrap_or_else(|err| {
                     Batch {
                         version,
                         hits: Vec::new(),

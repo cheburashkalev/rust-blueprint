@@ -66,8 +66,7 @@ impl BreakpointAction {
     fn run(self, id: u64, editor: &mut Editor, cx: &mut Context<Editor>) {
         editor.breakpoint_menu = None;
         let Some(bp) = editor
-            .settings
-            .breakpoints
+            .session.execution_preferences.breakpoints
             .all()
             .iter()
             .find(|bp| bp.id == id)
@@ -159,6 +158,7 @@ fn graph_frame_label(name: &str, map: Option<&TraceMap>) -> String {
 }
 
 fn user_debug_frames<'a>(
+    store: &dyn blueprint_application::ports::DocumentStore,
     frames: &'a [crate::project::DebugFrame],
     map: Option<&TraceMap>,
 ) -> Vec<&'a crate::project::DebugFrame> {
@@ -179,12 +179,10 @@ fn user_debug_frames<'a>(
                 {
                     return true;
                 }
-                let path = source.canonicalize().unwrap_or_else(|_| source.to_owned());
+                let path = store.canonicalize(source).unwrap_or_else(|_| source.to_owned());
                 map.functions.iter().any(|function| {
                     function.source_path == path
-                        || function
-                            .source_path
-                            .canonicalize()
+                        || store.canonicalize(&function.source_path)
                             .is_ok_and(|candidate| candidate == path)
                 })
             })
@@ -388,54 +386,8 @@ fn trace_event_matches(
         && (!await_resumes_only || matches!(&event.kind, TraceEventKind::AwaitResume))
 }
 
-pub(super) fn update_debug_object_registry(
-    objects: &mut BTreeMap<u64, String>,
-    object_keys: &mut BTreeMap<u64, String>,
-    selected: &mut Option<u64>,
-    event: &TraceEvent,
-) {
-    match &event.kind {
-        TraceEventKind::DebugObjectCreated => {
-            if let (Some(id), Some(name)) =
-                (event.debug_object_id, event.debug_object_name.as_ref())
-            {
-                objects.insert(id, name.clone());
-                if let Some(key) = event.debug_object_key.as_ref() {
-                    object_keys.insert(id, key.clone());
-                }
-            }
-        }
-        TraceEventKind::DebugObjectDestroyed => {
-            if let Some(id) = event.debug_object_id {
-                objects.remove(&id);
-                object_keys.remove(&id);
-                if *selected == Some(id) {
-                    *selected = None;
-                }
-            }
-        }
-        _ => {
-            if let (Some(id), Some(name)) =
-                (event.debug_object_id, event.debug_object_name.as_ref())
-            {
-                objects.insert(id, name.clone());
-                if let Some(key) = event.debug_object_key.as_ref() {
-                    object_keys.insert(id, key.clone());
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn clear_debug_object_registry(
-    objects: &mut BTreeMap<u64, String>,
-    object_keys: &mut BTreeMap<u64, String>,
-    selected: &mut Option<u64>,
-) {
-    objects.clear();
-    object_keys.clear();
-    *selected = None;
-}
+#[cfg(test)]
+use blueprint_application::execution::{clear_debug_object_registry, update_debug_object_registry};
 
 fn debug_button(
     cx: &mut Context<Editor>,
@@ -761,12 +713,13 @@ impl HistoryScroll {
 
     fn panels(
         &self,
+        store: &dyn blueprint_application::ports::DocumentStore,
         snapshot: &crate::project::DebugSnapshot,
         selected_frame: i64,
         map: Option<&TraceMap>,
         cx: &mut Context<Editor>,
     ) -> gpui::Div {
-        let frames = user_debug_frames(&snapshot.frames, map);
+        let frames = user_debug_frames(store, &snapshot.frames, map);
         let column = |heading: &str, count: usize| {
             div()
                 .flex()
@@ -902,98 +855,6 @@ impl HistoryScroll {
                 variables("Watches", &watch_values),
                 &self.watches,
             ))
-    }
-}
-
-impl super::DebugStopHistoryEntry {
-    pub(super) fn remember_pin_preview(&mut self, stop: &crate::project::DebugSnapshot) {
-        if self.snapshot.stop_sequence != stop.stop_sequence {
-            return;
-        }
-        let Some(watch) = stop
-            .watches
-            .iter()
-            .find(|w| w.id == u64::MAX && w.error.is_none())
-        else {
-            return;
-        };
-        let mut value = crate::project::DebugVariable {
-            next_page: None,
-            name: watch.name.clone(),
-            value: watch.value.clone(),
-            type_name: watch.type_name.clone(),
-            variables_reference: None,
-            children: watch.children.clone(),
-            expanded: watch.expanded,
-        };
-        // A new hover starts with a short preview. Retain previously opened
-        // descendants of the same value, without retaining adapter handles.
-        fn retain_fields(
-            value: &mut crate::project::DebugVariable,
-            previous: Option<&crate::project::DebugVariable>,
-        ) {
-            value.variables_reference = None;
-            value.next_page = None;
-            let old = previous
-                .filter(|old| old.value == value.value && old.type_name == value.type_name)
-                .and_then(|old| old.children.as_ref());
-            if let Some(old) = old
-                && value
-                    .children
-                    .as_ref()
-                    .is_none_or(|fields| fields.len() < old.len())
-            {
-                value.children = Some(old.clone());
-                return;
-            }
-            if let Some(children) = &mut value.children {
-                for (index, child) in children.iter_mut().enumerate() {
-                    let saved = old
-                        .and_then(|fields| fields.get(index))
-                        .filter(|field| field.name == child.name);
-                    retain_fields(child, saved);
-                }
-            }
-        }
-        let old = self
-            .pin_previews
-            .iter()
-            .position(|pin| {
-                pin.thread == stop.thread_id
-                    && pin.frame == stop.selected_frame_id
-                    && pin.expression == watch.expression
-            })
-            .and_then(|index| self.pin_previews.remove(index));
-        retain_fields(&mut value, old.as_ref().map(|pin| &pin.value));
-        self.pin_previews.push_back(super::RecordedPinPreview {
-            thread: stop.thread_id,
-            frame: stop.selected_frame_id,
-            expression: watch.expression.clone(),
-            value,
-        });
-        if self.pin_previews.len() > 32 {
-            self.pin_previews.pop_front();
-        }
-    }
-
-    fn pin_value(
-        &self,
-        runner: &dyn blueprint_application::ports::ProjectRunner,
-        stop: &crate::project::DebugSnapshot,
-        expression: &str,
-    ) -> Option<crate::project::DebugVariable> {
-        if stop.stop_sequence != self.snapshot.stop_sequence {
-            return None;
-        }
-        self.pin_previews
-            .iter()
-            .find(|pin| {
-                pin.thread == stop.thread_id
-                    && pin.frame == stop.selected_frame_id
-                    && pin.expression == expression
-            })
-            .map(|pin| pin.value.clone())
-            .or_else(|| runner.pin_value(&stop.locals, expression).ok())
     }
 }
 
@@ -2082,44 +1943,16 @@ impl Editor {
     }
 
     pub(super) fn send_debug_command(&mut self, command: crate::project::DebugCommand) {
-        use crate::project::DebugCommand;
-        if matches!(
-            command,
-            DebugCommand::StepInto | DebugCommand::StepOver | DebugCommand::StepOut
-        ) && !self.session
-            .debug_snapshot
-            .as_ref()
-            .is_some_and(|stop| stop.can_step())
-        {
-            self.status = if self.session.debug_snapshot.is_some() {
-                "Debugger · Select the top frame before stepping".into()
-            } else {
-                "Debugger · Pause before stepping".into()
-            };
-            return;
-        }
-        let result = self.session
-            .job
-            .as_ref()
-            .filter(|job| job.is_debug_session())
-            .context("No DAP debug session is active")
-            .and_then(|job| job.debug_command(command));
-        if let Err(error) = result {
-            self.status = format!("Debugger · {error:#}");
+        if let Err(error) = self.session.send_debug_control(command) {
+            self.status = format!("Debugger: {error:#}");
         }
     }
 
     pub(super) fn stop_debug_session(&mut self) {
-        let result = self.session
-            .job
-            .as_ref()
-            .context("No active run or debug session")
-            .and_then(|job| job.stop());
-        if let Err(error) = result {
-            self.status = format!("Debugger · {error:#}");
+        if let Err(error) = self.session.stop_execution() {
+            self.status = format!("Debugger: {error:#}");
         }
     }
-
     pub(super) fn toggle_current_breakpoint(&mut self) {
         let result = if self.tab == super::Tab::Source
             && let Some(line) = self.source_cursor_line
@@ -2159,7 +1992,7 @@ impl Editor {
     pub(super) fn paused_location(&self) -> Option<&crate::project::DebugSnapshot> {
         let active = self.session.debug_snapshot.as_ref()?;
         Some(
-            self.debug_stop_history
+            self.session.debug_stop_history
                 .back()
                 .filter(|entry| entry.snapshot.stop_sequence == active.stop_sequence)
                 .map_or(active, |entry| &entry.snapshot),
@@ -2168,7 +2001,7 @@ impl Editor {
 
     fn selected_watch_stop(&self) -> Option<&super::DebugStopHistoryEntry> {
         let sequence = self.selected_debug_stop_sequence?;
-        self.debug_stop_history
+        self.session.debug_stop_history
             .iter()
             .find(|entry| entry.snapshot.stop_sequence == sequence)
     }
@@ -2206,7 +2039,7 @@ impl Editor {
 
     fn select_recorded_thread(&mut self, sequence: u64, thread: i64) {
         let Some(entry) = self
-            .debug_stop_history
+            .session.debug_stop_history
             .iter()
             .find(|entry| entry.snapshot.stop_sequence == sequence)
         else {
@@ -2243,7 +2076,7 @@ impl Editor {
                 *stop == snapshot.stop_sequence && *thread == snapshot.thread_id
             })
             .map_or(snapshot.selected_frame_id, |(_, _, id)| id);
-        self.history_scroll.panels(snapshot, selected, map, cx)
+        self.history_scroll.panels(self.services.documents, snapshot, selected, map, cx)
     }
 
     fn stopped_receiver(&self) -> Option<(bool, usize, &crate::project::DebugVariable)> {
@@ -2338,7 +2171,7 @@ impl Editor {
         watch: &super::breakpoints::GraphWatch,
     ) -> Result<CapturedPin<'_>, MissingCapture> {
         let map = self.session.trace_map.as_ref().ok_or(MissingCapture::Unmapped)?;
-        let function = super::operations::graph_function_id(map, &watch.path, &watch.target)
+        let function = blueprint_application::execution::preferences::graph_function_id(self.services.documents, map, &watch.path, &watch.target)
             .ok_or(MissingCapture::Unmapped)?;
         let node = watch.trace_node.unwrap_or(watch.target.node);
         if watch.trace_only
@@ -2819,7 +2652,7 @@ impl Editor {
         // A source line can contain several nodes. Prefer the exact invocation
         // recorded for this stop, thread and frame over a source-line guess.
         let location = self
-            .debug_stop_history
+            .session.debug_stop_history
             .iter()
             .find(|entry| entry.snapshot.stop_sequence == sequence)
             .and_then(|entry| {
@@ -2883,7 +2716,7 @@ impl Editor {
                         "CALL STACK · select a frame to inspect"
                     }),
             );
-        let frames = user_debug_frames(&snapshot.frames, self.session.trace_map.as_ref());
+        let frames = user_debug_frames(self.services.documents, &snapshot.frames, self.session.trace_map.as_ref());
         if frames.is_empty() {
             stack = stack.child(
                 div()
@@ -3080,8 +2913,7 @@ impl Editor {
         let active_root = self.debugger_root();
         let active_source = self.source_identity();
         let breakpoints: Vec<_> = self
-            .settings
-            .breakpoints
+            .session.execution_preferences.breakpoints
             .all()
             .iter()
             .filter(|breakpoint| {
@@ -3175,7 +3007,7 @@ impl Editor {
             .flex_shrink_0();
         if self.debug_pane == DebugPane::Breakpoints {
             let adapter_label = match (
-                &self.settings.dap_adapter,
+                &self.session.execution_preferences.dap_adapter,
                 self.services.runner.adapter(),
             ) {
                 (Some(path), _) => format!("{} · manual", path.display()),
@@ -3518,8 +3350,7 @@ impl Editor {
         let root = self.debugger_root();
         let source = self.source_identity();
         let mut saved_watches: Vec<_> = self
-            .settings
-            .graph_watches
+            .session.execution_preferences.graph_watches
             .iter()
             .filter(|watch| {
                 root.as_ref()
@@ -3528,8 +3359,7 @@ impl Editor {
             .map(|watch| (watch.id, watch.name.clone()))
             .collect();
         saved_watches.extend(
-            self.settings
-                .expression_watches
+            self.session.execution_preferences.expression_watches
                 .iter()
                 .map(|watch| (watch.id, watch.expression.clone())),
         );
@@ -3543,8 +3373,7 @@ impl Editor {
         } else {
             for (id, name) in saved_watches {
                 let graph_watch = self
-                    .settings
-                    .graph_watches
+                    .session.execution_preferences.graph_watches
                     .iter()
                     .find(|watch| watch.id == id);
                 let current = snapshot
@@ -4105,7 +3934,7 @@ impl Editor {
                 .selected_watch_stop()
                 .or_else(|| {
                     (!debug_session)
-                        .then(|| self.debug_stop_history.back())
+                        .then(|| self.session.debug_stop_history.back())
                         .flatten()
                 })
                 .filter(|entry| {
@@ -4411,10 +4240,10 @@ impl Editor {
                                 .text_color(rgb(0xa2adb8))
                                 .child(format!(
                                     "GRAPH CONTEXT & EXECUTION HISTORY · {}",
-                                    self.debug_stop_history.len()
+                                    self.session.debug_stop_history.len()
                                 )),
                         )
-                        .when(self.debug_stop_history.len() > 4, |header| {
+                        .when(self.session.debug_stop_history.len() > 4, |header| {
                             header.child(
                                 div()
                                     .id("toggle-debug-stop-history")
@@ -4435,7 +4264,7 @@ impl Editor {
                             )
                         }),
                 );
-            if self.debug_stop_history.is_empty() {
+            if self.session.debug_stop_history.is_empty() {
                 stop_history = stop_history.child(
                     div()
                         .text_size(px(11.))
@@ -4443,7 +4272,7 @@ impl Editor {
                         .child("Stops will appear here as you step or hit breakpoints."),
                 );
             } else {
-                for entry in self.debug_stop_history.iter().rev().take(history_limit) {
+                for entry in self.session.debug_stop_history.iter().rev().take(history_limit) {
                     let snapshot = &entry.snapshot;
                     let graph_location =
                         snapshot.executed_node.as_ref().map(|(function_id, node)| {
@@ -4544,7 +4373,7 @@ impl Editor {
                     .min_w(px(240.));
             debugger = debugger.child(inspection.child(history_column));
             if let Some(entry) = self.selected_debug_stop_sequence.and_then(|sequence| {
-                self.debug_stop_history
+                self.session.debug_stop_history
                     .iter()
                     .find(|entry| entry.snapshot.stop_sequence == sequence)
                     .filter(|entry| {
@@ -4601,7 +4430,7 @@ impl Editor {
                     .axis(gpui::Axis::Vertical)
                     .flex_1(),
             );
-        } else if self.debug_pane == DebugPane::DataFlow && !self.debug_stop_history.is_empty() {
+        } else if self.debug_pane == DebugPane::DataFlow && !self.session.debug_stop_history.is_empty() {
             let mut debugger = div()
                 .flex()
                 .flex_col()
@@ -4627,10 +4456,10 @@ impl Editor {
                             .text_color(rgb(0xa2adb8))
                             .child(format!(
                                 "Recent debugger stops · {}",
-                                self.debug_stop_history.len()
+                                self.session.debug_stop_history.len()
                             )),
                     )
-                    .when(self.debug_stop_history.len() > 4, |header| {
+                    .when(self.session.debug_stop_history.len() > 4, |header| {
                         header.child(
                             div()
                                 .id("toggle-finished-debug-stop-history")
@@ -4650,7 +4479,7 @@ impl Editor {
                         )
                     }),
             );
-            for entry in self.debug_stop_history.iter().rev().take(history_limit) {
+            for entry in self.session.debug_stop_history.iter().rev().take(history_limit) {
                 let snapshot = &entry.snapshot;
                 let stop_sequence = snapshot.stop_sequence;
                 let executed_node = snapshot.executed_node.clone();
@@ -4739,7 +4568,7 @@ impl Editor {
             }
             debugger = debugger.child(history);
             if let Some(entry) = self.selected_debug_stop_sequence.and_then(|sequence| {
-                self.debug_stop_history
+                self.session.debug_stop_history
                     .iter()
                     .find(|entry| entry.snapshot.stop_sequence == sequence)
             }) {
@@ -4802,9 +4631,9 @@ impl Editor {
         let mut aliases = Vec::new();
         if let Some(map) = self.session.trace_map.as_ref() {
             aliases.clone_from(&map.watches);
-            for watch in &self.settings.graph_watches {
+            for watch in &self.session.execution_preferences.graph_watches {
                 let Some(function_id) =
-                    super::operations::graph_function_id(map, &watch.path, &watch.target)
+                    blueprint_application::execution::preferences::graph_function_id(self.services.documents, map, &watch.path, &watch.target)
                 else {
                     continue;
                 };
@@ -5176,7 +5005,7 @@ impl Editor {
                         })
                         .context("Trace function no longer exists in the open document")?
                 } else {
-                    let document = super::document::Document::open(path)?;
+                    let document = super::document::Document::open_with(self.services.documents, path)?;
                     document
                         .functions
                         .items
@@ -5511,7 +5340,7 @@ mod tests {
             super::graph_frame_label("void demo::main()", None),
             "void demo::main()"
         );
-        let visible = super::user_debug_frames(&frames, Some(&map));
+        let visible = super::user_debug_frames(&blueprint_infrastructure::storage::Disk, &frames, Some(&map));
         let mut actual = super::TraceMap::new();
         let mut work = map.functions[0].clone();
         work.name = "work".into();
@@ -5529,7 +5358,7 @@ mod tests {
             "void demo::main()"
         );
         assert_eq!(visible, vec![&frames[0], &frames[1]]);
-        assert_eq!(super::user_debug_frames(&frames[2..], Some(&map)).len(), 1);
+        assert_eq!(super::user_debug_frames(&blueprint_infrastructure::storage::Disk, &frames[2..], Some(&map)).len(), 1);
     }
 
     fn event(call_id: u64, task_id: u64, kind: TraceEventKind) -> TraceEvent {
@@ -5621,7 +5450,7 @@ mod tests {
                             editor.show_tab(Tab::Trace);
                             editor.data_flow_breakpoints_open = true;
                             editor.data_flow_trace_open = true;
-                            editor.settings.expression_watches = (1..=40)
+                            editor.session.execution_preferences.expression_watches = (1..=40)
                                 .map(|id| crate::gpui_editor::breakpoints::ExpressionWatch {
                                     id,
                                     expression: format!("value_{id}"),
@@ -5634,14 +5463,13 @@ mod tests {
                             for line in 0..40 {
                                 assert!(
                                     editor
-                                        .settings
-                                        .breakpoints
+                                        .session.execution_preferences.breakpoints
                                         .toggle(&path, line, &source)
                                         .unwrap()
                                 );
                             }
-                            let first = editor.settings.breakpoints.all()[0].id;
-                            editor.settings.breakpoints.set_enabled(first, false);
+                            let first = editor.session.execution_preferences.breakpoints.all()[0].id;
+                            editor.session.execution_preferences.breakpoints.set_enabled(first, false);
                             for sequence in 1..=64 {
                                 let mut item = event(1, u64::MAX, TraceEventKind::NodeEnter);
                                 item.sequence = sequence;
@@ -5697,7 +5525,7 @@ mod tests {
                             other.thread_id = 2;
                             other.frames[0].source = None;
                             other.locals[0].value = "other thread".into();
-                            editor.debug_stop_history.push_back(DebugStopHistoryEntry {
+                            editor.session.debug_stop_history.push_back(DebugStopHistoryEntry {
                                 pin_previews: Default::default(),
                                 snapshot,
                                 inspected_frames: [((2, other.selected_frame_id), other)].into(),
@@ -5721,8 +5549,8 @@ mod tests {
                         text,
                         Default::default(),
                     ));
-                    let id = editor.settings.breakpoints.all()[1].id;
-                    editor.settings.breakpoints.set_adapter_location(
+                    let id = editor.session.execution_preferences.breakpoints.all()[1].id;
+                    editor.session.execution_preferences.breakpoints.set_adapter_location(
                         id,
                         None,
                         Some("Unresolved line".into()),
@@ -5884,15 +5712,15 @@ mod tests {
                 }
                 handle.update(cx, |editor, _, cx| -> anyhow::Result<()> {
                     editor.select_recorded_thread(1, 2);
-                    let entry = &editor.debug_stop_history[0];
+                    let entry = &editor.session.debug_stop_history[0];
                     anyhow::ensure!(editor.recorded_values(entry).unwrap().locals[0].value == "other thread");
                     editor.recorded_frame_selection = Some((1, 2, 2));
                     anyhow::ensure!(editor.recorded_values(entry).is_none() && editor.recorded_stack(entry).thread_id == 2);
                     editor.select_recorded_thread(1, 1);
-                    let entry = &editor.debug_stop_history[0];
+                    let entry = &editor.session.debug_stop_history[0];
                     anyhow::ensure!(editor.recorded_values(entry) == Some(&entry.snapshot));
                     editor.session.trace_events.clear();
-                    editor.debug_stop_history.clear();
+                    editor.session.debug_stop_history.clear();
                     let build = BuildId::fresh();
                     for (sequence, id, amount) in [(1, 7, 10), (2, 8, 100), (3, 7, 30)] {
                         let mut item = event(sequence, 1, TraceEventKind::DebugObjectSnapshot);

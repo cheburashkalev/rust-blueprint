@@ -7,7 +7,7 @@ fn bp104_checked_unicode_ranges_reject_stale_text() -> Result<()> {
     let source = "\u{feff}let имя = 42;\r\nlet x = 7;\r\n";
     fs::write(&path, source)?;
     let json = serde_json::json!({"message":"error","level":"error","spans":[{"file_name":"invoice.rs","is_primary":true,"line_start":1,"column_start":5,"line_end":2,"column_end":6,"text":[{"text":"let имя = 42;"},{"text":"let x = 7;"}]}],"children":[{"message":"partial","level":"help","spans":[{"file_name":"invoice.rs","is_primary":true,"line_start":1,"column_start":5,"suggested_replacement":"a"},{"file_name":"invoice.rs","is_primary":true,"line_start":2,"column_start":5,"suggested_replacement":"b"}]}]});
-    let issue = Problem::from_rustc_json(&json.to_string(), dir.path()).context("diagnostic")?;
+    let issue = Problem::from_rustc_json(&blueprint_infrastructure::storage::Disk, &json.to_string(), dir.path()).context("diagnostic")?;
     assert!(issue.suggestions.is_empty());
     let loc = issue.location.context("location")?;
     assert_eq!(
@@ -135,7 +135,7 @@ fn bp104_from_call_to_diagnostic_apply_recheck_undo_and_back() -> Result<()> {
                 fs::write(&outside, "let x = true;\n")?;
                 let json = serde_json::json!({"message":"external","level":"error","spans":[{"file_name":outside,"is_primary":true,"line_start":1,"column_start":9,"line_end":1,"column_end":13,"text":[{"text":"let x = true;"}]}]});
                 e.session.problems.push(
-                    Problem::from_rustc_json(&json.to_string(), temp.path()).context("external")?,
+                    Problem::from_rustc_json(&blueprint_infrastructure::storage::Disk, &json.to_string(), temp.path()).context("external")?,
                 );
                 e.open_problem(e.session.problems.len() - 1)?;
                 assert!(e.problem.showing && e.problem.preview.is_none());

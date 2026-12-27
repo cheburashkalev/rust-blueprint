@@ -1,5 +1,5 @@
 pub(super) use blueprint_application::files::*;
-use blueprint_application::history::{EditTransaction,apply_files};
+use blueprint_application::history::EditTransaction;
 #[path = "files_ui.rs"]
 mod ui;
 pub(super) use ui::Actions;

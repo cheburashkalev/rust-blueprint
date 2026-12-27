@@ -318,7 +318,7 @@ impl Editor {
                     && inserted.contains(&function.item_range.start)
             })
             .context("Generated trait method could not be located")?;
-        self.install_document(Document::open(&path)?, Some(method_index))?;
+        self.install_document(Document::open_with(self.services.documents, &path)?, Some(method_index))?;
         self.selected = None;
         Ok(())
     }
@@ -393,6 +393,7 @@ impl Convert<u16> for Small {}
         let source_path = dir.path().join("specialized_trait.rs");
         std::fs::write(&source_path, generated)?;
         let output = Command::new("rustc")
+            .current_dir(dir.path())
             .args(["--edition=2024", "--crate-type=lib"])
             .arg(&source_path)
             .output()?;

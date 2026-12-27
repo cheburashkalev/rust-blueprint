@@ -28,16 +28,25 @@ fn comparison(left: &str, right: &str) -> String {
 }
 
 impl Document {
+    pub fn compare_disk_with(&self, store: &dyn crate::ports::DocumentStore, local: &str) -> Result<String> {
+        let source = read_optional_with(store, &self.path)?;
+        let layout = read_optional_with(store, &sidecar_path(&self.identity))?;
+        self.compare_snapshots(local, source.as_deref(), layout)
+    }
+
+    #[cfg(test)]
     pub fn compare_disk(&self, local: &str) -> Result<String> {
-        let mut result = format!("{}\n", self.path.display());
-        match fs::read_to_string(&self.path) {
-            Ok(disk) => result.push_str(&comparison(&disk, local)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                result.push_str("Source removed from disk.")
-            }
-            Err(e) => return Err(e.into()),
-        }
+        let source = read_optional(&self.path)?;
         let layout = read_optional(&sidecar_path(&self.identity))?;
+        self.compare_snapshots(local, source.as_deref(), layout)
+    }
+
+    fn compare_snapshots(&self, local: &str, source: Option<&[u8]>, layout: Option<Vec<u8>>) -> Result<String> {
+        let mut result = format!("{}\n", self.path.display());
+        match source {
+            Some(disk) => result.push_str(&comparison(std::str::from_utf8(disk)?, local)),
+            None => result.push_str("Source removed from disk."),
+        }
         if layout != self.sidecar_bytes {
             result.push_str("\nGraph layout changed outside the editor.\n");
             let describe = |bytes: Option<&[u8]>| -> String {
@@ -71,6 +80,25 @@ impl Document {
         Ok(result)
     }
 
+    pub fn save_copy_with(
+        &self,
+        store: &dyn crate::ports::DocumentStore,
+        parent: &Path,
+        index: usize,
+        graph: &Graph,
+        camera: ([f32; 2], f32, Option<NodeId>),
+    ) -> Result<PathBuf> {
+        self.ensure_writable()?;
+        let filename = self.identity.file_name().context("Missing source name")?;
+        store.copy_document(crate::ports::CopyDocument { parent, filename, source: &self.source, layout: self.sidecar_bytes.as_deref() }, &mut |path| {
+            let mut copy = Self::open_with(store, path)?;
+            copy.save_view_with(store, index, graph, camera)?;
+            ensure!(Self::open_with(store, path)?.select_graph(index)? == *graph, "Cannot verify saved graph copy");
+            Ok(())
+        })
+    }
+
+    #[cfg(test)]
     pub fn save_copy(
         &self,
         parent: &Path,

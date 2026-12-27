@@ -9,6 +9,11 @@ struct Offer {
     occupied: Option<Link>,
 }
 
+pub(super) struct WirePreview {
+    pub(super) label: &'static str,
+    pub(super) direct: bool,
+}
+
 pub(super) struct WireMenu {
     offer: Option<Offer>,
     pub(super) preview: Option<super::promote::Preview>,
@@ -151,7 +156,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn wire_preview(&self, pin: Pin, output: bool) -> Result<&'static str> {
+    pub(super) fn wire_preview(&self, pin: Pin, output: bool) -> Result<WirePreview> {
         let plan = match self.proposed_wire(pin, output) {
             Err(_)
                 if self.session
@@ -162,12 +167,12 @@ impl Editor {
                     )
                     .is_some() =>
             {
-                return Ok("Choose explicit conversion…");
+                return Ok(WirePreview { label: "Choose explicit conversion…", direct: false });
             }
             result => result?,
         };
         ensure!(plan.links != self.session.graph.links, "Already connected");
-        Ok(if plan.replaces && plan.unknown {
+        let label = if plan.replaces && plan.unknown {
             "Replace existing connection · type unresolved"
         } else if plan.unknown {
             "Connect · type unresolved"
@@ -177,7 +182,8 @@ impl Editor {
             "Move wire"
         } else {
             "Connect"
-        })
+        };
+        Ok(WirePreview { label, direct: true })
     }
 
     fn field_edit(&self, pin: Pin, output: bool) -> Option<crate::project::projections::PinEdit> {

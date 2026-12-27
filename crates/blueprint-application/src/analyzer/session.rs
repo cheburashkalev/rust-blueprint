@@ -8,6 +8,9 @@ use std::{
     },
 };
 
+/// Resolve a canonical analyzer target to its path relative to the Rust standard library.
+pub type StdSourcePath = fn(&Path) -> Option<PathBuf>;
+
 pub type Documents = BTreeMap<PathBuf, Arc<str>>;
 pub type Query = (usize, String, Value);
 pub trait AnalyzerConnection {
@@ -48,8 +51,18 @@ pub struct Snapshot {
     tx: mpsc::Sender<Work>,
     docs: Arc<Documents>,
     stamp: Arc<Stamp>,
+    std_source_path: Option<StdSourcePath>,
 }
 impl Snapshot {
+    pub(crate) fn with_std_source_path(mut self, lookup: Option<StdSourcePath>) -> Self {
+        self.std_source_path = lookup;
+        self
+    }
+
+    pub fn std_source_path(&self, path: &Path) -> Option<PathBuf> {
+        self.std_source_path?(path)
+    }
+
     /// The exact document state this snapshot was taken from. Callers hold it
     /// and compare against the live document before using a result.
     pub fn stamp(&self) -> &Stamp {
@@ -151,6 +164,7 @@ impl Session {
                 root: root.clone(),
                 tx,
                 docs: Default::default(),
+                std_source_path: None,
                 stamp: Arc::new(Stamp {
                     path: PathBuf::new(),
                     revision: 0,
@@ -300,7 +314,7 @@ impl Session {
     /// so callers can detect staleness.
     pub fn sync_with_revision(&mut self, docs: Documents, revision: u64) -> Result<bool> {
         let changed = self.sync(docs)?;
-        if changed {
+        if changed || self.view.stamp.revision != revision {
             self.refresh_stamp_revision(revision);
         }
         Ok(changed)

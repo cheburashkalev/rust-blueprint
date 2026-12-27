@@ -160,6 +160,12 @@ impl View {
                 .then_some((output, pin))
         })
     }
+    pub(super) fn covers_card(&self, p: [f32; 2]) -> bool {
+        self.cards.iter().any(|card| (0..2).all(|axis| {
+            (card.pos[axis]..=card.pos[axis] + card.size[axis]).contains(&p[axis])
+        }))
+    }
+
     pub(super) fn arrange_obstacles(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
         self.cards.iter().filter(|c| !c.tunnel).map(|c| (c.pos, c.size))
     }
@@ -304,6 +310,7 @@ impl Editor {
         self.clear_wire();
         self.clear_comments();
         self.canvas_state.context = None;
+        self.clear_route_point();
         self.canvas_state.scope = key;
         self.canvas_state.hovered_pin = None;
         self.status = scope_fold(&self.session.graph, key).map_or_else(
@@ -369,13 +376,17 @@ impl Editor {
         }
     }
     pub(in crate::gpui_editor) fn reveal_fold_member(&mut self, id: NodeId) {
-        self.canvas_state.scope = self.session
+        let scope = self.session
             .graph
             .folds
             .iter()
             .filter(|f| f.members.contains(&id))
             .min_by_key(|f| f.members.len())
             .map(|f| f.key);
+        if scope != self.canvas_state.scope {
+            self.clear_route_point();
+            self.canvas_state.scope = scope;
+        }
     }
     pub(in crate::gpui_editor) fn folded_fit(&self) -> Option<([f32; 2], f32)> {
         if self.session.graph.folds.is_empty() {

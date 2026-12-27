@@ -1,11 +1,11 @@
 use std::{
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use super::CargoInvocation;
 use super::cargo_command;
 
 #[derive(Deserialize)]
@@ -141,7 +141,7 @@ impl CargoProject {
         Some((package_index, target_index))
     }
 
-    pub fn configured_command(&self, config: &CargoConfiguration) -> Result<Command> {
+    pub fn configured_command(&self, config: &CargoConfiguration) -> Result<CargoInvocation> {
         ensure!(
             config.manifest == self.workspace_root.join("Cargo.toml"),
             "Cargo configuration belongs to a different workspace"
@@ -166,7 +166,7 @@ impl CargoProject {
         .then(|| self.target_directory.join("blueprint-runs"))
     }
 
-    pub fn check_command(&self) -> Command {
+    pub fn check_command(&self) -> CargoInvocation {
         let mut command = cargo_command(&self.workspace_root);
         command.args([
             "check",
@@ -180,11 +180,18 @@ impl CargoProject {
         command
     }
 
-    pub fn is_blueprint_manifest(manifest: &Path) -> bool {
+    pub fn is_blueprint_manifest_with(
+        manifest: &Path,
+        store: &dyn super::cargo_dependencies::ManifestStore,
+    ) -> bool {
+        Self::has_blueprint_marker(manifest, &|path| store.read(path))
+    }
+
+    pub(crate) fn has_blueprint_marker(manifest: &Path, read: &impl Fn(&Path) -> Result<String>) -> bool {
         if manifest.file_name().is_none_or(|name| name != "Cargo.toml") {
             return false;
         }
-        let Ok(text) = std::fs::read_to_string(manifest) else {
+        let Ok(text) = read(manifest) else {
             return false;
         };
         let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
@@ -210,12 +217,29 @@ impl CargoProject {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn open_blueprint(manifest: &Path) -> Result<Self> {
-        Self::open_blueprint_with(manifest, Command::output)
+        Self::open_blueprint_with(manifest, CargoInvocation::capture_for_test)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn open_blueprint_with(
         manifest: &Path,
         execute: crate::ports::CommandOutput,
+    ) -> Result<Self> {
+        Self::open_marked_manifest(manifest, execute, |path| Ok(std::fs::read_to_string(path)?))
+    }
+
+    pub fn open_blueprint_using(
+        manifest: &Path,
+        execute: crate::ports::CommandOutput,
+        store: &dyn super::cargo_dependencies::ManifestStore,
+    ) -> Result<Self> {
+        Self::open_marked_manifest(manifest, execute, |path| store.read(path))
+    }
+
+    fn open_marked_manifest(
+        manifest: &Path,
+        execute: crate::ports::CommandOutput,
+        read: impl Fn(&Path) -> Result<String>,
     ) -> Result<Self> {
         const MESSAGE: &str = "Choose a project created in Rust Blueprint (File > New Project).";
         let manifest = std::path::absolute(manifest)?;
@@ -229,12 +253,12 @@ impl CargoProject {
             manifest
                 .ancestors()
                 .skip(1)
-                .any(|dir| Self::is_blueprint_manifest(&dir.join("Cargo.toml"))),
+                .any(|dir| Self::has_blueprint_marker(&dir.join("Cargo.toml"), &read)),
             MESSAGE
         );
         let project = Self::open_with(&manifest, execute)?;
         ensure!(
-            Self::is_blueprint_manifest(&project.workspace_root.join("Cargo.toml")),
+            Self::has_blueprint_marker(&project.workspace_root.join("Cargo.toml"), &read),
             MESSAGE
         );
         Ok(project)
@@ -242,7 +266,7 @@ impl CargoProject {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn open(manifest: &Path) -> Result<Self> {
-        Self::open_with(manifest, Command::output)
+        Self::open_with(manifest, CargoInvocation::capture_for_test)
     }
 
     pub fn open_with(manifest: &Path, execute: crate::ports::CommandOutput) -> Result<Self> {
@@ -263,7 +287,7 @@ impl CargoProject {
         )
         .context("Could not launch Cargo. Install Rust and check PATH.")?;
         ensure!(
-            output.status.success(),
+            output.success,
             "Could not open {}\n{}",
             manifest.display(),
             String::from_utf8_lossy(&output.stderr)
@@ -366,7 +390,7 @@ impl Package {
             == Some("http-api")
     }
 
-    pub fn command(&self, target: &Target) -> Result<Command> {
+    pub fn command(&self, target: &Target) -> Result<CargoInvocation> {
         let dir = self
             .manifest_path
             .parent()
@@ -398,7 +422,7 @@ impl Package {
         Ok(cargo)
     }
 
-    fn configured_command(&self, target: &Target, config: &CargoConfiguration) -> Result<Command> {
+    fn configured_command(&self, target: &Target, config: &CargoConfiguration) -> Result<CargoInvocation> {
         ensure!(
             !config
                 .cargo_arguments
@@ -481,7 +505,7 @@ impl Package {
         Ok(cargo)
     }
 
-    pub fn debug_command(&self, target: &Target) -> Result<Command> {
+    pub fn debug_command(&self, target: &Target) -> Result<CargoInvocation> {
         let dir = self
             .manifest_path
             .parent()
@@ -519,7 +543,7 @@ impl Target {
     }
 }
 
-fn append_target_selection(command: &mut Command, target: &Target) -> Result<()> {
+fn append_target_selection(command: &mut CargoInvocation, target: &Target) -> Result<()> {
     if target.kind.iter().any(|kind| kind == "test") {
         command.args(["--test", &target.name]);
     } else if target.kind.iter().any(|kind| kind == "bench") {

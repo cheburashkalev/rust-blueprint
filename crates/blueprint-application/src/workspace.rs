@@ -14,10 +14,10 @@ pub struct OpenedDocument {
     pub constructors_changed: bool,
 }
 
-pub fn same_file(left: &Path, right: &Path) -> bool {
-    left.canonicalize()
+pub fn same_file(store: &dyn crate::ports::DocumentStore, left: &Path, right: &Path) -> bool {
+    store.canonicalize(left)
         .ok()
-        .zip(right.canonicalize().ok())
+        .zip(store.canonicalize(right).ok())
         .is_some_and(|(left, right)| left == right)
 }
 
@@ -43,13 +43,14 @@ pub fn parse_features(value: &str) -> Vec<String> {
 }
 
 pub fn entrypoint_index_for(
+    store: &dyn crate::ports::DocumentStore,
     target_path: &Path,
     document_path: &Path,
     runnable_target: bool,
     source: &str,
     functions: &project::reverse::Functions,
 ) -> Option<usize> {
-    if !runnable_target || !same_file(target_path, document_path) {
+    if !runnable_target || !same_file(store, target_path, document_path) {
         return None;
     }
     let file = syn::parse_file(source).ok()?;
@@ -131,6 +132,7 @@ pub fn record_variable_reads(map: &mut project::tracing::TraceMap, function: &st
 }
 
 pub fn project_trace_map(
+    store: &dyn crate::ports::DocumentStore,
     project: &CargoProject,
     active_document: Option<&Document>,
 ) -> Result<project::tracing::TraceMap> {
@@ -139,7 +141,7 @@ pub fn project_trace_map(
     for package in &project.packages {
         let package_id = format!("{} ({})", package.manifest_path.display(), package.name);
         for target in &package.targets {
-            let tree = ModuleTree::read(&target.src_path, &project.workspace_root);
+            let tree = ModuleTree::read_with(store, &target.src_path, &project.workspace_root);
             for (path, module) in tree.files() {
                 files.insert((path.to_owned(), package_id.clone(), module.to_vec()));
             }
@@ -163,7 +165,7 @@ pub fn project_trace_map(
                 active_document.context("Open document disappeared")?,
             )?;
         } else {
-            let document = Document::open(&path)
+            let document = Document::open_with(store, &path)
                 .with_context(|| format!("Could not map trace source {}", path.display()))?;
             add_document_to_trace_map(&mut trace_map, &package, &module, &document)?;
         }
@@ -180,7 +182,7 @@ pub fn project_trace_map(
 fn sync_constructor_nodes(
     graph: &mut crate::graph::Graph,
     constructors: &[(crate::graph::RustSyntax, bool)],
-) -> Result<bool> {
+) -> bool {
     let mut changed = false;
     for node in graph.nodes.values_mut() {
         if node.struct_type.is_empty() || node.kind != crate::graph::Kind::RustSyntax {
@@ -200,15 +202,29 @@ fn sync_constructor_nodes(
             changed = true;
         }
     }
-    Ok(changed)
+    changed
 }
 
 impl EditorSession {
-    pub fn target_for_source(&self, path: &Path) -> Option<(usize, usize)> {
+    /// Resolve a selected source to a member of this workspace before the UI
+    /// asks whether to discard unsaved work or changes the active target.
+    pub fn source_in_workspace(&self, store: &dyn crate::ports::DocumentStore, path: &Path) -> Result<PathBuf> {
+        let path = store.canonicalize(path)?;
+        let project = self.project.as_ref().context("Open a Rust Blueprint project first")?;
+        let root = store.canonicalize(&project.workspace_root)?;
+        ensure!(path.starts_with(&root), "Source is outside the current project");
+        let manifest = path.ancestors().skip(1).map(|dir| dir.join("Cargo.toml"))
+            .find(|manifest| store.is_file(manifest)).context("Missing project manifest")?;
+        ensure!(project.packages.iter().any(|package| store.canonicalize(&package.manifest_path)
+            .is_ok_and(|identity| identity == manifest)), "Source belongs to a different project");
+        Ok(path)
+    }
+
+    pub fn target_for_source(&self, store: &dyn crate::ports::DocumentStore, path: &Path) -> Option<(usize, usize)> {
         let project = self.project.as_ref()?;
         let matches = |package: usize, target: usize| {
             let item = &project.packages[package].targets[target];
-            item.run_flag().is_some() && same_file(&item.src_path, path)
+            item.run_flag().is_some() && same_file(store, &item.src_path, path)
         };
         self.target
             .filter(|(package, target)| matches(*package, *target))
@@ -229,6 +245,7 @@ impl EditorSession {
 
     pub fn entrypoint_index_for(
         &self,
+        store: &dyn crate::ports::DocumentStore,
         path: &Path,
         source: &str,
         functions: &project::reverse::Functions,
@@ -236,6 +253,7 @@ impl EditorSession {
         let (package, target) = self.target?;
         let target = &self.project.as_ref()?.packages[package].targets[target];
         entrypoint_index_for(
+            store,
             &target.src_path,
             path,
             target.run_flag().is_some(),
@@ -244,27 +262,28 @@ impl EditorSession {
         )
     }
 
-    pub fn is_active_entrypoint(&self, index: usize) -> bool {
+    pub fn is_active_entrypoint(&self, store: &dyn crate::ports::DocumentStore, index: usize) -> bool {
         self.document.as_ref().is_some_and(|document| {
-            self.entrypoint_index_for(&document.path, &document.source, &document.functions)
+            self.entrypoint_index_for(store, &document.path, &document.source, &document.functions)
                 == Some(index)
         })
     }
 
-    pub fn refresh_files(&mut self) {
+    pub fn refresh_files(&mut self, store: &dyn crate::ports::DocumentStore) {
         self.files.clear();
         self.handlers.clear();
         let Some(project) = &self.project else { return };
         for pkg in &project.packages {
             for target in &pkg.targets {
-                let tree = ModuleTree::read(&target.src_path, &project.workspace_root);
+                let tree = ModuleTree::read_with(store, &target.src_path, &project.workspace_root);
                 for (path, module) in tree.files() {
                     if self.files.iter().any(|p| p == path) {
                         continue;
                     }
                     self.files.push(path.to_owned());
                     if pkg.is_http_api()
-                        && let Ok(src) = std::fs::read_to_string(path)
+                        && let Ok(bytes) = store.read(path)
+                        && let Ok(src) = String::from_utf8(bytes)
                         && let Ok(functions) = project::reverse::Functions::parse(&src)
                     {
                         for f in functions.items.iter().filter(|f| {
@@ -291,7 +310,7 @@ impl EditorSession {
         self.handlers.sort();
         self.handlers.dedup();
     }
-    pub fn refresh_calls(&mut self) {
+    pub fn refresh_calls(&mut self, store: &dyn crate::ports::DocumentStore) {
         self.calls.clear();
         if let Some(doc) = &self.document
             && let Some(f) = doc.functions.items.get(self.function)
@@ -305,7 +324,8 @@ impl EditorSession {
             if let Some(project) = &self.project
                 && let Some((p, t)) = self.target
             {
-                let tree = ModuleTree::read(
+                let tree = ModuleTree::read_with(
+                    store,
                     &project.packages[p].targets[t].src_path,
                     &project.workspace_root,
                 );
@@ -314,7 +334,7 @@ impl EditorSession {
                 }
             }
             if let Some(entrypoint_path) = self
-                .entrypoint_index_for(&doc.path, &doc.source, &doc.functions)
+                .entrypoint_index_for(store, &doc.path, &doc.source, &doc.functions)
                 .and_then(|index| doc.functions.items[index].local_call())
                 .map(|function| function.path.clone())
             {
@@ -327,10 +347,11 @@ impl EditorSession {
 
     pub fn install_document(
         &mut self,
+        store: &dyn crate::ports::DocumentStore,
         doc: Document,
         index: Option<usize>,
     ) -> Result<OpenedDocument> {
-        let entrypoint = self.entrypoint_index_for(&doc.path, &doc.source, &doc.functions);
+        let entrypoint = self.entrypoint_index_for(store, &doc.path, &doc.source, &doc.functions);
         let index = index
             .or_else(|| {
                 self.last_functions
@@ -340,7 +361,7 @@ impl EditorSession {
             .or(entrypoint)
             .or_else(|| doc.functions.items.iter().position(|f| f.has_body()))
             .unwrap_or(0);
-        let graph = if doc.functions.items.get(index).is_some_and(|f| f.has_body()) {
+        let mut graph = if doc.functions.items.get(index).is_some_and(|f| f.has_body()) {
             doc.select_graph(index)?
         } else {
             Graph::empty()
@@ -371,6 +392,9 @@ impl EditorSession {
                     .map(move |constructor| (constructor, derive_default))
             })
             .collect();
+        // Keep the saved graph as the baseline (refreshing a constructor is an edit).
+        let saved_graph = graph.clone();
+        let constructors_changed = sync_constructor_nodes(&mut graph, &constructors);
         if let Some(f) = doc.functions.items.get(index) {
             self.last_functions.insert(doc.path.clone(), f.name.clone());
         }
@@ -389,7 +413,7 @@ impl EditorSession {
         if let Some(tab) = self
             .tabs
             .iter_mut()
-            .find(|tab| **tab == doc.path || same_file(tab, &doc.path))
+            .find(|tab| **tab == doc.path || same_file(store, tab, &doc.path))
         {
             tab.clone_from(&doc.path);
         } else {
@@ -410,15 +434,55 @@ impl EditorSession {
         }
 
         self.document = Some(doc);
-        self.set_graph(graph);
+        self.set_graph(saved_graph);
+        self.graph = graph;
         if let Some(history) = history {
             self.edit_history = history;
         }
-        let constructors_changed = sync_constructor_nodes(&mut self.graph, &constructors)?;
         Ok(OpenedDocument {
             camera,
             status,
             constructors_changed,
         })
+    }
+}
+
+
+impl EditorSession {
+    /// Apply a declaration edit, preserve the selected function by name and
+    /// occurrence, and return the byte-backed edits for the unified history.
+    pub fn edit_declaration(
+        &mut self,
+        source: &str,
+        save: impl FnOnce(&mut Document, &str) -> Result<()>,
+    ) -> Result<Vec<crate::history::FileEdit>> {
+        let document = self.document.as_mut().context("Open a Rust file")?;
+        let current = document.functions.items.get(self.function).map(|f| {
+            let occurrence = document.functions.items[..self.function]
+                .iter()
+                .filter(|other| other.name == f.name)
+                .count();
+            (f.name.clone(), occurrence)
+        });
+        let before = document.snapshot();
+        save(document, source)?;
+        let files = document.edits_since(before)?;
+        if let Some((name, occurrence)) = current
+            && let Some((index, _)) = document
+                .functions
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.name == name)
+                .nth(occurrence)
+        {
+            self.function = index;
+        }
+        let _ = self.analyzer.sync(
+            &document.path,
+            &document.source,
+            document.revision().value(),
+        );
+        Ok(files)
     }
 }

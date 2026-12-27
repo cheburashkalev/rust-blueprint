@@ -212,25 +212,144 @@ pub fn prepare(
     Ok((source, graph, spans))
 }
 
+pub enum SignatureEdit {
+    Unchanged,
+    Conflicts(Vec<String>),
+    Saved { files: Vec<crate::history::FileEdit>, updated_call_sites: usize },
+}
+
 impl crate::session::EditorSession {
-    pub fn commit_signature(
+    pub fn edit_signature(
+        &mut self,
+        services: crate::ports::Services,
+        edited: &FunctionSettings,
+        camera: ([f32; 2], f32, Option<crate::graph::NodeId>),
+    ) -> Result<SignatureEdit> {
+        let is_entrypoint = self.is_active_entrypoint(services.documents, self.function);
+        let (prepared, all_files, updated_call_sites, graph) = {
+            let document = self.document.as_ref().context("Open a Rust file")?;
+            let current = document
+                .functions
+                .items
+                .get(self.function)
+                .context("Select a Rust function")?;
+            if is_entrypoint {
+                let current_settings = current.settings(&document.source)?;
+                ensure!(
+                    current_settings.inputs == edited.inputs
+                        && current_settings.output == edited.output,
+                    "The active Cargo entry point signature is protected"
+                );
+            }
+            let original = current.settings(&document.source)?;
+            if original == *edited {
+                return Ok(SignatureEdit::Unchanged);
+            }
+
+            let (mut source, graph, spans) = prepare(
+                document,
+                self.function,
+                &self.graph,
+                edited,
+            )?;
+            let order =
+                document.signature_order(self.function, &self.graph, &graph)?;
+            let review = if let Some(change) = call_site_mapping(&original, edited, order)? {
+                let snapshot = self.analyzer.snapshot(
+                    &document.identity,
+                    &document.source,
+                    document.revision().value(),
+                )?;
+                Some(change.review(
+                    services.documents,
+                    &snapshot,
+                    &document.identity,
+                    &document.source,
+                    current.name_offset,
+                )?)
+            } else {
+                None
+            };
+            if let Some(review) = &review
+                && !review.conflicts.is_empty()
+            {
+                return Ok(SignatureEdit::Conflicts(review.conflicts.clone()));
+            }
+
+            let mut external_callers = Vec::new();
+            let mut updated_call_sites = 0;
+            if let Some(review) = review {
+                updated_call_sites = review.sites.len();
+                for caller in review.callers {
+                    if caller.path == document.identity {
+                        source = apply_call_edits(
+                            &caller.path,
+                            &document.source,
+                            &source,
+                            caller.edits,
+                        )?;
+                    } else {
+                        external_callers.push(caller);
+                    }
+                }
+            }
+            let prepared = document.prepare_rendered_transaction_with(
+                services.documents,
+                self.function,
+                &graph,
+                camera,
+                (source, spans),
+            )?;
+            let mut files = prepared.file_edits().to_vec();
+            for caller in external_callers {
+                let caller_document = Document::open_with(services.documents, &caller.path)?;
+                ensure!(
+                    caller_document.source == caller.before,
+                    "{} changed while preparing the signature update",
+                    caller.path.display()
+                );
+                files.push(caller.to_file_edit());
+                if let Some((path, before, after)) = caller_document.sidecar_edit_with(services.documents, &caller.after)? {
+                    files.push(crate::history::FileEdit {
+                        path,
+                        before: Some(before),
+                        after,
+                    });
+                }
+            }
+            let mut paths = std::collections::BTreeSet::new();
+            for file in &files {
+                ensure!(
+                    paths.insert(file.path.clone()),
+                    "The signature update contains duplicate edits for {}",
+                    file.path.display()
+                );
+            }
+            (prepared, files, updated_call_sites, graph)
+        };
+        self.commit_signature(services, prepared, &all_files, graph)?;
+        Ok(SignatureEdit::Saved { files: all_files, updated_call_sites })
+    }
+
+    fn commit_signature(
         &mut self,
         services: crate::ports::Services,
         prepared: crate::document::PreparedRender,
         files: &[crate::history::FileEdit],
+        graph: Graph,
     ) -> Result<()> {
         self.document
             .as_ref()
             .context("Open a Rust file")?
-            .check_snapshot()?;
-        self.ensure_json_library(services.command_output)?;
+            .check_snapshot_with(services.documents)?;
+        self.ensure_json_library(services)?;
         let doc = self.document.as_mut().context("Open a Rust file")?;
         crate::history::apply_files(services.documents, files, true)?;
         doc.finish_rendered_transaction(prepared);
         let _ = self
             .analyzer
             .sync(&doc.path, &doc.source, doc.revision().value());
-        self.graph = doc.select_graph(self.function)?;
+        self.graph = graph;
         self.baseline = self.graph.clone();
         Ok(())
     }

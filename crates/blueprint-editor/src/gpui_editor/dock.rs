@@ -205,7 +205,7 @@ impl Editor {
                 {
                     editor.active_panes[previous.index()] = *first;
                 }
-                let result = editor.settings.save(editor.services.settings);
+                let result = editor.save_settings();
                 editor.report(result);
                 cx.notify();
             }))
@@ -278,14 +278,14 @@ impl Editor {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|editor, _, _, _| {
-                    let result = editor.settings.save(editor.services.settings);
+                    let result = editor.save_settings();
                     editor.report(result);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|editor, _, _, _| {
-                    let result = editor.settings.save(editor.services.settings);
+                    let result = editor.save_settings();
                     editor.report(result);
                 }),
             )
@@ -464,7 +464,7 @@ impl Editor {
                 self.settings.detached.insert(pane, placement);
             }
         }
-        let result = self.settings.save(self.services.settings);
+        let result = self.save_settings();
         self.report(result);
     }
 

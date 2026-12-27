@@ -225,7 +225,7 @@ impl Editor {
                 }
                 Command::CompareDisk => {
                     let doc = self.session.document.as_ref().context("No open document")?;
-                    let comparison = doc.compare_disk(&self.session.live_source()?)?;
+                    let comparison = doc.compare_disk_with(self.services.documents, &self.session.live_source()?)?;
                     self.console.push_str(&format!("\n{comparison}\n"));
                     self.show_tab(Tab::Console);
                 }
@@ -249,7 +249,7 @@ impl Editor {
                         Zone::Right => self.settings.right = !self.settings.right,
                         Zone::Bottom => self.settings.bottom = !self.settings.bottom,
                     }
-                    self.settings.save(self.services.settings)?;
+                    self.save_settings()?;
                 }
                 Command::Switch(tab) => {
                     self.show_tab(tab);
@@ -268,7 +268,7 @@ impl Editor {
                         if let Some(other) =
                             self.session.tabs.iter().rev().find(|item| **item != p).cloned()
                         {
-                            self.install_document(Document::open(&other)?, None)?;
+                            self.install_document(Document::open_with(self.services.documents, &other)?, None)?;
                         } else {
                             self.session.document = None;
                             self.set_graph(Graph::empty());
@@ -331,7 +331,7 @@ impl Editor {
                     if self.session
                         .document
                         .as_ref()
-                        .is_none_or(|d| d.path != path.canonicalize().unwrap_or(path.clone()))
+                        .is_none_or(|d| d.path != self.services.documents.canonicalize(&path).unwrap_or(path.clone()))
                     {
                         return Ok(());
                     }
@@ -354,12 +354,13 @@ impl Editor {
                             );
                         }
                         let output = if let Some(project) = &self.session.project {
-                            project::export_cargo_project(&project.workspace_root, &parent)?
+                            self.services.project_artifacts.export_workspace(&project.workspace_root, &parent)?
                         } else {
-                            project::export(
+                            project::export_using(
                                 &self.session.plugins.compile(&self.session.graph)?,
                                 &parent,
                                 &self.session.plugins.setup(&self.session.graph)?,
+                                self.services.project_artifacts,
                             )?
                         };
                         self.set_status(format!("Exported {}", output.display()));
@@ -368,7 +369,8 @@ impl Editor {
                 }
                 Command::Floorplan => {
                     super::welcome::open_in_os(
-                        &super::welcome::docs_root().join("floorplan/index.html"),
+                        self.services.documents,
+                        &super::welcome::docs_root(&self.services).join("floorplan/index.html"),
                         cx,
                     )?;
                     self.view_menu = false;
@@ -392,7 +394,7 @@ impl Editor {
                     if self.settings.advanced_rust_nodes && self.session.standard.is_none() {
                         self.reload_standard_catalog(cx);
                     }
-                    self.settings.save(self.services.settings)?;
+                    self.save_settings()?;
                 }
                 Command::ReloadStd => {
                     self.reload_standard_catalog(cx);
@@ -497,8 +499,7 @@ impl Editor {
                 offset,
             } => {
                 if self.session.project.as_ref().is_some_and(|p| {
-                    p.workspace_root
-                        .canonicalize()
+                    self.services.documents.canonicalize(&p.workspace_root)
                         .ok()
                         .is_some_and(|root| path.starts_with(root))
                 }) {
@@ -907,7 +908,7 @@ impl Editor {
                 }
                 if self.session.checks.local_error.is_none()
                     && self.session.problems.is_empty()
-                    && self.test_failures.is_empty()
+                    && self.session.test_failures.is_empty()
                     && self.session.node_issues.is_empty()
                     && self.session.preflight.is_empty()
                 {
@@ -963,7 +964,7 @@ impl Editor {
                         self.problem.index == Some(i),
                     ));
                 }
-                for (i, failure) in self.test_failures.iter().enumerate() {
+                for (i, failure) in self.session.test_failures.iter().enumerate() {
                     let location = failure
                         .source
                         .as_ref()
@@ -1696,9 +1697,7 @@ impl Editor {
                     Command::Export,
                     false,
                 ));
-            if super::welcome::docs_root()
-                .join("floorplan/index.html")
-                .is_file()
+            if self.services.documents.is_file(&super::welcome::docs_root(&self.services).join("floorplan/index.html"))
             {
                 menu = menu.child(tool(
                     cx,
@@ -1736,8 +1735,7 @@ impl Editor {
                 let manifest = p.workspace_root.join("Cargo.toml");
                 let targets = p.target_choices();
                 let configurations: Vec<_> = self
-                    .settings
-                    .cargo_configurations
+                    .session.execution_preferences.cargo_configurations
                     .iter()
                     .filter(|configuration| configuration.manifest == manifest)
                     .cloned()

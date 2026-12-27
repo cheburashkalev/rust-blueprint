@@ -10,7 +10,7 @@ use std::fs;
 fn semantic_rename_updates_declaration_and_call_with_real_analyzer() -> Result<()> {
     use std::sync::Arc;
     let dir = tempfile::tempdir()?;
-    let manifest = crate::project::create_cargo_project(
+    let manifest = crate::project::artifacts::create_cargo_project(
         dir.path(),
         "rename_symbol",
         crate::project::ProjectKind::Binary,
@@ -32,6 +32,7 @@ fn semantic_rename_updates_declaration_and_call_with_real_analyzer() -> Result<(
         Arc::from(source),
     )]))?;
     let plan = plan_rename(
+        &crate::storage::Disk,
         &session.view,
         (
             &path,
@@ -89,7 +90,7 @@ fn semantic_rename_updates_declaration_and_call_with_real_analyzer() -> Result<(
 fn rename_rejects_file_that_changed_after_the_snapshot() -> Result<()> {
     use std::sync::Arc;
     let dir = tempfile::tempdir()?;
-    let manifest = crate::project::create_cargo_project(
+    let manifest = crate::project::artifacts::create_cargo_project(
         dir.path(),
         "rename_race",
         crate::project::ProjectKind::Binary,
@@ -142,7 +143,7 @@ fn http_renames_preserve_domain_nodes_layout_and_camera() -> Result<()> {
     use crate::graph::{Graph, HttpAction, Kind, NodeId};
     use std::sync::Arc;
     let dir = tempfile::tempdir()?;
-    let manifest = crate::project::create_cargo_project(
+    let manifest = crate::project::artifacts::create_cargo_project(
         dir.path(),
         "http_rename",
         crate::project::ProjectKind::HttpApi,

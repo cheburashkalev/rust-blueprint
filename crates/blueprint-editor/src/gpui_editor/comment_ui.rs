@@ -1,6 +1,40 @@
 use super::*;
 
+const OUTSIDE: f32 = 4.;
+
+pub(super) fn resize_zones(w: f32, h: f32) -> [(ResizeHandle, [f32; 4]); 8] {
+    use ResizeHandle::*;
+    // Fixed logical screen-pixel targets, not scaled with the graph; the
+    // corners own the ends of the edge strips, even on small zoomed-out boxes.
+    let corner = 12_f32.min(w * 0.5).min(h * 0.5);
+    let inside = 4_f32.min(corner);
+    let reach = corner + OUTSIDE;
+    let edge = inside + OUTSIDE;
+    [
+        (Top, [corner, -OUTSIDE, w - 2. * corner, edge]),
+        (Left, [-OUTSIDE, corner, edge, h - 2. * corner]),
+        (Right, [w - inside, corner, edge, h - 2. * corner]),
+        (Bottom, [corner, h - inside, w - 2. * corner, edge]),
+        (TopLeft, [-OUTSIDE, -OUTSIDE, reach, reach]),
+        (TopRight, [w - corner, -OUTSIDE, reach, reach]),
+        (BottomLeft, [-OUTSIDE, h - corner, reach, reach]),
+        (BottomRight, [w - corner, h - corner, reach, reach]),
+    ]
+}
+
 impl Editor {
+    fn frame_in_front_at(&self, index: usize, at: [f32; 2]) -> bool {
+        let frames = &self.session.graph.frames;
+        let Some(frame) = frames.get(index) else { return true };
+        let area = frame.size[0] * frame.size[1];
+        frames.iter().enumerate().any(|(other_index, other)| {
+            let other_area = other.size[0] * other.size[1];
+            (other_area < area || (other_area == area && other_index > index))
+                && self.frame_visible_in_scope(other_index)
+                && other.contains(at, [0., 0.])
+        })
+    }
+
     pub(in crate::gpui_editor::canvas) fn comment_layer<T: ParentElement>(
         &self,
         mut surface: T,
@@ -62,7 +96,7 @@ impl Editor {
                                         e.begin_comment(
                                             index,
                                             e.canvas_position(event.position),
-                                            false,
+                                            None,
                                         );
                                     }
                                     cx.stop_propagation();
@@ -79,27 +113,53 @@ impl Editor {
                                 .text_size(px((13. * zoom).max(11.)))
                                 .child(f.note.clone()),
                         )
-                    })
-                    .child(
-                        div()
-                            .id(("resize-comment", index))
-                            .absolute()
-                            .right_0()
-                            .bottom_0()
-                            .size(px(15.))
-                            .bg(rgb(if active { style::SELECTED } else { f.color }))
-                            .cursor(CursorStyle::Crosshair)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, event: &gpui::MouseDownEvent, w, cx| {
-                                    w.focus(&e.focus, cx);
-                                    e.begin_comment(index, e.canvas_position(event.position), true);
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
+                    }),
             );
+            if self.canvas_state.connecting.is_some() || self.canvas_state.connecting_input.is_some()
+                || self.canvas_state.moving_wire.is_some()
+            {
+                continue;
+            }
+            for (key, (handle, [left, top, width, height])) in resize_zones(w, h).into_iter().enumerate() {
+                if width <= 0. || height <= 0. {
+                    continue;
+                }
+                let [side_x, side_y] = handle.sides();
+                surface = surface.child(
+                    div()
+                        .id(("comment-resize", index * 8 + key))
+                        .absolute()
+                        .left(px(x + left))
+                        .top(px(y + top))
+                        .w(px(width))
+                        .h(px(height))
+                        .cursor(handle.cursor())
+                        .when(active && side_x != 0 && side_y != 0, |zone| zone.child(
+                            div()
+                                .absolute()
+                                .left(px(if side_x < 0 { OUTSIDE - 2.5 } else { width - OUTSIDE - 2.5 }))
+                                .top(px(if side_y < 0 { OUTSIDE - 2.5 } else { height - OUTSIDE - 2.5 }))
+                                .size(px(5.))
+                                .rounded(px(1.))
+                                .bg(rgb(style::SELECTED)),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |e, event: &gpui::MouseDownEvent, w, cx| {
+                                let at = e.canvas_position(event.position);
+                                if e.frame_in_front_at(index, at)
+                                    || (event.click_count == 2 && e.wire_hit(None, at).is_some())
+                                {
+                                    return;
+                                }
+                                w.focus(&e.focus, cx);
+                                e.begin_comment(index, at, Some(handle));
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
         }
         surface
     }

@@ -123,7 +123,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
         ],
     )?;
     let input = plan::selection(&doc, 0, &graph, &both, "compute_totals")?;
-    let p = plan::request(&session.view, input)?;
+    let p = plan::request(&blueprint_infrastructure::storage::Disk, &session.view, input)?;
     assert!(p.definition.contains("-> (i64, i64)"), "{}", p.definition);
     assert!(
         p.replacement
@@ -137,6 +137,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     let method = doc.select_graph(1)?;
     let ids = select(&doc, 1, &method, &["self.value += rate;"])?;
     let p = plan::request(
+        &blueprint_infrastructure::storage::Disk,
         &session.view,
         plan::selection(&doc, 1, &method, &ids, "apply_rate")?,
     )?;
@@ -150,6 +151,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     compile_run(&out)?;
     let ids = select(&doc, 0, &graph, &["price * rate / 100"])?;
     let p = plan::request(
+        &blueprint_infrastructure::storage::Disk,
         &session.view,
         plan::selection(&doc, 0, &graph, &ids, "calculate_discount")?,
     )?;
@@ -159,6 +161,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     let mutable = doc.select_graph(2)?;
     let ids = select(&doc, 2, &mutable, &["amount += 2;"])?;
     let p = plan::request(
+        &blueprint_infrastructure::storage::Disk,
         &session.view,
         plan::selection(&doc, 2, &mutable, &ids, "increment_amount")?,
     )?;

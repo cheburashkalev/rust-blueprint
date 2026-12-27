@@ -1,75 +1,17 @@
 //! Cross-node navigation uses rustc spans for the checked document only.
 use super::{
-    Document, Editor,
+    Editor,
     inspector::{Properties, action},
 };
-use crate::{
-    NodeSpans,
-    graph::NodeId,
-    project::{Problem, SourceLocation},
-};
+#[cfg(test)]
+use super::Document;
+#[cfg(test)]
+use crate::{graph::NodeId, project::{Problem, SourceLocation}};
 use gpui::{Context, prelude::*};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Site {
-    pub id: NodeId,
-    line: usize,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Conflict {
-    pub code: String,
-    pub sites: Vec<Site>,
-}
-
-impl Conflict {
-    pub(super) fn map(
-        problem: &Problem,
-        doc: &Document,
-        spans: &NodeSpans,
-        lines: &[usize],
-    ) -> Option<Self> {
-        if problem.related.is_empty() {
-            return None;
-        }
-        let locate = |loc: &SourceLocation| {
-            if !loc.matches_file(&doc.path, &doc.identity) || loc.checked_line.is_none() {
-                return None;
-            }
-            let at = loc.offset(&doc.source, lines)?;
-            spans.node_at(at)
-        };
-        let primary = problem.location.as_ref()?;
-        let id = locate(primary)?;
-        let mut sites = vec![Site {
-            id,
-            line: primary.line,
-            label: problem.message.clone(),
-        }];
-        for (loc, label) in &problem.related {
-            if !loc.matches_file(&doc.path, &doc.identity) {
-                continue;
-            }
-            // Reject the group when one checked line has gone stale. Spans
-            // outside this function (e.g. a type definition) have no card.
-            loc.offset(&doc.source, lines)?;
-            if let Some(node) = locate(loc)
-                && !sites.iter().any(|s| s.id == node)
-            {
-                sites.push(Site {
-                    id: node,
-                    line: loc.line,
-                    label: label.clone(),
-                });
-            }
-        }
-        (sites.len() > 1).then(|| Self {
-            code: problem.code.clone().unwrap_or_else(|| "Lifetime".into()),
-            sites,
-        })
-    }
-}
+pub(super) use blueprint_application::analysis::diagnostics::Conflict;
+#[cfg(test)]
+use blueprint_application::analysis::diagnostics::field_moves;
 
 impl Editor {
     pub(super) fn ownership_rows(&self, sheet: &mut Properties, cx: &mut Context<Self>) {
@@ -131,7 +73,7 @@ pub(super) fn rustc_problem(path: &std::path::Path, code: &str) -> anyhow::Resul
     let errors = String::from_utf8(result.stderr)?;
     errors
         .lines()
-        .filter_map(|line| Problem::from_rustc_json(line, root))
+        .filter_map(|line| Problem::from_rustc_json(&blueprint_infrastructure::storage::Disk, line, root))
         .find(|p| p.code.as_deref() == Some(code))
         .with_context(|| format!("Missing {code}: {errors}"))
 }
@@ -185,63 +127,6 @@ fn bp085_related_positions_are_checked_against_current_source() -> anyhow::Resul
         assert!(Conflict::map(&p, &doc, &spans, &lines).is_none());
     }
     Ok(())
-}
-
-pub(super) fn field_moves(
-    problem: &Problem,
-    doc: &Document,
-    spans: &NodeSpans,
-    lines: &[usize],
-    graph: &crate::graph::Graph,
-) -> Vec<(NodeId, String)> {
-    let mut fields = Vec::new();
-    if problem.code.as_deref() != Some("E0382") {
-        return fields;
-    }
-    for loc in &problem.moved_at {
-        if loc.checked_line.is_none() || !loc.matches_file(&doc.path, &doc.identity) {
-            continue;
-        }
-        let Some(at) = loc.offset(&doc.source, lines) else {
-            continue;
-        };
-        let Some((range, id)) = spans
-            .entries()
-            .filter(|(r, id)| {
-                r.contains(&at)
-                    && graph
-                        .nodes
-                        .get(id)
-                        .is_some_and(|n| n.kind == crate::graph::Kind::BreakStruct)
-            })
-            .min_by_key(|(r, _)| r.len())
-        else {
-            continue;
-        };
-        let Some(expr) = doc.source.get(range.clone()) else {
-            continue;
-        };
-        let Ok(mut expr) = syn::parse_str::<syn::Expr>(expr) else {
-            continue;
-        };
-        while let syn::Expr::Paren(p) = expr {
-            expr = *p.expr;
-        }
-        if let syn::Expr::Field(f) = expr {
-            let name = match f.member {
-                syn::Member::Named(i) => i.to_string(),
-                syn::Member::Unnamed(n) => n.index.to_string(),
-            };
-            if graph.nodes[&id]
-                .struct_fields
-                .iter()
-                .any(|f| f.name == name && !f.borrow)
-            {
-                fields.push((id, name));
-            }
-        }
-    }
-    fields
 }
 
 #[cfg(test)]

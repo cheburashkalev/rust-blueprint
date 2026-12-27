@@ -231,7 +231,7 @@ impl Editor {
             };
             let source_identity = self.source_identity();
             if is_source {
-                self.settings.breakpoints.reconcile(&source_identity, &text);
+                self.session.execution_preferences.breakpoints.reconcile(&source_identity, &text);
             }
             self.source_cursor_line = None;
             self.source_view = Some(SourceView::new(text, spans));
@@ -293,7 +293,7 @@ impl Editor {
                         let layout = text.layout().clone();
                         let drag = layout.clone();
                         let breakpoint = (!editor.problem.showing)
-                            .then(|| editor.settings.breakpoints.at(&source_identity, i))
+                            .then(|| editor.session.execution_preferences.breakpoints.at(&source_identity, i))
                             .flatten();
                         let breakpoint_path = source_identity.clone();
                         div()

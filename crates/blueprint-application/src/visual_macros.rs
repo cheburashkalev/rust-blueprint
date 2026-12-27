@@ -1,15 +1,15 @@
-use crate::clipboard::Fragment;
 use crate::graph::{
     Graph, Kind, Link, LocalBinding, Node, NodeId, Pin, Signal, VisualTemplatePort,
     VisualTemplateUse,
 };
+use crate::{Document, clipboard::Fragment, history, ports::DocumentStore, session::EditorSession};
 use anyhow::{Context as _, Result, ensure};
 use proc_macro2::{Literal, TokenStream, TokenTree};
 use quote::ToTokens;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    path::{Path, PathBuf},
 };
 use syn::{
     parse::{Parse, ParseStream, Parser as _},
@@ -229,56 +229,61 @@ pub struct TypeParameter {
     pub bounds: Vec<String>,
 }
 
-pub fn read(path: &std::path::Path) -> Result<(Library, Option<String>)> {
-    match fs::read_to_string(path) {
-        Ok(source) => {
-            let mut library: Library = serde_json::from_str(&source)
-                .with_context(|| format!("Invalid visual macro library: {}", path.display()))?;
-            ensure!(
-                library.version == LIBRARY_VERSION,
-                "Unsupported visual macro library version {}",
-                library.version
-            );
-            for definition in &mut library.macros {
-                if definition.id.trim().is_empty() {
-                    definition.id = template_id(&definition.name);
-                }
-                ensure!(
-                    !definition.id.trim().is_empty()
-                        && definition.version > 0
-                        && !definition.name.trim().is_empty()
-                        && !definition.fragment.nodes.is_empty(),
-                    "Visual macro library contains an incomplete definition"
-                );
-                validate_type_parameters(&definition.type_parameters)?;
-                for (ports, output) in [
-                    (&definition.input_ports, false),
-                    (&definition.output_ports, true),
-                ] {
-                    for port in ports {
-                        let node = definition
-                            .fragment
-                            .nodes
-                            .get(&port.node)
-                            .context("Visual macro port refers to a missing node")?;
-                        let (_, signal) = node
-                            .pin(port.slot, output)
-                            .context("Visual macro port refers to a missing pin")?;
-                        ensure!(
-                            (signal == Signal::Flow) == (port.kind == PortKind::Execution),
-                            "Visual macro port kind does not match its graph pin"
-                        );
-                    }
-                }
-            }
-            validate_library(&library)?;
-            Ok((library, Some(source)))
+pub fn read(store: &dyn DocumentStore, path: &Path) -> Result<(Library, Option<String>)> {
+    match store.read(path) {
+        Ok(bytes) => {
+            let source = String::from_utf8(bytes)?;
+            Ok((decode(path, &source)?, Some(source)))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok((Library::default(), None))
         }
         Err(error) => Err(error.into()),
     }
+}
+
+fn decode(path: &Path, source: &str) -> Result<Library> {
+    let mut library: Library = serde_json::from_str(source)
+        .with_context(|| format!("Invalid visual macro library: {}", path.display()))?;
+    ensure!(
+        library.version == LIBRARY_VERSION,
+        "Unsupported visual macro library version {}",
+        library.version
+    );
+    for definition in &mut library.macros {
+        if definition.id.trim().is_empty() {
+            definition.id = template_id(&definition.name);
+        }
+        ensure!(
+            !definition.id.trim().is_empty()
+                && definition.version > 0
+                && !definition.name.trim().is_empty()
+                && !definition.fragment.nodes.is_empty(),
+            "Visual macro library contains an incomplete definition"
+        );
+        validate_type_parameters(&definition.type_parameters)?;
+        for (ports, output) in [
+            (&definition.input_ports, false),
+            (&definition.output_ports, true),
+        ] {
+            for port in ports {
+                let node = definition
+                    .fragment
+                    .nodes
+                    .get(&port.node)
+                    .context("Visual macro port refers to a missing node")?;
+                let (_, signal) = node
+                    .pin(port.slot, output)
+                    .context("Visual macro port refers to a missing pin")?;
+                ensure!(
+                    (signal == Signal::Flow) == (port.kind == PortKind::Execution),
+                    "Visual macro port kind does not match its graph pin"
+                );
+            }
+        }
+    }
+    validate_library(&library)?;
+    Ok(library)
 }
 
 pub fn boundary_ports(
@@ -1473,3 +1478,375 @@ pub fn make_template_local(graph: &mut Graph, usage: &VisualTemplateUse) -> Resu
 #[cfg(test)]
 #[path = "visual_macro_tests.rs"]
 mod tests;
+
+pub fn library_path(session: &EditorSession) -> Result<PathBuf> {
+    let document = session
+        .document
+        .as_ref()
+        .context("Open a Rust function first")?;
+    let root = session
+        .project
+        .as_ref()
+        .map(|project| project.workspace_root.clone())
+        .or_else(|| document.path.parent().map(PathBuf::from))
+        .context("Cannot locate the project for its visual macro library")?;
+    Ok(root.join(".rust-blueprint").join("visual-macros.json"))
+}
+
+pub struct TemplateUseSite {
+    pub path: PathBuf,
+    pub function: String,
+    pub occurrence: usize,
+    pub root: NodeId,
+    pub version: u32,
+}
+
+fn template_use_sites(
+    session: &EditorSession,
+    store: &dyn DocumentStore,
+    template_id: &str,
+) -> Result<Vec<TemplateUseSite>> {
+    let active_document = session
+        .document
+        .as_ref()
+        .context("Open a Rust function first")?;
+    let root = session
+        .project
+        .as_ref()
+        .map(|project| project.workspace_root.clone())
+        .or_else(|| active_document.path.parent().map(PathBuf::from))
+        .context("Cannot locate the project for its visual macro library")?;
+    let root = store.canonicalize(&root)?;
+    let active_path = store.canonicalize(&active_document.path)?;
+    let active_function = active_document
+        .functions
+        .items
+        .get(session.function)
+        .context("Current function no longer exists")?;
+    let active_occurrence = active_document.functions.items[..session.function]
+        .iter()
+        .filter(|function| function.name == active_function.name)
+        .count();
+
+    let mut paths = session.files.clone();
+    paths.push(active_document.path.clone());
+    paths.sort();
+    paths.dedup();
+    let mut sites = Vec::new();
+    for path in paths {
+        if !path.extension().is_some_and(|extension| extension == "rs") {
+            continue;
+        }
+        let Ok(canonical) = store.canonicalize(&path) else {
+            continue;
+        };
+        if !canonical.starts_with(&root) {
+            continue;
+        }
+        if canonical == active_path {
+            for (name, occurrence, graph) in active_document.template_use_graphs() {
+                if name == active_function.name && occurrence == active_occurrence {
+                    continue;
+                }
+                push_template_use_sites(
+                    &mut sites,
+                    &canonical,
+                    name,
+                    occurrence,
+                    graph,
+                    template_id,
+                );
+            }
+        } else if let Ok(document) = Document::for_search_with(store, &canonical) {
+            for (name, occurrence, graph) in document.template_use_graphs() {
+                push_template_use_sites(
+                    &mut sites,
+                    &canonical,
+                    name,
+                    occurrence,
+                    graph,
+                    template_id,
+                );
+            }
+        }
+    }
+    push_template_use_sites(
+        &mut sites,
+        &active_path,
+        &active_function.name,
+        active_occurrence,
+        &session.graph,
+        template_id,
+    );
+    sites.sort_by(|left, right| {
+        (&left.path, &left.function, left.occurrence, left.root).cmp(&(
+            &right.path,
+            &right.function,
+            right.occurrence,
+            right.root,
+        ))
+    });
+    sites.dedup_by(|left, right| {
+        left.path == right.path
+            && left.function == right.function
+            && left.occurrence == right.occurrence
+            && left.root == right.root
+            && left.version == right.version
+    });
+    Ok(sites)
+}
+
+fn push_template_use_sites(
+    sites: &mut Vec<TemplateUseSite>,
+    path: &std::path::Path,
+    function: &str,
+    occurrence: usize,
+    graph: &Graph,
+    template_id: &str,
+) {
+    sites.extend(
+        graph
+            .visual_template_uses
+            .iter()
+            .filter(|usage| usage.template_id == template_id)
+            .map(|usage| TemplateUseSite {
+                path: path.to_owned(),
+                function: function.to_owned(),
+                occurrence,
+                root: usage.root,
+                version: usage.version,
+            }),
+    );
+}
+
+pub struct SavedMacro {
+    pub definition: Definition,
+    pub older_uses: Vec<TemplateUseSite>,
+}
+
+impl EditorSession {
+    pub fn save_macro(
+        &mut self,
+        store: &dyn DocumentStore,
+        name: &str,
+        type_parameters: &str,
+        mut fragment: Fragment,
+    ) -> Result<SavedMacro> {
+        ensure!(self.document.is_some(), "Open a Rust function first");
+        if let Some(reason) = self.document.as_ref().and_then(Document::read_only_reason) {
+            anyhow::bail!("Read only. {reason}");
+        }
+        let name = name.trim();
+        ensure!(!name.is_empty(), "Enter a visual macro name");
+        ensure!(
+            name.chars().count() <= 120 && !name.chars().any(char::is_control),
+            "Visual macro names must be at most 120 characters and contain no control characters"
+        );
+        ensure!(
+            !fragment.nodes.is_empty(),
+            "Select at least one node to create a visual macro"
+        );
+        let selected: BTreeSet<_> = fragment.nodes.keys().copied().collect();
+        let (input_ports, output_ports) = boundary_ports(&self.graph, &selected)?;
+        let inputs = input_ports.iter().map(|port| port.name.clone()).collect();
+        let outputs = output_ports.iter().map(|port| port.name.clone()).collect();
+        let type_parameters = parse_type_parameters(type_parameters)?;
+        let path = library_path(self)?;
+        let (mut library, before) = read(store, &path)?;
+        let normalized = name.to_lowercase();
+        let previous = library
+            .macros
+            .iter()
+            .filter(|item| item.name.to_lowercase() == normalized)
+            .max_by_key(|item| item.version);
+        let (id, version) = if let Some(previous) = previous {
+            (
+                previous.id.clone(),
+                previous
+                    .version
+                    .checked_add(1)
+                    .context("Visual template version limit reached")?,
+            )
+        } else {
+            (template_id(name), 1)
+        };
+        fragment
+            .visual_template_uses
+            .retain(|usage| usage.template_id != id);
+        let dependencies = fragment_dependencies(&fragment)
+            .into_iter()
+            .filter(|dependency| dependency.template_id != id)
+            .collect();
+        let definition = Definition {
+            id: id.clone(),
+            version,
+            name: name.to_owned(),
+            fragment,
+            inputs,
+            outputs,
+            input_ports,
+            output_ports,
+            type_parameters,
+            dependencies,
+        };
+        library.macros.push(definition.clone());
+        validate_library(&library)?;
+        let older_uses = if version > 1 {
+            template_use_sites(self, store, &id)?
+                .into_iter()
+                .filter(|site| site.version < version)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut after = serde_json::to_string_pretty(&library)?;
+        after.push('\n');
+        let edit = history::FileEdit {
+            path,
+            before,
+            after,
+        };
+        history::apply_files(store, std::slice::from_ref(&edit), true)?;
+        self.edit_history.record(history::EditTransaction {
+            explorer: None,
+            graph_before: None,
+            graph_after: None,
+            files: vec![edit],
+            label: if version == 1 {
+                "Create visual macro".into()
+            } else {
+                "Create visual macro revision".into()
+            },
+        });
+        Ok(SavedMacro {
+            definition,
+            older_uses,
+        })
+    }
+}
+
+pub struct MacroSelection {
+    pub selected: BTreeSet<NodeId>,
+    pub count: usize,
+}
+
+impl EditorSession {
+    pub fn expand_macro(
+        &mut self,
+        store: &dyn DocumentStore,
+        definition: &Definition,
+        position: [f32; 2],
+        arguments: &BTreeMap<String, syn::Type>,
+    ) -> Result<MacroSelection> {
+        self.ensure_macro_editable()?;
+        let (library, _) = read(store, &library_path(self)?)?;
+        let revision = (definition.id.clone(), definition.version);
+        let definitions: BTreeMap<_, _> = library
+            .macros
+            .iter()
+            .map(|item| ((item.id.clone(), item.version), item))
+            .collect();
+        ensure!(
+            definitions.contains_key(&revision),
+            "This visual template revision is no longer available"
+        );
+        let depth = template_depth(
+            &revision,
+            &definitions,
+            &mut BTreeSet::new(),
+            &mut BTreeMap::new(),
+        )?;
+        ensure!(
+            depth <= MAX_TEMPLATE_EXPANSION_DEPTH,
+            "Visual template nesting exceeds the limit of {MAX_TEMPLATE_EXPANSION_DEPTH}"
+        );
+        let expanded = expand_graph(&self.graph, definition, position, arguments)?;
+        ensure!(
+            !expanded.selected.is_empty(),
+            "Visual macro contains no graph nodes"
+        );
+        Ok(self.use_macro_expansion(expanded))
+    }
+
+    pub fn update_macro(
+        &mut self,
+        store: &dyn DocumentStore,
+        node: NodeId,
+    ) -> Result<(Definition, u32, MacroSelection)> {
+        self.ensure_macro_editable()?;
+        let (usage, latest) = self.latest_macro_for_node(store, node)?;
+        ensure!(
+            latest.version > usage.version,
+            "Visual template is already at its latest version"
+        );
+        let argument_source = usage
+            .type_arguments
+            .iter()
+            .filter(|(name, _)| {
+                latest
+                    .type_parameters
+                    .iter()
+                    .any(|parameter| parameter.name == name.as_str())
+            })
+            .map(|(name, ty)| format!("{name} = {ty}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let args = parse_type_arguments(&latest.type_parameters, &argument_source)?;
+        let expanded = update_graph_instance(&self.graph, &usage, &latest, &args)?;
+        Ok((latest, usage.version, self.use_macro_expansion(expanded)))
+    }
+
+    pub fn keep_macro(
+        &mut self,
+        store: &dyn DocumentStore,
+        node: NodeId,
+    ) -> Result<(Definition, u32)> {
+        self.ensure_macro_editable()?;
+        let (usage, latest) = self.latest_macro_for_node(store, node)?;
+        keep_template_revision(&mut self.graph, &usage, latest.version)?;
+        Ok((latest, usage.version))
+    }
+
+    pub fn detach_macro(&mut self, node: NodeId) -> Result<VisualTemplateUse> {
+        self.ensure_macro_editable()?;
+        let usage = self.selected_macro_use(node)?;
+        make_template_local(&mut self.graph, &usage)?;
+        Ok(usage)
+    }
+
+    fn ensure_macro_editable(&self) -> Result<()> {
+        if let Some(reason) = self.document.as_ref().and_then(Document::read_only_reason) {
+            anyhow::bail!("Read only. {reason}");
+        }
+        Ok(())
+    }
+
+    fn selected_macro_use(&self, node: NodeId) -> Result<VisualTemplateUse> {
+        use_for_node(&self.graph, node)
+            .cloned()
+            .context("Selected node is not part of a visual template expansion")
+    }
+
+    fn latest_macro_for_node(
+        &self,
+        store: &dyn DocumentStore,
+        node: NodeId,
+    ) -> Result<(VisualTemplateUse, Definition)> {
+        let usage = self.selected_macro_use(node)?;
+        let (library, _) = read(store, &library_path(self)?)?;
+        let definition = latest_definitions(&library)
+            .into_iter()
+            .find(|definition| definition.id == usage.template_id)
+            .context("Visual template no longer exists in the project library")?;
+        Ok((usage, definition))
+    }
+
+    fn use_macro_expansion(&mut self, expanded: ExpandedMacro) -> MacroSelection {
+        let count = expanded.selected.len() + usize::from(expanded.constraint_check.is_some());
+        self.graph = expanded.graph;
+        MacroSelection {
+            selected: expanded.selected,
+            count,
+        }
+    }
+}

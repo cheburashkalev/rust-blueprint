@@ -381,3 +381,23 @@ fn saved_dependencies_are_recognized_by_cargo_after_export() -> Result<()> {
     assert!(!dep.uses_default_features);
     Ok(())
 }
+
+#[test]
+fn http_project_plan_contains_only_in_memory_artifacts() -> Result<()> {
+    let plan = new_project_plan("artifact_fixture", ProjectKind::HttpApi)?;
+    let manifest = plan.text(Path::new("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
+    assert_eq!(manifest["package"]["metadata"]["rust-blueprint"]["template"].as_str(), Some("http-api"));
+    assert_eq!(manifest["dependencies"]["axum"].as_str(), Some("0.8"));
+    for path in ["src/main.rs", "src/health.rs"] {
+        let source = plan.text(Path::new(path))?;
+        let name = Path::new(path).file_name().context("Missing template name")?.to_string_lossy();
+        let sidecar = format!("src/.rust-blueprint/{name}.json");
+        let json: serde_json::Value = serde_json::from_str(plan.text(Path::new(&sidecar))?)?;
+        assert_eq!(json["version"], serde_json::json!(1));
+        let saved_source = json["views"][0]["source"].as_str().context("Missing stored source")?;
+        assert!(source.contains(saved_source));
+        assert!(json["views"][0]["spans"].as_array().is_some_and(|spans| !spans.is_empty()));
+    }
+    assert!(plan.text(Path::new("src/main.rs"))?.contains("pub mod request_events;"));
+    Ok(())
+}

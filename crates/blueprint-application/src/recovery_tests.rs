@@ -196,6 +196,11 @@ fn newer_format_is_readable_from_rust_and_all_document_writes_are_rejected() -> 
     assert!(doc.save_source(&pair.source_before).is_err());
     struct UnexpectedWrite;
     impl crate::ports::DocumentStore for UnexpectedWrite {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> { fs::read(path) }
+        fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> { fs::canonicalize(path) }
+        fn is_file(&self, path: &Path) -> bool { path.is_file() }
+        fn save_document(&self, _: crate::ports::SaveDocument<'_>) -> Result<()> { panic!("read-only save") }
+        fn recover_document(&self, _: &Path, _: crate::ports::ValidateRecovery) -> Result<()> { panic!("read-only recovery") }
         fn check(&self, _: &FileEdit, _: bool) -> Result<()> { panic!("read-only transaction") }
         fn write(&self, _: &FileEdit, _: bool) -> Result<()> { panic!("read-only write") }
     }

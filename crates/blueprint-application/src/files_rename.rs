@@ -1,14 +1,13 @@
 use super::Edit;
+use crate::ports::DocumentStore;
 use anyhow::{Context, Result, ensure};
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(super) fn plan(
+    documents_store: &dyn DocumentStore,
     session: &crate::analyzer::Snapshot,
     path: &Path,
     source: &str,
@@ -49,14 +48,14 @@ pub(super) fn plan(
     for (uri, changes) in documents {
         let target: PathBuf = Url::parse(uri)?
             .to_file_path()
-            .map_err(|_| anyhow::anyhow!("Invalid source URI"))?
-            .canonicalize()?;
+            .map_err(|_| anyhow::anyhow!("Invalid source URI"))?;
+        let target = documents_store.canonicalize(&target)?;
         ensure!(
             target.starts_with(&session.root),
             "Rename would edit a file outside the project: {}",
             target.display()
         );
-        let before = fs::read_to_string(&target)?;
+        let before = String::from_utf8(documents_store.read(&target)?)?;
         // The analyzer planned its edits against the content it last saw. If
         // the file now differs from what the analyzer analyzed, the rename
         // would clobber newer bytes — report it instead of guessing.
@@ -99,10 +98,7 @@ struct TextEdit {
     text: String,
 }
 
-pub fn apply_text_edits(
-    before: &str,
-    edits: serde_json::Value,
-) -> Result<String> {
+pub fn apply_text_edits(before: &str, edits: serde_json::Value) -> Result<String> {
     apply_changes(before, serde_json::from_value(edits)?)
 }
 

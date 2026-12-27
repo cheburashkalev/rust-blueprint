@@ -83,7 +83,7 @@ pub fn resolve(
     let standard: BTreeMap<_, _> = pending
         .into_iter()
         .zip(results)
-        .map(|((offset, _, _), response)| (offset, is_std_string(&response)))
+        .map(|((offset, _, _), response)| (offset, is_std_string(snapshot, &response)))
         .collect();
     for (id, offsets) in by_node {
         // Inlined nodes can have more than one use. Do not normalize if any
@@ -98,33 +98,21 @@ pub fn resolve(
     resolved
 }
 
-fn is_std_string(response: &Value) -> bool {
+fn is_std_string(snapshot: &Snapshot, response: &Value) -> bool {
     let target = match response {
         Value::Array(items) if items.len() == 1 => &items[0],
         Value::Object(_) => response,
         _ => return false,
     };
-    rust_library_path(target).is_some_and(|p| p == Path::new("alloc/src/string.rs"))
+    rust_library_path(snapshot, target).is_some_and(|p| p == Path::new("alloc/src/string.rs"))
 }
 
-pub fn rust_library_path(target: &Value) -> Option<PathBuf> {
+pub(crate) fn rust_library_path(snapshot: &Snapshot, target: &Value) -> Option<PathBuf> {
     let target = target
         .get("targetUri")
         .or_else(|| target.get("uri"))
         .and_then(Value::as_str)
         .and_then(|uri| reqwest::Url::parse(uri).ok())
-        .and_then(|uri| uri.to_file_path().ok())
-        .and_then(|p| p.canonicalize().ok())?;
-    let rustup = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(|home| PathBuf::from(home).join(".rustup"))
-        });
-    let root = rustup?.join("toolchains").canonicalize().ok()?;
-    let mut parts = target.strip_prefix(root).ok()?.components();
-    parts.next()?;
-    Some(parts.as_path().strip_prefix("lib/rustlib/src/rust/library").ok()?.to_owned())
+        .and_then(|uri| uri.to_file_path().ok())?;
+    snapshot.std_source_path(&target)
 }
-

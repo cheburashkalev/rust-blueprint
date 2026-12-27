@@ -2,12 +2,14 @@ use super::*;
 
 // Preserve a module's Rust name when its physical file or directory is renamed.
 pub fn relocated_modules(
+    store: &dyn DocumentStore,
     roots: &[PathBuf],
     workspace: &Path,
     old: &Path,
     new: &Path,
 ) -> Result<Vec<(PathBuf, String, String)>> {
     let mut walk = Relocation {
+        store,
         old,
         new,
         pending: roots.iter().cloned().map(|p| (p, true, true)).collect(),
@@ -15,11 +17,11 @@ pub fn relocated_modules(
     let mut seen = BTreeSet::new();
     let mut changes = BTreeMap::new();
     while let Some((file, was_root, now_root)) = walk.pending.pop() {
-        let file = file.canonicalize()?;
+        let file = store.canonicalize(&file)?;
         if !file.starts_with(workspace) || !seen.insert((file.clone(), was_root, now_root)) {
             continue;
         }
-        let source = fs::read_to_string(&file)?;
+        let source = read_utf8(store, &file)?;
         let ast = syn::parse_file(&source)
             .with_context(|| format!("Could not read modules in {}", file.display()))?;
         let offset = usize::from(source.starts_with('\u{feff}')) * 3
@@ -68,6 +70,7 @@ pub fn relocated(path: &Path, old: &Path, new: &Path) -> PathBuf {
 }
 
 struct Relocation<'a> {
+    store: &'a dyn DocumentStore,
     old: &'a Path,
     new: &'a Path,
     pending: Vec<(PathBuf, bool, bool)>,
@@ -94,10 +97,11 @@ impl Relocation<'_> {
                 self.items(items, (&dir, &dir), (&next, &next), edits)?;
                 continue;
             }
-            let Some((target, was_explicit)) = module_location(item, explicit, default) else {
+            let Some((target, was_explicit)) = module_location(self.store, item, explicit, default)
+            else {
                 continue;
             };
-            let Ok(old_file) = target.canonicalize() else {
+            let Ok(old_file) = self.store.canonicalize(&target) else {
                 continue;
             };
             let new_file = relocated(&old_file, self.old, self.new);
@@ -111,8 +115,9 @@ impl Relocation<'_> {
             // Resolve the prospective location against the old tree, including ../ aliases.
             let expected = std::path::absolute(expected)?;
             let prospective = relocated(&expected, self.new, self.old);
-            let same = prospective
-                .canonicalize()
+            let same = self
+                .store
+                .canonicalize(&prospective)
                 .is_ok_and(|path| path == old_file)
                 && !expected.starts_with(self.old);
             if !same {

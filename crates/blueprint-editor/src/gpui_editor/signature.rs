@@ -1,15 +1,18 @@
 use super::{
     Editor,
-    document::Document,
     input::TextInput,
     inspector::{Properties, action, checkbox, property},
 };
 use crate::project::reverse::FunctionSettings;
 #[cfg(test)]
 use crate::project::reverse::Functions;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
+#[cfg(test)]
+use {super::document::Document, anyhow::ensure};
 use gpui::{Context, Entity, div, prelude::*};
 
+use blueprint_application::signature::SignatureEdit;
+#[cfg(test)]
 use blueprint_application::signature::{apply_call_edits, call_site_mapping, prepare};
 
 pub(super) struct SignatureState {
@@ -152,7 +155,7 @@ impl Editor {
             Err(error) => return Properties::message(error.to_string()),
         };
         let title = function.name.clone();
-        let entrypoint = self.session.is_active_entrypoint(self.session.function);
+        let entrypoint = self.session.is_active_entrypoint(self.services.documents, self.session.function);
         let runtime = entrypoint && function.can_choose_main_runtime();
         if self.panel.signature.as_ref().is_none_or(|state| {
             state.function != self.session.function || state.source != document.source
@@ -342,7 +345,6 @@ impl Editor {
     }
 
     fn save_signature(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let is_entrypoint = self.session.is_active_entrypoint(self.session.function);
         let edited = {
             let state = self.panel.signature.as_ref().context("Select a function")?;
             FunctionSettings {
@@ -360,113 +362,24 @@ impl Editor {
         if let Some(state) = &mut self.panel.signature {
             state.call_site_conflicts.clear();
         }
-        let (prepared, all_files, updated_call_sites) = {
-            let document = self.session.document.as_ref().context("Open a Rust file")?;
-            let current = document
-                .functions
-                .items
-                .get(self.session.function)
-                .context("Select a Rust function")?;
-            if is_entrypoint {
-                let current_settings = current.settings(&document.source)?;
-                ensure!(
-                    current_settings.inputs == edited.inputs
-                        && current_settings.output == edited.output,
-                    "The active Cargo entry point signature is protected"
-                );
-            }
-            let original = current.settings(&document.source)?;
-            if original == edited {
-                return Ok(());
-            }
-
-            let (mut source, graph, spans) = prepare(
-                document,
-                self.session.function,
-                &self.session.graph,
-                &edited,
-            )?;
-            let order =
-                document.signature_order(self.session.function, &self.session.graph, &graph)?;
-            let review = if let Some(change) = call_site_mapping(&original, &edited, order)? {
-                let snapshot = self.session.analyzer.snapshot(
-                    &document.identity,
-                    &document.source,
-                    document.revision().value(),
-                )?;
-                Some(change.review(
-                    &snapshot,
-                    &document.identity,
-                    &document.source,
-                    current.name_offset,
-                )?)
-            } else {
-                None
-            };
-            if let Some(review) = &review
-                && !review.conflicts.is_empty()
-            {
+        let (all_files, updated_call_sites) = match self.session.edit_signature(
+            self.services,
+            &edited,
+            (self.pan, self.zoom, self.selected),
+        )? {
+            SignatureEdit::Unchanged => return Ok(()),
+            SignatureEdit::Conflicts(conflicts) => {
+                let count = conflicts.len();
                 if let Some(state) = &mut self.panel.signature {
-                    state.call_site_conflicts.clone_from(&review.conflicts);
+                    state.call_site_conflicts = conflicts;
                 }
                 cx.notify();
-                return Err(anyhow::anyhow!(
-                    "Cannot update {} call site(s); see the signature inspector for locations and reasons.",
-                    review.conflicts.len()
-                ));
-            }
-
-            let mut external_callers = Vec::new();
-            let mut updated_call_sites = 0;
-            if let Some(review) = review {
-                updated_call_sites = review.sites.len();
-                for caller in review.callers {
-                    if caller.path == document.identity {
-                        source = apply_call_edits(
-                            &caller.path,
-                            &document.source,
-                            &source,
-                            caller.edits,
-                        )?;
-                    } else {
-                        external_callers.push(caller);
-                    }
-                }
-            }
-            let prepared = document.prepare_rendered_transaction(
-                self.session.function,
-                &graph,
-                (self.pan, self.zoom, self.selected),
-                (source, spans),
-            )?;
-            let mut files = prepared.file_edits().to_vec();
-            for caller in external_callers {
-                let caller_document = Document::open(&caller.path)?;
-                ensure!(
-                    caller_document.source == caller.before,
-                    "{} changed while preparing the signature update",
-                    caller.path.display()
-                );
-                files.push(caller.to_file_edit());
-                if let Some((path, before, after)) = caller_document.sidecar_edit(&caller.after)? {
-                    files.push(crate::gpui_editor::history::FileEdit {
-                        path,
-                        before: Some(before),
-                        after,
-                    });
-                }
-            }
-            let mut paths = std::collections::BTreeSet::new();
-            for file in &files {
-                ensure!(
-                    paths.insert(file.path.clone()),
-                    "The signature update contains duplicate edits for {}",
-                    file.path.display()
+                anyhow::bail!(
+                    "Cannot update {count} call site(s); see the signature inspector for locations and reasons."
                 );
             }
-            (prepared, files, updated_call_sites)
+            SignatureEdit::Saved { files, updated_call_sites } => (files, updated_call_sites),
         };
-        self.session.commit_signature(self.services, prepared, &all_files)?;
         if let Some(s) = &mut self.panel.signature {
             if let Some(document) = &self.session.document {
                 s.source = document.source.clone();

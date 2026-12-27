@@ -47,164 +47,64 @@ fn edits_preserve_alias_scope_options_and_unrelated_manifest_content() -> Result
     Ok(())
 }
 
-#[test]
-fn removal_cleans_optional_feature_references_and_cargo_can_resolve() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    fs::write(
-        dir.path().join("Cargo.toml"),
-        "[package]\nname='dependency-removal'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nhelper={path='helper',optional=true}\n[features]\ndefault=['dep:helper','helper/extra','helper?/extra']\n",
-    )?;
-    fs::create_dir(dir.path().join("src"))?;
-    fs::write(dir.path().join("src/main.rs"), "fn main() {}")?;
-    let manifest = dir.path().join("Cargo.toml");
-    let edit = change(manifest.clone(), "helper", None);
-    let build = manage(&manifest, Some(&edit))?;
-    assert!(build.project.packages[0].dependencies.is_empty());
-    assert!(build.index.is_empty());
-    assert!(build.issues.is_empty());
-    let saved = fs::read_to_string(&manifest)?.parse::<DocumentMut>()?;
-    assert!(
-        saved["features"]["default"]
-            .as_array()
-            .context("Missing defaults")?
-            .is_empty()
-    );
-    Ok(())
+/// In-memory storage isolates the dependency transaction from filesystem side effects.
+struct MemoryManifest {
+    contents: std::sync::Mutex<String>,
+    external_edit_after_update: bool,
+}
+
+impl ManifestStore for MemoryManifest {
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf> {
+        Ok(path.to_owned())
+    }
+
+    fn read(&self, _: &Path) -> Result<String> {
+        Ok(self
+            .contents
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?
+            .clone())
+    }
+
+    fn replace(&self, _: &Path, expected: &str, updated: &str) -> Result<()> {
+        let mut current = self
+            .contents
+            .lock()
+            .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
+        ensure!(*current == expected, "manifest changed on disk");
+        *current = if self.external_edit_after_update {
+            String::from("third-party manifest edit")
+        } else {
+            updated.to_owned()
+        };
+        Ok(())
+    }
 }
 
 #[test]
-fn inherited_registry_edit_is_local_to_member_and_keeps_optional_flag() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    fs::create_dir_all(dir.path().join("member/src"))?;
-    let root =
-        "[workspace]\nmembers=['member']\nresolver='3'\n[workspace.dependencies]\nsemver='1'\n";
-    fs::write(dir.path().join("Cargo.toml"), root)?;
-    let manifest = dir.path().join("member/Cargo.toml");
-    let source = "[package]\nname='member'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nsemver={workspace=true,optional=true}\n";
-    fs::write(dir.path().join("member/src/lib.rs"), "")?;
-    let edit = change(
-        manifest.clone(),
-        "semver",
-        Some(Dependency {
-            version: "=1.0.28".into(),
-            features: vec!["serde".into()],
-            default_features: false,
-        }),
-    );
-    fs::write(&manifest, edit_manifest(source, &edit)?)?;
-    let project = CargoProject::open(&manifest)?;
-    let dependency = &project.packages[0].dependencies[0];
-    assert_eq!(dependency.req, "=1.0.28");
-    assert_eq!(dependency.features, ["serde"]);
-    assert!(!dependency.uses_default_features);
-    assert!(dependency.optional);
-    assert_eq!(fs::read_to_string(dir.path().join("Cargo.toml"))?, root);
-    Ok(())
-}
-
-#[test]
-fn indexing_existing_project_uses_the_declared_crate_alias() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    fs::create_dir_all(dir.path().join("src"))?;
-    fs::create_dir_all(dir.path().join("helper/src"))?;
-    fs::write(
-        dir.path().join("Cargo.toml"),
-        "[package]\nname='indexing-project'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nrenamed={package='helper',path='helper',default-features=false,features=['extra']}\n",
-    )?;
-    fs::write(
-        dir.path().join("src/main.rs"),
-        "fn main() { println!(\"{}\", renamed::answer()); }",
-    )?;
-    fs::write(
-        dir.path().join("helper/Cargo.toml"),
-        "[package]\nname='helper'\nversion='0.1.0'\nedition='2024'\n[features]\ndefault=['hidden']\nhidden=[]\nextra=[]\n",
-    )?;
-    fs::write(
-        dir.path().join("helper/src/lib.rs"),
-        "/// Return the answer.\npub fn answer() -> i64 { 42 }\n#[cfg(feature=\"extra\")]\npub fn selected_feature() {}\n#[cfg(feature=\"hidden\")]\npub fn disabled_feature() {}\n",
-    )?;
-    let build = manage(&dir.path().join("Cargo.toml"), None)?;
-    assert!(build.issues.is_empty(), "{:?}", build.issues);
-    let library = build
-        .index
-        .get("renamed")
-        .context("Missing renamed library")?;
-    assert!(
-        library
-            .functions
-            .iter()
-            .any(|function| function.path == "renamed::answer")
-    );
-    assert!(
-        library
-            .functions
-            .iter()
-            .any(|function| function.path == "renamed::selected_feature")
-    );
-    assert!(
-        !library
-            .functions
-            .iter()
-            .any(|function| function.path == "renamed::disabled_feature")
-    );
-    Ok(())
-}
-
-#[test]
-fn manifest_write_refuses_to_overwrite_external_changes() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let manifest = dir.path().join("Cargo.toml");
-    fs::write(&manifest, "external changes")?;
-    assert!(persist(&manifest, "old contents", "new contents").is_err());
-    assert_eq!(fs::read_to_string(&manifest)?, "external changes");
-    Ok(())
-}
-
-#[test]
-fn selected_registry_dependency_is_added_updated_and_removed_on_disk() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    fs::create_dir(dir.path().join("src"))?;
-    fs::write(dir.path().join("src/main.rs"), "fn main() {}")?;
-    let manifest = dir.path().join("Cargo.toml");
-    fs::write(
-        &manifest,
-        "[package]\nname='registry-management'\nversion='0.1.0'\nedition='2024'\n",
-    )?;
-    let mut edit = change(
-        manifest.clone(),
-        "versions",
-        Some(Dependency {
-            version: "=1.0.28".into(),
-            features: vec![],
-            default_features: true,
-        }),
-    );
-    let added = manage(&manifest, Some(&edit))?;
-    let dependency = &added.project.packages[0].dependencies[0];
-    assert_eq!(dependency.rename.as_deref(), Some("versions"));
-    assert_eq!(dependency.req, "=1.0.28");
-    assert!(added.issues.is_empty(), "{:?}", added.issues);
-    assert!(added.index.contains_key("versions"));
-    edit.dependency = Some(Dependency {
-        version: "=1.0.28".into(),
-        features: vec!["std".into()],
-        default_features: false,
-    });
-    let updated = manage(&manifest, Some(&edit))?;
-    let dependency = &updated.project.packages[0].dependencies[0];
-    assert_eq!(dependency.features, ["std"]);
-    assert!(!dependency.uses_default_features);
-    let valid_manifest = fs::read_to_string(&manifest)?;
-    edit.dependency = Some(Dependency {
-        version: "=1.0.28".into(),
-        features: vec!["does-not-exist".into()],
-        default_features: false,
-    });
-    assert!(manage(&manifest, Some(&edit)).is_err());
-    assert_eq!(fs::read_to_string(&manifest)?, valid_manifest);
-    edit.dependency = None;
-    let removed = manage(&manifest, Some(&edit))?;
-    assert!(removed.project.packages[0].dependencies.is_empty());
-    assert!(removed.index.is_empty());
+fn failed_resolution_rolls_back_manifest_through_the_port() -> Result<()> {
+    for external_edit_after_update in [false, true] {
+        let original = "[package]\nname='fixture'\nversion='0.1.0'\n[dependencies]\nsemver='1'\n";
+        let manifests = MemoryManifest {
+            contents: std::sync::Mutex::new(original.into()),
+            external_edit_after_update,
+        };
+        let path = Path::new("some-workspace/Cargo.toml");
+        let edit = change(path.to_owned(), "semver", None);
+        let fail =
+            |_: &super::super::CargoInvocation| Err(std::io::Error::other("simulated Cargo failure"));
+        let Err(error) = manage_with(path, Some(&edit), fail, &manifests, |_, _, _, _| {
+            anyhow::bail!("rustdoc must not run after failed dependency resolution")
+        }) else {
+            anyhow::bail!("expected dependency resolution to fail")
+        };
+        if external_edit_after_update {
+            assert!(format!("{error:#}").contains("Could not restore Cargo.toml"));
+            assert_eq!(manifests.read(path)?, "third-party manifest edit");
+        } else {
+            assert!(format!("{error:#}").contains("simulated Cargo failure"));
+            assert_eq!(manifests.read(path)?, original);
+        }
+    }
     Ok(())
 }

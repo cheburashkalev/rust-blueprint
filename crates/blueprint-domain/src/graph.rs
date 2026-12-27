@@ -122,6 +122,10 @@ pub struct Node {
     pub local_binding: Option<LocalBinding>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub loop_label: String,
+    /// New terminal Break nodes omit Then. Missing means legacy: retain any
+    /// deliberately imported unreachable suffix, including comments and items.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub break_terminal: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub struct_type: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -173,6 +177,8 @@ pub struct MatchArm {
     pub block: bool,
 }
 
+mod break_scopes;
+pub use break_scopes::{BreakTarget, BreakTargetKind, BreakTargets};
 mod flow_edit;
 pub use flow_edit::ArmEdit;
 mod adapters;
@@ -423,6 +429,7 @@ impl Node {
                 _ => None,
             },
             loop_label: String::new(),
+            break_terminal: false,
             struct_type: String::new(),
             struct_fields: Vec::new(),
             split_pin: false,
@@ -499,6 +506,7 @@ impl Graph {
                     return_type: String::new(),
                     local_binding: None,
                     loop_label: String::new(),
+                    break_terminal: false,
                     struct_type: String::new(),
                     struct_fields: Vec::new(),
                     split_pin: false,

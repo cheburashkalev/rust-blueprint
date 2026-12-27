@@ -16,6 +16,18 @@ struct MemoryStore {
 }
 
 impl DocumentStore for MemoryStore {
+    fn read(&self, _: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+    fn canonicalize(&self, path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        Ok(path.to_owned())
+    }
+    fn is_file(&self, _: &std::path::Path) -> bool { false }
+    fn save_document(&self, _: blueprint_application::ports::SaveDocument<'_>) -> Result<()> {
+        anyhow::bail!("document save was not expected in the history fixture")
+    }
+    fn recover_document(&self, _: &std::path::Path, _: blueprint_application::ports::ValidateRecovery) -> Result<()> { Ok(()) }
+
     fn check(&self, edit: &FileEdit, _: bool) -> Result<()> {
         ensure!(edit.path.to_str() != Some("conflict"), "conflict");
         Ok(())

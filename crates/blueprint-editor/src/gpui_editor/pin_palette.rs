@@ -3,9 +3,10 @@ pub(super) use blueprint_application::pin_types::{Nominal, needs_definition};
 use blueprint_application::pin_types::{classify,Scalar};
 
 pub(super) const BOOLEAN: u32 = 0xa32a44;
-pub(super) const BYTE: u32 = 0x176a84;
-pub(super) const INT: u32 = 0x22c99a;
-pub(super) const INT64: u32 = 0x86b869;
+pub(super) const INTEGER: u32 = 0x22c99a;
+// Keep the exact teal foreground even on hover/focused Watch, with AA contrast.
+pub(super) const INTEGER_HIGHLIGHT: u32 = 0x2e4152;
+pub(super) const INTEGER_WATCH: u32 = 0x503d1a;
 pub(super) const FLOAT: u32 = 0xa5e644;
 pub(super) const STRING: u32 = 0xe833b3;
 pub(super) const CHAR: u32 = 0xba9bf4;
@@ -23,12 +24,8 @@ impl Tone {
     pub(super) fn label_rgb(self, highlighted: bool) -> u32 {
         match (self.rgb, highlighted) {
             (BOOLEAN, false) => 0xc27284,
-            (BYTE, false) => 0x5692a5,
             (STRING, false) => 0xea43b9,
             (BOOLEAN, true) => 0xe4c1c9,
-            (BYTE, true) => 0xb5cfd8,
-            (INT, true) => 0x74ddbf,
-            (INT64, true) => 0xb4d3a2,
             (STRING, true) => 0xf7b6e4,
             (CHAR, true) => 0xd4c1f8,
             (STR, true) => 0xffb5d3,
@@ -41,9 +38,7 @@ pub(super) fn tone(raw: &str, nominal: Nominal) -> Option<Tone> {
     let ty = classify(raw, nominal)?;
     let rgb = match ty.scalar {
         Scalar::Bool => BOOLEAN,
-        Scalar::U8 => BYTE,
-        Scalar::I32 => INT,
-        Scalar::Integer64 => INT64,
+        Scalar::Integer => INTEGER,
         Scalar::Float => FLOAT,
         Scalar::OwnedString => STRING,
         Scalar::Char => CHAR,
@@ -55,26 +50,28 @@ pub(super) fn tone(raw: &str, nominal: Nominal) -> Option<Tone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blueprint_application::pin_types::INTEGER_PRIMITIVES;
 
     #[test]
-    fn exact_scalars_arrays_and_vecs_have_distinct_families() {
+    fn exact_scalars_arrays_and_vecs_keep_expected_color_families() {
         let cases = [
-            ("bool", BOOLEAN), ("u8", BYTE), ("i32", INT), ("i64", INT64), ("u64", INT64),
+            ("bool", BOOLEAN),
             ("f32", FLOAT), ("f64", FLOAT), ("::std::string::String", STRING),
             ("char", CHAR), ("&'static str", STR),
         ];
-        for (ty, rgb) in cases {
+        for (ty, rgb) in cases.into_iter().chain(INTEGER_PRIMITIVES.map(|ty| (ty, INTEGER))) {
             assert_eq!(tone(ty, Nominal::default()), Some(Tone { rgb, collection: false }));
             for wrapper in [format!("[{ty}; N]"), format!("::alloc::vec::Vec<{ty}, Global>")] {
                 assert_eq!(tone(&wrapper, Nominal::default()), Some(Tone { rgb, collection: true }));
             }
         }
-        assert_eq!(cases.map(|(_, color)| color).into_iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
+        assert_eq!(cases.map(|(_, color)| color).into_iter().chain([INTEGER])
+            .collect::<std::collections::BTreeSet<_>>().len(), 6);
     }
 
     #[test]
     fn borrows_of_exact_primitives_share_the_value_tint() {
-        for primitive in ["bool", "u8", "i32", "i64", "u64", "f32", "f64", "char"] {
+        for primitive in ["bool", "f32", "f64", "char"].into_iter().chain(INTEGER_PRIMITIVES) {
             let nominal = Nominal::default();
             let expected = tone(primitive, nominal);
             assert!(expected.is_some(), "{primitive}");
@@ -98,8 +95,8 @@ mod tests {
     #[test]
     fn no_guess_for_wrappers_namesakes_or_ambiguous_short_names() {
         let known = Nominal { string: true, vec: true };
-        for ty in ["Option<i64>", "Box<bool>", "&mut str", "str", "&usize", "usize",
-            "i16", "_", "T", "Color", "my::String", "my::Vec<i64>", "::other::String",
+        for ty in ["Option<i64>", "Box<bool>", "&mut str", "str", "crate::i32", "&my::usize",
+            "my::u8", "std::num::NonZeroU8", "_", "T", "Color", "my::String", "my::Vec<i64>", "::other::String",
             "[Vec<i64>; 2]", "Result<String, Error>", "&[bool]", "String<Vec<u8>>"]
         {
             assert_eq!(tone(ty, known), None, "{ty}");

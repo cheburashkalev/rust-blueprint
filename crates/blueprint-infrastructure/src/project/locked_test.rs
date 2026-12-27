@@ -41,7 +41,7 @@ fn runs_blueprint_when_cargos_default_executable_is_locked() -> Result<()> {
             .arg("--offline")
             .env("CARGO_TARGET_DIR", &project.target_directory)
             .env("CARGO_BUILD_BUILD_DIR", &project.target_directory);
-        Ok(cargo)
+        Ok(materialize_cargo(&cargo))
     };
     let baseline = command()?.output()?;
     let stderr = String::from_utf8_lossy(&baseline.stderr);

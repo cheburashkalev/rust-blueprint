@@ -198,6 +198,9 @@ impl Node {
     }
 
     pub fn pin_count(&self, output: bool) -> usize {
+        if output && self.break_terminal && matches!(self.kind, Kind::RustAction(super::RustAction::Break(_))) {
+            return 0;
+        }
         if self.kind == Kind::BreakStruct {
             return if output { self.struct_fields.len() } else { 1 };
         }
@@ -231,6 +234,9 @@ impl Node {
     }
 
     pub fn pin(&self, slot: usize, output: bool) -> Option<(&str, Signal)> {
+        if output && self.break_terminal && matches!(self.kind, Kind::RustAction(super::RustAction::Break(_))) {
+            return None;
+        }
         if self.kind == Kind::BreakStruct && output {
             let field = self.struct_fields.get(slot)?;
             return Some((&field.name, rust_signal(&field.rust_type)));

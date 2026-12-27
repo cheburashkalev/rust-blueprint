@@ -242,7 +242,7 @@ mod tests {
         });
         let input = PinView::new(&call, 0, false, None).context("millis input")?;
         let tone = input.tone.context("u64 color")?;
-        assert_eq!(tone.rgb, pin_palette::INT64);
+        assert_eq!(tone.rgb, pin_palette::INTEGER);
         for hovered in [false, true] {
             let tint = Some(tone.label_rgb(hovered));
             assert_eq!(input.main_canvas_label(true, tint), ("millis", tint));
@@ -264,7 +264,7 @@ mod tests {
         let value = PinView::new(&call, 0, false, None).context("wired i64")?;
         let limit = PinView::new(&call, 1, false, None).context("inline i64")?;
         let tone = value.tone.context("value color")?;
-        assert_eq!(tone.rgb, pin_palette::INT64);
+        assert_eq!(tone.rgb, pin_palette::INTEGER);
         assert_eq!(limit.tone, Some(tone));
         let tint = Some(tone.label_rgb(false));
         assert_eq!(value.main_canvas_label(false, tint), ("i64", tint));
