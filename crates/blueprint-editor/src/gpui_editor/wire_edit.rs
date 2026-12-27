@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::*;
 use crate::graph::Adapter;
 use anyhow::{Context as _, Result, ensure};
@@ -24,6 +25,7 @@ pub(super) struct WireMenu {
 
 impl Editor {
     pub(in crate::gpui_editor) fn clear_wire(&mut self) {
+        self.canvas_state.hovered_wire = None;
         self.canvas_state.connecting = None;
         self.canvas_state.connecting_input = None;
         self.canvas_state.moving_wire = None;
@@ -31,7 +33,7 @@ impl Editor {
     }
 
     fn wires_at(&self, pin: Pin, output: bool) -> Vec<Link> {
-        self.session.graph
+        self.session.graph()
             .links
             .iter()
             .copied()
@@ -134,7 +136,7 @@ impl Editor {
         let original = self.canvas_state.moving_wire;
         if plan.is_err()
             && let Ok(link) = self.proposed_link(pin, output)
-            && let Some(adapter) = self.session.graph.adapter_for(link, original)
+            && let Some(adapter) = self.session.graph().adapter_for(link, original)
         {
             let at = self.canvas_state.pointer;
             self.open_pin_menu(pin, output, at);
@@ -144,7 +146,7 @@ impl Editor {
         let moving = original.is_some();
         self.clear_wire();
         match plan {
-            Ok(plan) if plan.links != self.session.graph.links => {
+            Ok(plan) if plan.links != self.session.graph().links => {
                 self.session.apply_wire(plan, original);
                 self.record_change(
                     if moving { "Move wire" } else { "Connect pins" },
@@ -159,8 +161,7 @@ impl Editor {
     pub(super) fn wire_preview(&self, pin: Pin, output: bool) -> Result<WirePreview> {
         let plan = match self.proposed_wire(pin, output) {
             Err(_)
-                if self.session
-                    .graph
+                if self.session.graph()
                     .adapter_for(
                         self.proposed_link(pin, output)?,
                         self.canvas_state.moving_wire,
@@ -171,7 +172,7 @@ impl Editor {
             }
             result => result?,
         };
-        ensure!(plan.links != self.session.graph.links, "Already connected");
+        ensure!(plan.links != self.session.graph().links, "Already connected");
         let label = if plan.replaces && plan.unknown {
             "Replace existing connection · type unresolved"
         } else if plan.unknown {
@@ -190,7 +191,7 @@ impl Editor {
         let doc = self.session.document.as_ref()?;
         let caller = doc.functions.items.get(self.session.function)?;
         crate::project::projections::edit(
-            &self.session.graph,
+            self.session.graph(),
             pin,
             output,
             self.current_owner_definition(),
@@ -210,8 +211,7 @@ impl Editor {
             return self.promotion_menu(preview, menu.at, cx);
         }
         let pin = menu.pin;
-        let promote = self.session
-            .graph
+        let promote = self.session.graph()
             .nodes
             .get(&pin.node)
             .and_then(|node| node.pin(pin.slot, menu.output))
@@ -219,7 +219,7 @@ impl Editor {
         let links = self.wires_at(menu.pin, menu.output);
         let adapters = links
             .iter()
-            .map(|link| self.session.graph.adapter_for(*link, None))
+            .map(|link| self.session.graph().adapter_for(*link, None))
             .collect::<Vec<_>>();
         let aggregate = self.field_edit(pin, menu.output).map(|edit| match edit {
             crate::project::projections::PinEdit::Split(_) => "Split Struct Pin",
@@ -245,7 +245,7 @@ impl Editor {
             .flex()
             .flex_col()
             .p_1()
-            .bg(rgb(0x262c34))
+            .bg(rgb(theme::CARD))
             .when_some(aggregate, |d, title| {
                 d.child(
                     div()
@@ -257,7 +257,7 @@ impl Editor {
                         .on_click(cx.listener(move |e, _, _, cx| {
                             e.clear_wire();
                             if let Some(edit) = e.field_edit(pin, output) {
-                                match edit.apply(&mut e.session.graph, pin, output) {
+                                match e.session.project_pin(edit,pin,output) {
                                     Ok(id) => {
                                         e.selected = Some(id);
                                         e.canvas_state.selection.clear();
@@ -295,7 +295,7 @@ impl Editor {
                         .cursor_pointer()
                         .p_1()
                         .hover(|d| d.bg(rgb(style::HIGHLIGHT)))
-                        .text_color(rgb(0x8ddbaf))
+                        .text_color(rgb(theme::RUN))
                         .child(watch_label)
                         .on_click(cx.listener(move |e, _, _, cx| {
                             e.clear_wire();
@@ -311,7 +311,7 @@ impl Editor {
             });
         for (index, (link, adapter)) in links.into_iter().zip(adapters).enumerate() {
             let opposite = if menu.output { link.to } else { link.from };
-            let Some(node) = self.session.graph.nodes.get(&opposite.node) else {
+            let Some(node) = self.session.graph().nodes.get(&opposite.node) else {
                 continue;
             };
             let label = node.pin(opposite.slot, !menu.output).map_or("?", |p| p.0);
@@ -351,7 +351,7 @@ impl Editor {
                             .p_1()
                             .cursor_pointer()
                             .text_color(rgb(style::ISSUE))
-                            .hover(|d| d.bg(rgb(0x4a2429)))
+                            .hover(|d| d.bg(rgb(theme::ERROR_BG)))
                             .child("Disconnect")
                             .on_click(cx.listener(move |e, _, _, cx| {
                                 e.disconnect_wire(link);
@@ -365,7 +365,7 @@ impl Editor {
                         .id(("wire-conversion", index))
                         .cursor_pointer()
                         .p_1()
-                        .text_color(rgb(0x97d4ff))
+                        .text_color(rgb(theme::ACCENT))
                         .hover(|d| d.bg(rgb(style::HIGHLIGHT)))
                         .child(format!("Insert {}…", adapter.title()))
                         .on_click(cx.listener(move |e, _, _, cx| {
@@ -393,7 +393,7 @@ impl Editor {
 impl Editor {
     fn offer_adapter(&mut self, link: Link, moving: Option<Link>, adapter: Adapter) {
         if let Some(menu) = &mut self.canvas_state.wire_menu {
-            let occupied = self.session.graph.links.iter().find(|l| l.to == link.to).copied();
+            let occupied = self.session.graph().links.iter().find(|l| l.to == link.to).copied();
             menu.offer = Some(Offer {
                 link,
                 moving,
@@ -413,13 +413,13 @@ impl Editor {
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(rgb(0x252c35))
+            .bg(rgb(theme::CARD))
             .border_1()
-            .border_color(rgb(0x536477))
-            .rounded_md()
-            .child(div().text_color(rgb(0x9cd6ff)).child(adapter.title()))
+            .border_color(rgb(theme::EDGE))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
+            .child(div().text_color(rgb(theme::ACCENT)).child(adapter.title()))
             .child(format!("{} → {}", adapter.source, adapter.target))
-            .child(div().text_color(rgb(0xffd799)).child(adapter.note()))
+            .child(div().text_color(rgb(theme::WARNING)).child(adapter.note()))
             .when(replace, |d| d.child("Replaces the existing input wire."))
             .child(
                 div()
@@ -429,11 +429,11 @@ impl Editor {
                         div()
                             .id("confirm-adapter")
                             .cursor_pointer()
-                            .rounded_sm()
+                            .rounded(gpui::px(theme::CONTROL_RADIUS))
                             .px_3()
                             .py_1()
-                            .bg(rgb(0x266798))
-                            .hover(|d| d.bg(rgb(0x327db7)))
+                            .bg(rgb(theme::STRONG_ACCENT))
+                            .hover(|d| d.bg(rgb(theme::ACCENT_HOVER)))
                             .child("Insert node")
                             .on_click(cx.listener(|e, _, _, cx| {
                                 if let Err(err) = e.apply_adapter() {
@@ -446,10 +446,10 @@ impl Editor {
                         div()
                             .id("cancel-adapter")
                             .cursor_pointer()
-                            .rounded_sm()
+                            .rounded(gpui::px(theme::CONTROL_RADIUS))
                             .px_3()
                             .py_1()
-                            .bg(rgb(0x394453))
+                            .bg(rgb(theme::HOVER))
                             .hover(|d| d.bg(rgb(style::HIGHLIGHT)))
                             .child("Cancel")
                             .on_click(cx.listener(|e, _, _, cx| {
@@ -485,16 +485,14 @@ impl Editor {
             .and_then(|m| m.offer)
             .context("Missing conversion")?;
         ensure!(
-            self.session.graph.links.iter().find(|l| l.to == link.to).copied() == occupied,
+            self.session.graph().links.iter().find(|l| l.to == link.to).copied() == occupied,
             "Input changed. Reconnect to review the conversion."
         );
-        let left = self.session
-            .graph
+        let left = self.session.graph()
             .nodes
             .get(&link.from.node)
             .context("Missing producer")?;
-        let right = self.session
-            .graph
+        let right = self.session.graph()
             .nodes
             .get(&link.to.node)
             .context("Missing consumer")?;
@@ -503,8 +501,7 @@ impl Editor {
         let [w, h] = node_size(&adapter.node()?);
         let mut pos = [(a[0] + b[0] - w) * 0.5, (a[1] + b[1] - h) * 0.5];
         // Adjacent cards may leave no room directly over the wire.
-        let mut spans = self.session
-            .graph
+        let mut spans = self.session.graph()
             .nodes
             .values()
             .filter_map(|n| {
@@ -519,7 +516,7 @@ impl Editor {
                 pos[1] = bottom + 20.;
             }
         }
-        let id = self.session.graph.insert_adapter(link, moving, &adapter, pos)?;
+        let id = self.session.insert_adapter(link, moving, &adapter, pos)?;
         self.canvas_state.selection.clear();
         self.selected = Some(id);
         self.canvas_state.error = None;

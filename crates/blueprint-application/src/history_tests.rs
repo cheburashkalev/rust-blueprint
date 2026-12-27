@@ -2,42 +2,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
-use std::fs;
 use crate::graph::{Graph, Kind};
 
 fn graph() -> Graph {
     let mut graph = Graph::empty();
     graph.add(Kind::Print, [0.0, 0.0]).unwrap();
     graph
-}
-
-#[test]
-fn revisiting_a_function_drops_stale_history_on_source_or_layout_change() -> Result<()> {
-    use crate::Document;
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("lib.rs");
-    let mut cache = GraphHistories::default();
-    for change_source in [true, false] {
-        fs::write(&path, "fn example() {}")?;
-        let mut doc = Document::open(&path)?;
-        let graph = doc.select_graph(0)?;
-        let mut history = History::new();
-        history.record(EditTransaction {
-            explorer: None,
-            graph_before: Some(graph.clone()),
-            graph_after: Some(graph.clone()),
-            files: vec![],
-            label: "edit".into(),
-        });
-        cache.park(&doc, 0, history);
-        if change_source {
-            fs::write(&path, "fn another() {}")?;
-        } else {
-            doc.save_view(0, &graph, ([10., 20.], 1., None))?;
-        }
-        assert!(cache.resume(&Document::open(&path)?, 0).is_none());
-    }
-    Ok(())
 }
 
 #[test]

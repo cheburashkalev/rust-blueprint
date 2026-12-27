@@ -719,7 +719,8 @@ fn save_macro_uses_injected_storage_and_records_only_successful_transactions() -
     }
 
     impl DocumentStore for MemoryLibrary {
-        fn read(&self, _: &Path) -> io::Result<Vec<u8>> {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            if path.extension().is_some_and(|ext|ext=="rs"){ return Ok(b"fn main() {}".to_vec()); }
             self.contents
                 .lock()
                 .map_err(|_| io::Error::other("test lock"))?
@@ -776,14 +777,13 @@ fn save_macro_uses_injected_storage_and_records_only_successful_transactions() -
 
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("main.rs");
-    fs::write(&path, "fn main() {}")?;
-    let document = Document::open(&path)?;
+    let store = MemoryLibrary::default();
+    let document = Document::open_with(&store,&path)?;
     let mut graph = document.select_graph(0)?;
     let node = graph.add(Kind::Integer, [40., 40.])?;
     let fragment = Fragment::capture(&graph, BTreeSet::from([node]))?;
     let mut session = EditorSession::new(graph, Plugins::default(), Analyzer::default());
     session.document = Some(document);
-    let store = MemoryLibrary::default();
 
     store.write_fails.store(true, Ordering::Relaxed);
     assert!(

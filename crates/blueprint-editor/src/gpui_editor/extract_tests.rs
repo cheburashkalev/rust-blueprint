@@ -87,13 +87,13 @@ fn bp114_reject_control_and_broken_selections_before_writing() -> Result<()> {
     let path = temp.path().join("lib.rs");
     let text = "fn invoice(){let first=1; let middle=2; let last=3;}";
     fs::write(&path, text)?;
-    let doc = Document::open(&path)?;
+    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let graph = doc.select_graph(0)?;
     let ids = select(&doc, 0, &graph, &["let first=1;", "let last=3;"])?;
-    assert!(plan::selection(&doc, 0, &graph, &ids, "amount").is_err());
+    assert!(plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 0, &graph, &ids, "amount").is_err());
     let ids = select(&doc, 0, &graph, &["let first=1;"])?;
     for name in ["invoice", "first", "fn", "bad name"] {
-        assert!(plan::selection(&doc, 0, &graph, &ids, name).is_err());
+        assert!(plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 0, &graph, &ids, name).is_err());
     }
     assert_eq!(fs::read_to_string(path)?, text);
     Ok(())
@@ -111,7 +111,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
         path.clone(),
         Arc::from(SAMPLE),
     )]))?;
-    let doc = Document::open(&path)?;
+    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let graph = doc.select_graph(0)?;
     let both = select(
         &doc,
@@ -122,7 +122,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
             "let net = price - discount;",
         ],
     )?;
-    let input = plan::selection(&doc, 0, &graph, &both, "compute_totals")?;
+    let input = plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 0, &graph, &both, "compute_totals")?;
     let p = plan::request(&blueprint_infrastructure::storage::Disk, &session.view, input)?;
     assert!(p.definition.contains("-> (i64, i64)"), "{}", p.definition);
     assert!(
@@ -139,7 +139,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     let p = plan::request(
         &blueprint_infrastructure::storage::Disk,
         &session.view,
-        plan::selection(&doc, 1, &method, &ids, "apply_rate")?,
+        plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 1, &method, &ids, "apply_rate")?,
     )?;
     assert!(
         p.definition.contains("fn apply_rate(&mut self,"),
@@ -153,7 +153,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     let p = plan::request(
         &blueprint_infrastructure::storage::Disk,
         &session.view,
-        plan::selection(&doc, 0, &graph, &ids, "calculate_discount")?,
+        plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 0, &graph, &ids, "calculate_discount")?,
     )?;
     assert!(p.definition.contains("-> i64"));
     fs::write(&out, p.updated)?;
@@ -163,7 +163,7 @@ fn bp113_real_analyzer_extracts_tuple_receiver_and_pure_value() -> Result<()> {
     let p = plan::request(
         &blueprint_infrastructure::storage::Disk,
         &session.view,
-        plan::selection(&doc, 2, &mutable, &ids, "increment_amount")?,
+        plan::selection(&blueprint_infrastructure::storage::Disk,&doc, 2, &mutable, &ids, "increment_amount")?,
     )?;
     assert!(p.definition.contains("&mut i64"), "{}", p.definition);
     assert!(p.risks.iter().any(|r| r.contains("exclusive borrow")));
@@ -210,12 +210,12 @@ fn bp113_preview_apply_conflict_reopen_and_undo() -> Result<()> {
         move |cx, h| {
             let check =
                 |e: &mut Editor, w: &mut gpui::Window, cx: &mut Context<Editor>| -> Result<()> {
-                    e.install_document(Document::open(&main)?, Some(0))?;
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                     let doc = e.session.document.as_ref().context("doc")?;
                     e.canvas_state.selection =
-                        select(doc, 0, &e.session.graph, &["let discount = price * rate / 100;"])?;
+                        select(doc, 0, e.session.graph(), &["let discount = price * rate / 100;"])?;
                     e.selected = None;
-                    let before = e.session.graph.clone();
+                    let before = e.session.graph().clone();
                     e.show_form(Form::Extract, w, cx);
                     e.field
                         .update(cx, |f, cx| f.set_value("calculate_discount", cx));
@@ -243,14 +243,14 @@ fn bp113_preview_apply_conflict_reopen_and_undo() -> Result<()> {
                         "mixed newlines"
                     );
                     assert!(e.selected.is_some());
-                    assert_eq!(Document::open(&main)?.select_graph(0)?, e.session.graph);
+                    assert_eq!(&Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?.select_graph(0)?, e.session.graph());
                     compile_run(&main)?;
                     e.history(false);
-                    assert_eq!(e.session.graph, before);
+                    assert_eq!(e.session.graph(), &before);
                     assert_eq!(fs::read_to_string(&main)?, old);
                     e.history(true);
                     assert_eq!(fs::read_to_string(&main)?, expected);
-                    assert_eq!(Document::open(&main)?.select_graph(0)?, e.session.graph);
+                    assert_eq!(&Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?.select_graph(0)?, e.session.graph());
                     Ok(())
                 };
             h.update(cx, |e, w, cx| check(e, w, cx))??;

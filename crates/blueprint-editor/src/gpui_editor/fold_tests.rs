@@ -97,7 +97,7 @@ fn bp112_saved_view_roundtrip_preserves_rust_bytes_and_spans() -> Result<()> {
     let path = dir.path().join("billing.rs");
     let text = "pub fn discount(price:i64) -> i64 {\r\n    // точность\r\n    let rate = 2_i64;\r\n    price * rate\r\n}\r\n";
     fs::write(&path, text)?;
-    let mut doc = Document::open(&path)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let before = doc.select_graph(0)?;
     let mut g = before.clone();
     let members = g
@@ -119,16 +119,16 @@ fn bp112_saved_view_roundtrip_preserves_rust_bytes_and_spans() -> Result<()> {
             .collect())
     };
     let expected = ranges(&doc, &before)?;
-    doc.save_graph(0, &g)?;
+    doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &g)?;
     assert_eq!(fs::read(&path)?, text.as_bytes());
-    let mut reopened = Document::open(&path)?;
+    let mut reopened = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let mut current = reopened.select_graph(0)?;
     assert_eq!(current, g);
     assert_eq!(ranges(&reopened, &current)?, expected);
     current.folds.clear();
-    reopened.save_graph(0, &current)?;
+    reopened.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &current)?;
     assert_eq!(fs::read(&path)?, text.as_bytes());
-    assert_eq!(Document::open(&path)?.select_graph(0)?, before);
+    assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?, before);
     Ok(())
 }
 
@@ -158,19 +158,18 @@ fn bp112_window_enter_edit_duplicate_undo_expand() -> Result<()> {
         },
         move |cx, h| {
             let check = |e: &mut Editor| -> Result<()> {
-                let internal = e.session
-                    .graph
+                let internal = e.session.graph()
                     .links
                     .iter()
                     .find(|l| l.from.node == NodeId(1))
                     .copied()
                     .context("internal wire")?;
-                e.session.graph.set_route(internal, vec![[220., 214.]])?;
+                e.session.fixture_graph_mut().set_route(internal, vec![[220., 214.]])?;
                 e.changed();
-                let before = e.session.graph.clone();
+                let before = e.session.graph().clone();
                 e.canvas_state.selection = BTreeSet::from([NodeId(0), NodeId(1)]);
                 assert!(e.collapse_selection().is_err());
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 e.canvas_state.selection = BTreeSet::from([NodeId(1), NodeId(3)]);
                 e.collapse_selection()?;
                 assert_eq!(e.selected_fold(), Some(1));
@@ -180,20 +179,20 @@ fn bp112_window_enter_edit_duplicate_undo_expand() -> Result<()> {
                 e.finish_canvas_drag();
                 for id in [NodeId(1), NodeId(3)] {
                     let [x, y] = before.nodes[&id].position;
-                    assert_eq!(e.session.graph.nodes[&id].position, [x + 34., y + 87.]);
+                    assert_eq!(e.session.graph().nodes[&id].position, [x + 34., y + 87.]);
                 }
-                assert_eq!(e.session.graph.route_points(internal), &[[254., 301.]]);
+                assert_eq!(e.session.graph().route_points(internal), &[[254., 301.]]);
                 e.history(false);
                 assert_eq!(
-                    e.session.graph.route_points(internal),
+                    e.session.graph().route_points(internal),
                     before.route_points(internal)
                 );
                 e.duplicate_nodes()?;
-                assert_eq!(e.session.graph.folds.len(), 2);
+                assert_eq!(e.session.graph().folds.len(), 2);
                 assert!(
-                    e.session.graph.folds[0]
+                    e.session.graph().folds[0]
                         .members
-                        .is_disjoint(&e.session.graph.folds[1].members)
+                        .is_disjoint(&e.session.graph().folds[1].members)
                 );
                 e.history(false);
                 e.canvas_state.selection = BTreeSet::from([NodeId(1), NodeId(2), NodeId(3)]);
@@ -205,19 +204,19 @@ fn bp112_window_enter_edit_duplicate_undo_expand() -> Result<()> {
                     e.fold_path().iter().map(|p| p.0).collect::<Vec<_>>(),
                     vec![2, 1]
                 );
-                let new = e.session.graph.add(Kind::Integer, [123., 321.])?;
+                let new = e.session.fixture_graph_mut().add(Kind::Integer, [123., 321.])?;
                 e.changed();
-                assert!(e.session.graph.folds.iter().all(|f| f.members.contains(&new)));
+                assert!(e.session.graph().folds.iter().all(|f| f.members.contains(&new)));
                 e.history(false);
-                assert!(e.session.graph.folds.iter().all(|f| !f.members.contains(&new)));
+                assert!(e.session.graph().folds.iter().all(|f| !f.members.contains(&new)));
                 e.expand_fold(1)?;
                 assert_eq!(e.fold_path().len(), 1);
                 e.expand_fold(2)?;
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 e.history(false);
-                assert_eq!(e.session.graph.folds.len(), 1);
+                assert_eq!(e.session.graph().folds.len(), 1);
                 e.history(true);
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 Ok(())
             };
             h.update(cx, |e, _, _| check(e))??;

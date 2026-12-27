@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::Editor;
 use super::canvas::Hint as Tooltip;
 use crate::{
@@ -96,9 +97,9 @@ fn breakpoint_action(
         .flex_shrink_0()
         .px_1()
         .cursor_pointer()
-        .rounded_sm()
-        .text_color(rgb(0x91baf1))
-        .hover(|style| style.bg(rgb(0x303b48)))
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
+        .text_color(rgb(theme::ACCENT))
+        .hover(|style| style.bg(rgb(theme::SUBTLE)))
         .child(label)
         .on_click(cx.listener(move |editor, _, _, cx| {
             action.run(id, editor, cx);
@@ -351,7 +352,7 @@ fn trace_event_matches_filters(
         .job
         .as_ref()
         .filter(|job| job.is_debug_session())
-        .and_then(|_| editor.session.debug_snapshot.as_ref())
+        .and(editor.session.debug_snapshot.as_ref())
         // An explicit instance can span many calls and tasks. The paused
         // frame only supplies implicit call filters in automatic mode.
         .filter(|_| editor.trace_debug_object_filter.is_none());
@@ -389,6 +390,7 @@ fn trace_event_matches(
 #[cfg(test)]
 use blueprint_application::execution::{clear_debug_object_registry, update_debug_object_registry};
 
+#[expect(clippy::too_many_arguments, reason = "Keep the view builder inputs explicit at the call site")]
 fn debug_button(
     cx: &mut Context<Editor>,
     compact: bool,
@@ -404,38 +406,32 @@ fn debug_button(
         .flex_shrink_0()
         .px_2()
         .py_1()
-        .rounded_sm()
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
         .when(enabled, |d| d.cursor_pointer())
         .when(!enabled, |d| d.cursor_not_allowed())
         .flex()
         .items_center()
         .gap_1()
         .text_size(px(11.))
-        .text_color(rgb(if enabled { 0xf0f1f3 } else { 0x73808d }))
+        .text_color(rgb(if enabled { theme::TEXT } else { theme::MUTED }))
         .bg(rgb(match label {
             "Continue" => {
                 if enabled {
-                    0x2f6b45
+                    theme::RUN_BG
                 } else {
-                    0x252b33
+                    theme::SUBTLE
                 }
             }
             "Step Into" | "Step Over" | "Step Out" => {
                 if enabled {
-                    0x5c5230
+                    theme::WARNING_BG
                 } else {
-                    0x252b33
+                    theme::SUBTLE
                 }
             }
-            _ => {
-                if enabled {
-                    0x303b48
-                } else {
-                    0x252b33
-                }
-            }
+            _ => theme::SUBTLE,
         }))
-        .hover(|style| style.bg(rgb(if enabled { 0x354353 } else { 0x2b313a })))
+        .when(enabled, |d| d.hover(|style| style.bg(rgb(theme::HOVER))))
         .tooltip(move |_, cx| {
             cx.new(|_| Tooltip(format!("{label} · {shortcut}\n{hint}")))
                 .into()
@@ -456,7 +452,7 @@ fn toolbar_separator() -> impl IntoElement {
         .h(px(16.))
         .mx_1()
         .flex_shrink_0()
-        .bg(rgb(0x3b444d))
+        .bg(rgb(theme::FIELD_BORDER))
 }
 
 fn thread_label(name: &str, id: i64) -> String {
@@ -498,7 +494,7 @@ impl Editor {
             .gap_1()
             .min_w_0()
             .text_size(px(11.))
-            .child(div().text_color(rgb(0xa2adb8)).child("Thread"))
+            .child(div().text_color(rgb(theme::QUIET)).child("Thread"))
             .child(div().w(px(158.)).min_w_0().child(self.picker(
                 "debug-live-thread",
                 &label,
@@ -540,7 +536,7 @@ fn type_cell() -> gpui::Div {
         .min_w_0()
         .text_right()
         .truncate()
-        .text_color(rgb(0xa2adb8))
+        .text_color(rgb(theme::QUIET))
 }
 
 // CodeLLDB can report native scalar spellings for Rust locals on Windows.
@@ -577,7 +573,7 @@ fn variable_column_header() -> impl IntoElement {
         .gap_2()
         .pb(px(2.))
         .text_size(px(10.))
-        .text_color(rgb(0x73808d))
+        .text_color(rgb(theme::MUTED))
         .child(div().w(px(14.)).flex_shrink_0())
         .child(name_cell().child("Name"))
         .child(div().flex_1().min_w_0().child("Value"))
@@ -633,7 +629,7 @@ fn debug_variable_tree(
                     .w(px(14.))
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .text_color(rgb(0xb1bac5))
+                    .text_color(rgb(theme::BODY))
                     .child(if variable.expanded { "▾" } else { "▸" })
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         if let Some(job) = &editor.session.job
@@ -655,7 +651,7 @@ fn debug_variable_tree(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(0x8ddbaf))
+                    .text_color(rgb(theme::RUN))
                     .child(variable.value.clone()),
             )
             .child(type_cell().child(
@@ -682,9 +678,9 @@ fn debug_variable_tree(
                 .pl(px(22. + depth.min(6) as f32 * 12.))
                 .py_1()
                 .text_size(px(11.))
-                .text_color(rgb(0x91baf1))
+                .text_color(rgb(theme::ACCENT))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(0x303943)))
+                .hover(|style| style.bg(rgb(theme::BORDER)))
                 .child(format!("Load more… ({} shown)", variables.len()))
                 .on_click(cx.listener(move |editor, _, _, cx| {
                     editor
@@ -731,7 +727,7 @@ impl HistoryScroll {
                     div()
                         .flex_shrink_0()
                         .text_size(px(11.))
-                        .text_color(rgb(0xa2adb8))
+                        .text_color(rgb(theme::QUIET))
                         .child(format!("{heading} · {count}")),
                 )
         };
@@ -763,7 +759,7 @@ impl HistoryScroll {
                 div()
                     .id(format!("history-frame-{}-{index}", snapshot.stop_sequence))
                     .cursor_pointer()
-                    .hover(|row| row.bg(rgb(0x354353)))
+                    .hover(|row| row.bg(rgb(theme::HOVER)))
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         editor.navigate_recorded_frame(sequence, thread, &target);
                         cx.stop_propagation();
@@ -775,12 +771,12 @@ impl HistoryScroll {
                     .flex_shrink_0()
                     .h(px(19.))
                     .text_size(px(11.))
-                    .when(frame.id == selected_frame, |row| row.bg(rgb(0x28475c)))
+                    .when(frame.id == selected_frame, |row| row.bg(rgb(theme::ACCENT_BG)))
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(hint.clone())).into())
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_color(rgb(0x91baf1))
+                            .text_color(rgb(theme::ACCENT))
                             .child(index.to_string()),
                     )
                     .child(
@@ -794,7 +790,7 @@ impl HistoryScroll {
                         div()
                             .max_w(px(100.))
                             .truncate()
-                            .text_color(rgb(0xa2adb8))
+                            .text_color(rgb(theme::QUIET))
                             .child(format!("{location}{line}")),
                     ),
             );
@@ -841,7 +837,7 @@ impl HistoryScroll {
             .flex_shrink_0()
             .child(panel("history-stack", stack, &self.stack));
         if selected_frame != snapshot.selected_frame_id {
-            return panels.child(div().flex_1().min_w(px(200.)).p_2().text_size(px(11.)).text_color(rgb(0xa2adb8))
+            return panels.child(div().flex_1().min_w(px(200.)).p_2().text_size(px(11.)).text_color(rgb(theme::QUIET))
                 .child("No values recorded for this frame. Select it while paused to capture locals and watches."));
         }
         panels
@@ -907,7 +903,7 @@ fn historical_debug_variable_tree(
                 div()
                     .w(px(14.))
                     .flex_shrink_0()
-                    .text_color(rgb(0xb1bac5))
+                    .text_color(rgb(theme::BODY))
                     .child(if has_children { "▾" } else { "" }),
             );
         row = row
@@ -917,7 +913,7 @@ fn historical_debug_variable_tree(
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(0x8ddbaf))
+                    .text_color(rgb(theme::RUN))
                     .child(variable.value.clone()),
             )
             .child(type_cell().child(
@@ -946,12 +942,12 @@ fn stop_debug_button(
         .flex_shrink_0()
         .px_2()
         .py_1()
-        .rounded_sm()
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
         .cursor_pointer()
         .text_size(px(11.))
-        .text_color(rgb(0xffb4a9))
-        .bg(rgb(0x493239))
-        .hover(|style| style.bg(rgb(0x5a3d43)))
+        .text_color(rgb(theme::ERROR_TEXT))
+        .bg(rgb(theme::ERROR_BG))
+        .hover(|style| style.bg(rgb(theme::ERROR_HOVER)))
         .tooltip(move |_, cx| {
             cx.new(|_| Tooltip(format!("Stop debugging · {shortcut}")))
                 .into()
@@ -959,7 +955,7 @@ fn stop_debug_button(
         .flex()
         .items_center()
         .gap_1()
-        .child(div().w(px(8.)).h(px(8.)).bg(rgb(0xff9297)))
+        .child(div().w(px(8.)).h(px(8.)).bg(rgb(theme::ERROR)))
         .when(!compact, |d| d.child("Stop"))
         .on_click(cx.listener(move |editor, _, _, cx| {
             editor.stop_debug_session();
@@ -1402,7 +1398,7 @@ fn trace_debug_watch_tree(
                 .w(px(14.))
                 .flex_shrink_0()
                 .cursor_pointer()
-                .text_color(rgb(0xb1bac5))
+                .text_color(rgb(theme::BODY))
                 .child(if expanded { "▾" } else { "▸" })
                 .on_click(cx.listener(move |editor, _, _, cx| {
                     if !editor.trace_expanded_watches.insert(click_key.clone()) {
@@ -1657,7 +1653,7 @@ fn trace_watch_rows(
                 watch.node_id,
                 &watch.name,
                 (!watch.trace_only).then_some(watch.expression.as_str()),
-                &visible,
+                visible,
             ) {
                 Ok(pin) => {
                     rows.push(WatchRow::captured(label, pin));
@@ -1732,6 +1728,7 @@ fn node_timings<'a>(
     durations
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep view state and borrowed trace data separate")]
 fn event_row(
     cx: &mut Context<Editor>,
     event: TraceEvent,
@@ -1767,15 +1764,13 @@ fn event_row(
     let call_id = event.call_id;
     let is_gap = matches!(&event.kind, TraceEventKind::Gap { .. });
     let tint = if matches!(&event.kind, TraceEventKind::Error { .. }) {
-        0xff9595
-    } else if is_gap {
-        0xffce83
-    } else if matches!(&event.kind, TraceEventKind::Watch { redacted: true, .. }) {
-        0xffce83
+        theme::ERROR
+    } else if is_gap || matches!(&event.kind, TraceEventKind::Watch { redacted: true, .. }) {
+        theme::WARNING
     } else if matches!(&event.kind, TraceEventKind::Watch { .. }) {
-        0x8ddbaf
+        theme::RUN
     } else {
-        0xa2adb8
+        theme::QUIET
     };
     let compact = panel_width < 640.;
     let heading = div()
@@ -1790,7 +1785,7 @@ fn event_row(
                 .w(px(if compact { 42. } else { 52. }))
                 .flex_shrink_0()
                 .font_family("Consolas")
-                .text_color(rgb(0x73808d))
+                .text_color(rgb(theme::MUTED))
                 .child(format!("#{shown_sequence:04}")),
         )
         .child(
@@ -1816,18 +1811,18 @@ fn event_row(
         .when(compact, |row| row.flex_wrap().gap_y_0())
         .px_2()
         .py_1()
-        .rounded_sm()
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
         .text_size(px(11.))
-        .bg(rgb(if selected { 0x283c4a } else { 0x171b20 }))
+        .bg(rgb(if selected { theme::ACCENT_BG } else { theme::FIELD }))
         .when(can_navigate, |row| {
-            row.cursor_pointer().hover(|style| style.bg(rgb(0x252b33)))
+            row.cursor_pointer().hover(|style| style.bg(rgb(theme::SUBTLE)))
         })
         .child(heading)
         .child(
             div()
                 .id(format!("trace-call-filter-{}", event.sequence))
                 .flex_shrink_0()
-                .text_color(rgb(0x73808d))
+                .text_color(rgb(theme::MUTED))
                 .child(if compact || node_exit.is_some() {
                     format!("call {call_id}")
                 } else {
@@ -1837,7 +1832,7 @@ fn event_row(
                 .when(!is_gap, |label| {
                     label
                         .cursor_pointer()
-                        .hover(|style| style.text_color(rgb(0x91baf1)))
+                        .hover(|style| style.text_color(rgb(theme::ACCENT)))
                         .on_click(cx.listener(move |editor, _, _, cx| {
                             editor.select_trace_call(Some(call_id));
                             cx.stop_propagation();
@@ -1852,8 +1847,8 @@ fn event_row(
                     .id(format!("trace-exit-{exit}"))
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .text_color(rgb(if exit_selected { 0x8ddbaf } else { 0x91baf1 }))
-                    .hover(|style| style.text_color(rgb(0xc1e4ff)))
+                    .text_color(rgb(if exit_selected { theme::RUN } else { theme::ACCENT }))
+                    .hover(|style| style.text_color(rgb(theme::ACCENT_TEXT)))
                     .child(format!("Exit {duration}"))
                     .tooltip(move |_, cx| {
                         cx.new(|_| {
@@ -1888,7 +1883,7 @@ fn event_row(
                 .id(format!("trace-source-{sequence}"))
                 .flex_shrink_0()
                 .cursor_pointer()
-                .text_color(rgb(0x91baf1))
+                .text_color(rgb(theme::ACCENT))
                 .child("Source")
                 .on_click(cx.listener(move |editor, _, _, cx| {
                     if let Some(event) = editor
@@ -1934,7 +1929,7 @@ impl Editor {
             && !self.session.trace_map_stale
             && self.session.document.is_none()
             && event.function_id == "standalone::main"
-            && let Some(node) = event.node_id.filter(|id| self.session.graph.nodes.contains_key(id))
+            && let Some(node) = event.node_id.filter(|id| self.session.graph().nodes.contains_key(id))
         {
             self.canvas_state.selection.clear();
             self.selected = Some(node);
@@ -2229,7 +2224,7 @@ impl Editor {
                 capture.sequence,
                 Vec::new(),
                 0,
-                0x8ddbaf,
+                theme::RUN,
                 &self.trace_expanded_watches,
             ));
         }
@@ -2434,9 +2429,9 @@ impl Editor {
             .flex()
             .flex_wrap()
             .flex_shrink_0()
-            .bg(rgb(0x181b20))
+            .bg(rgb(theme::FIELD))
             .border_b_1()
-            .border_color(rgb(0x363b42));
+            .border_color(rgb(theme::BORDER));
         for pane in DebugPane::ALL {
             let selected = self.debug_pane == pane;
             tabs = tabs.child(
@@ -2448,10 +2443,10 @@ impl Editor {
                     .py_1()
                     .text_size(px(11.))
                     .border_t_2()
-                    .border_color(rgb(if selected { 0x55a6e3 } else { 0x181b20 }))
-                    .bg(rgb(if selected { 0x2b3037 } else { 0x181b20 }))
-                    .text_color(rgb(if selected { 0xf2f4f6 } else { 0xabb4bf }))
-                    .hover(|s| s.bg(rgb(0x343b44)).text_color(rgb(0xffffff)))
+                    .border_color(rgb(if selected { theme::ACCENT } else { theme::FIELD }))
+                    .bg(rgb(if selected { theme::SUBTLE } else { theme::FIELD }))
+                    .text_color(rgb(if selected { theme::TEXT } else { theme::QUIET }))
+                    .hover(|s| s.bg(rgb(theme::BORDER)).text_color(rgb(theme::TEXT)))
                     .child(pane.title())
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         editor.debug_pane = pane;
@@ -2505,11 +2500,11 @@ impl Editor {
                             .flex_shrink_0()
                             .px_2()
                             .py_1()
-                            .rounded_sm()
-                            .bg(rgb(0x303b48))
-                            .text_color(rgb(0xffce83))
+                            .rounded(gpui::px(theme::CONTROL_RADIUS))
+                            .bg(rgb(theme::SUBTLE))
+                            .text_color(rgb(theme::WARNING))
                             .text_size(px(11.))
-                            .hover(|style| style.bg(rgb(0x354353)))
+                            .hover(|style| style.bg(rgb(theme::HOVER)))
                             .tooltip(|_, cx| {
                                 cx.new(|_| {
                                     Tooltip(
@@ -2617,7 +2612,7 @@ impl Editor {
                     .gap_2()
                     .flex_shrink_0()
                     .text_size(px(10.))
-                    .text_color(rgb(0xffce83))
+                    .text_color(rgb(theme::WARNING))
                     .child("Inspecting another frame")
                     .child(
                         div()
@@ -2625,9 +2620,9 @@ impl Editor {
                             .cursor_pointer()
                             .px_2()
                             .py_1()
-                            .rounded_sm()
-                            .bg(rgb(0x28475c))
-                            .text_color(rgb(0x91baf1))
+                            .rounded(gpui::px(theme::CONTROL_RADIUS))
+                            .bg(rgb(theme::ACCENT_BG))
+                            .text_color(rgb(theme::ACCENT))
                             .child("Return to stop")
                             .on_click(cx.listener(move |editor, _, _, cx| {
                                 editor.focus_current_stop();
@@ -2701,15 +2696,15 @@ impl Editor {
             .when(!wide, |d| d.w(px(280.)))
             .when(wide, |d| d.w_full())
             .p_2()
-            .rounded_md()
-            .bg(rgb(0x1f242b))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
+            .bg(rgb(theme::STRIP))
             .border_1()
-            .border_color(rgb(0x303943))
+            .border_color(rgb(theme::BORDER))
             .flex_shrink_0()
             .child(
                 div()
                     .text_size(px(10.))
-                    .text_color(rgb(0xa2adb8))
+                    .text_color(rgb(theme::QUIET))
                     .child(if historical {
                         "CALL STACK · select a frame to open its location"
                     } else {
@@ -2721,7 +2716,7 @@ impl Editor {
             stack = stack.child(
                 div()
                     .text_size(px(10.))
-                    .text_color(rgb(0x73808d))
+                    .text_color(rgb(theme::MUTED))
                     .child("No user source frames are available on this thread."),
             );
         }
@@ -2771,17 +2766,17 @@ impl Editor {
                     .items_center()
                     .gap_2()
                     .px_1()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .cursor_pointer()
                     .text_size(px(11.))
-                    .bg(rgb(if active { 0x28475c } else { 0x252b33 }))
-                    .when(active, |row| row.border_l_2().border_color(rgb(0x91baf1)))
+                    .bg(rgb(if active { theme::ACCENT_BG } else { theme::SUBTLE }))
+                    .when(active, |row| row.border_l_2().border_color(rgb(theme::ACCENT)))
                     .child(
                         div()
                             .w(px(30.))
                             .flex_shrink_0()
                             .text_right()
-                            .text_color(rgb(if current { 0xffce83 } else { 0xa2adb8 }))
+                            .text_color(rgb(if current { theme::WARNING } else { theme::QUIET }))
                             .child(if current {
                                 format!("\u{25b6} {index}")
                             } else {
@@ -2799,7 +2794,7 @@ impl Editor {
                         div()
                             .max_w(px(if wide { 200. } else { 96. }))
                             .truncate()
-                            .text_color(rgb(0xa2adb8))
+                            .text_color(rgb(theme::QUIET))
                             .child(format!("{module}{location}")),
                     )
                     .on_click(cx.listener(move |editor, _, _, cx| {
@@ -2851,13 +2846,13 @@ impl Editor {
             .flex_col()
             .p_1()
             .w(px(205.))
-            .rounded_sm()
-            .shadow_lg()
+            .rounded(gpui::px(theme::PANEL_RADIUS))
+            .shadow_md()
             .border_1()
-            .border_color(rgb(0x505358))
-            .bg(rgb(0x202123))
+            .border_color(rgb(theme::EDGE))
+            .bg(rgb(theme::CARD))
             .text_size(px(12.))
-            .text_color(rgb(0xe3e5e9))
+            .text_color(rgb(theme::TEXT))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|editor, _, _, cx| {
@@ -2889,7 +2884,7 @@ impl Editor {
                     .h(px(25.))
                     .px_2()
                     .cursor_pointer()
-                    .hover(|row| row.bg(rgb(0x354b60)))
+                    .hover(|row| row.bg(rgb(theme::ACCENT_HOVER)))
                     .child(title)
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         action.run(id, editor, cx);
@@ -2938,7 +2933,7 @@ impl Editor {
                 div()
                     .flex_shrink_0()
                     .text_size(px(11.))
-                    .text_color(rgb(0x91baf1))
+                    .text_color(rgb(theme::ACCENT))
                     .child(format!(
                         "Breakpoints · {enabled}/{} enabled · {}",
                         breakpoints.len(),
@@ -2964,8 +2959,8 @@ impl Editor {
                         .flex_shrink_0()
                         .cursor_pointer()
                         .text_size(px(10.))
-                        .text_color(rgb(0x91baf1))
-                        .hover(|style| style.text_color(rgb(0xc3d8ff)))
+                        .text_color(rgb(theme::ACCENT))
+                        .hover(|style| style.text_color(rgb(theme::ACCENT_TEXT)))
                         .child(label)
                         .on_click(cx.listener(move |editor, _, _, cx| {
                             editor.set_project_breakpoints_enabled(enable_all);
@@ -2980,7 +2975,7 @@ impl Editor {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .text_size(px(10.))
-                    .text_color(rgb(0xff9297))
+                    .text_color(rgb(theme::ERROR))
                     .child("Remove all")
                     .tooltip(|_, cx| {
                         cx.new(|_| {
@@ -3021,8 +3016,8 @@ impl Editor {
                     .truncate()
                     .cursor_pointer()
                     .text_size(px(10.))
-                    .text_color(rgb(0x91baf1))
-                    .hover(|style| style.text_color(rgb(0xc3d8ff)))
+                    .text_color(rgb(theme::ACCENT))
+                    .hover(|style| style.text_color(rgb(theme::ACCENT_TEXT)))
                     .child(
                         if self.session.job.as_ref().is_some_and(|job| job.is_debug_session()) {
                             format!("Next session · {adapter_label}")
@@ -3041,7 +3036,7 @@ impl Editor {
             breakpoint_panel = breakpoint_panel.child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(0x73808d))
+                    .text_color(rgb(theme::MUTED))
                     .child("Add a breakpoint from a graph node or the Source gutter."),
             );
         } else {
@@ -3081,16 +3076,16 @@ impl Editor {
                     "Saved; waiting for a DAP debug session".into()
                 };
                 let note_color = if breakpoint.warning().is_some() {
-                    0xffce83
+                    theme::WARNING
                 } else if !breakpoint.enabled {
-                    0x73808d
+                    theme::MUTED
                 } else if breakpoint
                     .resolved_line
                     .is_some_and(|line| line != breakpoint.line)
                 {
-                    0xffce83
+                    theme::WARNING
                 } else {
-                    0xa2adb8
+                    theme::QUIET
                 };
                 let mut row = div()
                     .id(format!("breakpoint-row-{id}"))
@@ -3114,9 +3109,9 @@ impl Editor {
                             .cursor_pointer()
                             .truncate()
                             .text_color(rgb(if breakpoint.enabled {
-                                0xff9297
+                                theme::ERROR
                             } else {
-                                0x89939e
+                                theme::QUIET
                             }))
                             .child(label)
                             .on_click(cx.listener(move |editor, _, _, cx| {
@@ -3197,7 +3192,7 @@ impl Editor {
                             .ml(px(8.))
                             .truncate()
                             .text_size(px(10.))
-                            .text_color(rgb(0x8ddbaf))
+                            .text_color(rgb(theme::RUN))
                             .child(settings_summary.join(" · ")),
                     );
                 }
@@ -3216,21 +3211,21 @@ impl Editor {
                             .child(
                                 div()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0xa2adb8))
+                                    .text_color(rgb(theme::QUIET))
                                     .child("Condition · Rust expression"),
                             )
                             .child(draft.condition)
                             .child(
                                 div()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0xa2adb8))
+                                    .text_color(rgb(theme::QUIET))
                                     .child("Hit count · e.g. >= 5"),
                             )
                             .child(draft.hit_condition)
                             .child(
                                 div()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0xa2adb8))
+                                    .text_color(rgb(theme::QUIET))
                                     .child("Log message · {expression} inserts a value"),
                             )
                             .child(draft.log_message),
@@ -3241,20 +3236,20 @@ impl Editor {
                         div()
                             .ml(px(8.))
                             .text_size(px(10.))
-                            .text_color(rgb(0xffce83))
+                            .text_color(rgb(theme::WARNING))
                             .child(message.clone()),
                     );
                 }
             }
             if self.debug_pane == DebugPane::Breakpoints {
                 breakpoint_panel = breakpoint_panel
-                .child(div().text_size(px(10.)).text_color(rgb(0x73808d)).child(
+                .child(div().text_size(px(10.)).text_color(rgb(theme::MUTED)).child(
                 "Run starts DAP when a bound breakpoint is enabled. An expression may bind to another executable Rust line; the adapter-reported line appears above.",
             ));
                 if self.session.job.is_some() {
                     breakpoint_panel =
                     breakpoint_panel
-                        .child(div().text_size(px(10.)).text_color(rgb(0xffce83)).child(
+                        .child(div().text_size(px(10.)).text_color(rgb(theme::WARNING)).child(
                         if self.session.job.as_ref().is_some_and(|job| job.is_debug_session()) {
                             "Breakpoint changes are sent to the active debug adapter immediately."
                         } else {
@@ -3302,15 +3297,15 @@ impl Editor {
             .flex_1()
             .min_w(px(220.))
             .p_2()
-            .rounded_md()
-            .bg(rgb(0x1f242b))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
+            .bg(rgb(theme::STRIP))
             .border_1()
-            .border_color(rgb(0x303943))
+            .border_color(rgb(theme::BORDER))
             .min_w_0()
             .child(
                 div()
                     .text_size(px(10.))
-                    .text_color(rgb(0xa2adb8))
+                    .text_color(rgb(theme::QUIET))
                     .child("WATCHES & EXPRESSION EVALUATOR"),
             );
         let expression_input = self.watch_expression_input.clone();
@@ -3325,11 +3320,11 @@ impl Editor {
                         .id("add-expression-watch")
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(gpui::px(theme::CONTROL_RADIUS))
                         .cursor_pointer()
                         .text_size(px(10.))
-                        .bg(rgb(0x293e50))
-                        .text_color(rgb(0xb8d6f5))
+                        .bg(rgb(theme::ACCENT_BG))
+                        .text_color(rgb(theme::ACCENT_TEXT))
                         .child("Add")
                         .on_click(cx.listener(|editor, _, _, cx| {
                             let expression =
@@ -3367,7 +3362,7 @@ impl Editor {
             watch_list = watch_list.child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(0x73808d))
+                    .text_color(rgb(theme::MUTED))
                     .child("Enter an expression above or right-click a graph pin."),
             );
         } else {
@@ -3392,9 +3387,9 @@ impl Editor {
                     match result {
                         Ok(pin) => (
                             pin.value.to_owned(),
-                            if pin.redacted { 0xffce83 } else { 0x8ddbaf },
+                            if pin.redacted { theme::WARNING } else { theme::RUN },
                         ),
-                        Err(reason) => (reason.label().to_owned(), 0xb4bec9),
+                        Err(reason) => (reason.label().to_owned(), theme::BODY),
                     }
                 } else {
                     current.map_or_else(
@@ -3409,16 +3404,16 @@ impl Editor {
                                 } else {
                                     "Waiting for a debug stop".to_owned()
                                 },
-                                0x73808d,
+                                theme::MUTED,
                             )
                         },
                         |value| {
                             (
                                 value.error.clone().unwrap_or_else(|| value.value.clone()),
                                 if value.error.is_some() {
-                                    0xffce83
+                                    theme::WARNING
                                 } else {
-                                    0x8ddbaf
+                                    theme::RUN
                                 },
                             )
                         },
@@ -3472,7 +3467,7 @@ impl Editor {
                             .w(px(14.))
                             .flex_shrink_0()
                             .cursor_pointer()
-                            .text_color(rgb(0xb1bac5))
+                            .text_color(rgb(theme::BODY))
                             .child(if expanded { "▾" } else { "▸" })
                             .on_click(cx.listener(move |editor, _, _, cx| {
                                 if let Some(job) = &editor.session.job
@@ -3503,8 +3498,8 @@ impl Editor {
                                     watch.target.function_name, watch.target.node.0
                                 );
                                 cell.cursor_pointer()
-                                    .text_color(rgb(0x91baf1))
-                                    .hover(|style| style.text_color(rgb(0xc1e4ff)))
+                                    .text_color(rgb(theme::ACCENT))
+                                    .hover(|style| style.text_color(rgb(theme::ACCENT_TEXT)))
                                     .tooltip(move |_, cx| cx.new(|_| Tooltip(hint.clone())).into())
                                     .on_click(cx.listener(move |editor, _, _, cx| {
                                         if let Err(error) = editor.navigate_to_graph_watch(id) {
@@ -3531,10 +3526,10 @@ impl Editor {
                             .id(format!("remove-debug-watch-{id}"))
                             .flex_shrink_0()
                             .px_1()
-                            .rounded_sm()
+                            .rounded(gpui::px(theme::CONTROL_RADIUS))
                             .cursor_pointer()
-                            .text_color(rgb(0x73808d))
-                            .hover(|style| style.text_color(rgb(0xff9297)))
+                            .text_color(rgb(theme::MUTED))
+                            .hover(|style| style.text_color(rgb(theme::ERROR)))
                             .child("×")
                             .on_click(cx.listener(move |editor, _, _, cx| {
                                 editor.remove_debug_watch(id);
@@ -3549,7 +3544,7 @@ impl Editor {
                             .ml(px(166.))
                             .truncate()
                             .text_size(px(10.))
-                            .text_color(rgb(0x73808d))
+                            .text_color(rgb(theme::MUTED))
                             .child(format!("Trace · {last_value}")),
                     );
                 }
@@ -3587,12 +3582,12 @@ impl Editor {
             .px_2()
             .py_1()
             .border_t_1()
-            .border_color(rgb(0x303943))
-            .bg(rgb(0x21262d))
-            .hover(|row| row.bg(rgb(0x303943)))
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::STRIP))
+            .hover(|row| row.bg(rgb(theme::BORDER)))
             .cursor_pointer()
             .text_size(px(11.))
-            .text_color(rgb(0xd0d7de))
+            .text_color(rgb(theme::BODY))
             .child(if open { "▾" } else { "▸" })
             .child(pane.title())
             .on_click(cx.listener(move |editor, _, _, cx| {
@@ -3650,7 +3645,7 @@ impl Editor {
                 map,
                 active_function
                     .filter(|function| function.id == event.function_id)
-                    .and_then(|_| self.session.graph.nodes.get(&event.node_id?)),
+                    .and_then(|_| self.session.graph().nodes.get(&event.node_id?)),
                 event_can_navigate,
                 self.trace_selection_sequence,
                 self.trace_panel_width.get(),
@@ -3666,7 +3661,7 @@ impl Editor {
                     .px_2()
                     .py_3()
                     .text_size(px(12.))
-                    .text_color(rgb(0xa2adb8))
+                    .text_color(rgb(theme::QUIET))
                     .child(if self.session.trace_map.is_some() {
                         if self.session.job.as_ref().is_some_and(|job| job.is_debug_session()) {
                             "DAP shows stops and steps only. Use Trace to record every node execution."
@@ -3713,7 +3708,7 @@ impl Editor {
                     controls = controls.child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(0xa2adb8))
+                            .text_color(rgb(theme::QUIET))
                             .child(format!("Process {pid}")),
                     );
                 }
@@ -3733,7 +3728,7 @@ impl Editor {
             controls = controls.child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(0x91baf1))
+                    .text_color(rgb(theme::ACCENT))
                     .min_w_0()
                     .truncate()
                     .child(runtime_target),
@@ -3798,20 +3793,20 @@ impl Editor {
                     .flex_shrink_0()
                     .px_2()
                     .py_1()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .cursor_pointer()
                     .text_size(px(11.))
                     .text_color(rgb(if self.trace_await_resumes_only {
-                        0xf0f1f3
+                        theme::TEXT
                     } else {
-                        0xa6aab4
+                        theme::QUIET
                     }))
                     .bg(rgb(if self.trace_await_resumes_only {
-                        0x28475c
+                        theme::ACCENT_BG
                     } else {
-                        0x252b33
+                        theme::SUBTLE
                     }))
-                    .hover(|style| style.bg(rgb(0x354353)))
+                    .hover(|style| style.bg(rgb(theme::HOVER)))
                     .child(if self.trace_await_resumes_only {
                         "All events"
                     } else {
@@ -3831,12 +3826,12 @@ impl Editor {
                     .ml_auto()
                     .px_2()
                     .py_1()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .cursor_pointer()
                     .text_size(px(11.))
-                    .text_color(rgb(0xf0f1f3))
-                    .bg(rgb(if paused { 0x28475c } else { 0x252b33 }))
-                    .hover(|style| style.bg(rgb(0x354353)))
+                    .text_color(rgb(theme::TEXT))
+                    .bg(rgb(if paused { theme::ACCENT_BG } else { theme::SUBTLE }))
+                    .hover(|style| style.bg(rgb(theme::HOVER)))
                     .child(if paused { "Resume view" } else { "Pause view" })
                     .on_click(cx.listener(|editor, _, _, cx| {
                         if editor.trace_view_paused {
@@ -3860,11 +3855,11 @@ impl Editor {
                     .cursor_pointer()
                     .px_2()
                     .py_1()
-                    .rounded_sm()
-                    .bg(rgb(0x28475c))
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
+                    .bg(rgb(theme::ACCENT_BG))
                     .text_size(px(11.))
-                    .text_color(rgb(0xc1e4ff))
-                    .hover(|style| style.bg(rgb(0x354353)))
+                    .text_color(rgb(theme::ACCENT_TEXT))
+                    .hover(|style| style.bg(rgb(theme::HOVER)))
                     .child(format!("Event #{}  ×", event.sequence))
                     .on_click(cx.listener(|editor, _, _, cx| {
                         editor.clear_trace_selection();
@@ -3909,7 +3904,7 @@ impl Editor {
                     .py_1()
                     .flex_shrink_0()
                     .text_size(px(11.))
-                    .text_color(rgb(0x91baf1))
+                    .text_color(rgb(theme::ACCENT))
                     .child("View is frozen. Trace collection and the process continue."),
             );
         }
@@ -3920,7 +3915,7 @@ impl Editor {
                     .py_1()
                     .flex_shrink_0()
                     .text_size(px(11.))
-                    .text_color(rgb(0xffce83))
+                    .text_color(rgb(theme::WARNING))
                     .child("Graph or source changed since this run. Wire highlighting and source navigation are disabled."),
             );
         }
@@ -3973,13 +3968,13 @@ impl Editor {
                                     .text_size(px(11.))
                                     .px_2()
                                     .py_1()
-                                    .rounded_sm()
+                                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                                     .bg(rgb(if thread == snapshot.thread_id {
-                                        0x28475c
+                                        theme::ACCENT_BG
                                     } else {
-                                        0x252b33
+                                        theme::SUBTLE
                                     }))
-                                    .hover(|row| row.bg(rgb(0x354353)))
+                                    .hover(|row| row.bg(rgb(theme::HOVER)))
                                     .child(label)
                                     .on_click(cx.listener(move |editor, _, _, cx| {
                                         editor.select_recorded_thread(sequence, thread);
@@ -3994,7 +3989,7 @@ impl Editor {
                             .px_2()
                             .py_1()
                             .text_size(px(11.))
-                            .text_color(rgb(0x91baf1))
+                            .text_color(rgb(theme::ACCENT))
                             .child(format!(
                                 "Recorded stop #{} · {}",
                                 snapshot.stop_sequence, snapshot.reason
@@ -4021,7 +4016,7 @@ impl Editor {
                     div()
                         .p_2()
                         .text_size(px(11.))
-                        .text_color(rgb(0xa2adb8))
+                        .text_color(rgb(theme::QUIET))
                         .child(
                             "Pause execution or select a recorded stop to inspect the call stack.",
                         ),
@@ -4085,7 +4080,7 @@ impl Editor {
                                 event.sequence,
                                 Vec::new(),
                                 0,
-                                0x8ddbaf,
+                                theme::RUN,
                                 &self.trace_expanded_watches,
                             )),
                     )
@@ -4098,7 +4093,7 @@ impl Editor {
                 .as_ref()
                 .is_some_and(|stop| !self.frame_matches_instance(stop))
             {
-                frame = frame.child(div().px_2().text_size(px(11.)).text_color(rgb(0xffce83))
+                frame = frame.child(div().px_2().text_size(px(11.)).text_color(rgb(theme::WARNING))
                     .child("Locals and expressions below belong to the paused frame, outside the selected instance."));
             }
         }
@@ -4148,9 +4143,9 @@ impl Editor {
                     div()
                         .text_size(px(11.))
                         .text_color(rgb(if status_label.starts_with('●') {
-                            0xffce83
+                            theme::WARNING
                         } else {
-                            0x91baf1
+                            theme::ACCENT
                         }))
                         .child(status_label),
                 );
@@ -4181,22 +4176,22 @@ impl Editor {
                     .flex_1()
                     .min_w(px(220.))
                     .p_2()
-                    .rounded_md()
-                    .bg(rgb(0x1f242b))
+                    .rounded(gpui::px(theme::PANEL_RADIUS))
+                    .bg(rgb(theme::STRIP))
                     .border_1()
-                    .border_color(rgb(0x303943))
+                    .border_color(rgb(theme::BORDER))
                     .min_w_0()
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(0xa2adb8))
+                            .text_color(rgb(theme::QUIET))
                             .child("LOCALS & VARIABLES · frame locals"),
                     );
                 if snapshot.locals.is_empty() {
                     locals = locals.child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(0x73808d))
+                            .text_color(rgb(theme::MUTED))
                             .child("No local values are available for this frame."),
                     );
                 } else {
@@ -4225,10 +4220,10 @@ impl Editor {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_md()
-                .bg(rgb(0x1f242b))
+                .rounded(gpui::px(theme::PANEL_RADIUS))
+                .bg(rgb(theme::STRIP))
                 .border_1()
-                .border_color(rgb(0x303943))
+                .border_color(rgb(theme::BORDER))
                 .child(
                     div()
                         .flex()
@@ -4237,7 +4232,7 @@ impl Editor {
                             div()
                                 .flex_1()
                                 .text_size(px(10.))
-                                .text_color(rgb(0xa2adb8))
+                                .text_color(rgb(theme::QUIET))
                                 .child(format!(
                                     "GRAPH CONTEXT & EXECUTION HISTORY · {}",
                                     self.session.debug_stop_history.len()
@@ -4250,7 +4245,7 @@ impl Editor {
                                     .px_1()
                                     .cursor_pointer()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0x91baf1))
+                                    .text_color(rgb(theme::ACCENT))
                                     .child(if self.debug_history_expanded {
                                         "Show recent"
                                     } else {
@@ -4268,7 +4263,7 @@ impl Editor {
                 stop_history = stop_history.child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(0x73808d))
+                        .text_color(rgb(theme::MUTED))
                         .child("Stops will appear here as you step or hit breakpoints."),
                 );
             } else {
@@ -4311,14 +4306,14 @@ impl Editor {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_color(rgb(0xffce83))
+                                .text_color(rgb(theme::WARNING))
                                 .child(reason),
                         )
                         .child(div().flex_1().min_w_0().truncate().child(location))
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_color(rgb(0x73808d))
+                                .text_color(rgb(theme::MUTED))
                                 .child(timestamp),
                         );
                     let mut stop_row = div()
@@ -4327,11 +4322,11 @@ impl Editor {
                         .flex_col()
                         .gap_0p5()
                         .px_1()
-                        .rounded_sm()
+                        .rounded(gpui::px(theme::CONTROL_RADIUS))
                         .text_size(px(11.))
                         .cursor_pointer()
-                        .bg(rgb(if selected { 0x28475c } else { 0x171c22 }))
-                        .hover(|style| style.bg(rgb(0x252b33)))
+                        .bg(rgb(if selected { theme::ACCENT_BG } else { theme::FIELD }))
+                        .hover(|style| style.bg(rgb(theme::SUBTLE)))
                         .child(header);
                     if let Some(summary) = watch_summary {
                         stop_row = stop_row.child(
@@ -4339,7 +4334,7 @@ impl Editor {
                                 .ml(px(4.))
                                 .truncate()
                                 .text_size(px(10.))
-                                .text_color(rgb(0x8ddbaf))
+                                .text_color(rgb(theme::RUN))
                                 .child(summary),
                         );
                     }
@@ -4409,11 +4404,11 @@ impl Editor {
                     .mt_1()
                     .pt_1()
                     .border_t_1()
-                    .border_color(rgb(0x303943))
+                    .border_color(rgb(theme::BORDER))
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(0x91baf1))
+                            .text_color(rgb(theme::ACCENT))
                             .child(format!(
                                 "Selected stop · thread #{} · {} · {} · {}",
                                 snapshot.thread_id,
@@ -4441,7 +4436,7 @@ impl Editor {
                 .child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(0x91baf1))
+                        .text_color(rgb(theme::ACCENT))
                         .child("Debugger · Last session · stopped"),
                 );
             let history_limit = if self.debug_history_expanded { 64 } else { 4 };
@@ -4453,7 +4448,7 @@ impl Editor {
                         div()
                             .flex_1()
                             .text_size(px(10.))
-                            .text_color(rgb(0xa2adb8))
+                            .text_color(rgb(theme::QUIET))
                             .child(format!(
                                 "Recent debugger stops · {}",
                                 self.session.debug_stop_history.len()
@@ -4466,7 +4461,7 @@ impl Editor {
                                 .px_1()
                                 .cursor_pointer()
                                 .text_size(px(10.))
-                                .text_color(rgb(0x91baf1))
+                                .text_color(rgb(theme::ACCENT))
                                 .child(if self.debug_history_expanded {
                                     "Show recent"
                                 } else {
@@ -4519,22 +4514,22 @@ impl Editor {
                     .items_center()
                     .gap_2()
                     .px_1()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .text_size(px(11.))
                     .cursor_pointer()
-                    .bg(rgb(if selected { 0x28475c } else { 0x171c22 }))
-                    .hover(|style| style.bg(rgb(0x252b33)))
+                    .bg(rgb(if selected { theme::ACCENT_BG } else { theme::FIELD }))
+                    .hover(|style| style.bg(rgb(theme::SUBTLE)))
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_color(rgb(0xffce83))
+                            .text_color(rgb(theme::WARNING))
                             .child(snapshot.reason.clone()),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(location))
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_color(rgb(0x73808d))
+                            .text_color(rgb(theme::MUTED))
                             .child(format_utc_millis(entry.timestamp_millis)),
                     );
                 let mut row = row;
@@ -4544,7 +4539,7 @@ impl Editor {
                             .ml(px(4.))
                             .truncate()
                             .text_size(px(10.))
-                            .text_color(rgb(0x8ddbaf))
+                            .text_color(rgb(theme::RUN))
                             .child(summary),
                     );
                 }
@@ -4587,11 +4582,11 @@ impl Editor {
                     .mt_1()
                     .pt_1()
                     .border_t_1()
-                    .border_color(rgb(0x303943))
+                    .border_color(rgb(theme::BORDER))
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(0x91baf1))
+                            .text_color(rgb(theme::ACCENT))
                             .child(format!(
                                 "Selected stop · thread #{} · {} · {} · {}",
                                 snapshot.thread_id,
@@ -4675,7 +4670,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(11.)).text_color(rgb(0x91baf1)).child(
+                    .child(div().text_size(px(11.)).text_color(rgb(theme::ACCENT)).child(
                         selected_trace_event.map_or_else(
                             || {
                                 watch_stop.map_or_else(
@@ -4701,11 +4696,11 @@ impl Editor {
                                 div()
                                     .id("trace-watch-live")
                                     .px_1()
-                                    .rounded_sm()
+                                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                                     .cursor_pointer()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0xa6aab4))
-                                    .hover(|style| style.bg(rgb(0x303b48)))
+                                    .text_color(rgb(theme::QUIET))
+                                    .hover(|style| style.bg(rgb(theme::SUBTLE)))
                                     .child(if paused { "Frozen view" } else { "Live" })
                                     .on_click(cx.listener(|editor, _, _, cx| {
                                         editor.trace_selection_sequence = None;
@@ -4719,7 +4714,7 @@ impl Editor {
             .child(variable_column_header());
         if watches.is_empty() {
             watch_panel =
-                watch_panel.child(div().text_size(px(11.)).text_color(rgb(0x73808d)).child(
+                watch_panel.child(div().text_size(px(11.)).text_color(rgb(theme::MUTED)).child(
                     "No supported values in this trace. Simple typed bindings appear here.",
                 ));
         } else {
@@ -4744,7 +4739,7 @@ impl Editor {
                     sequence,
                     Vec::new(),
                     0,
-                    if warning { 0xffce83 } else { 0x8ddbaf },
+                    if warning { theme::WARNING } else { theme::RUN },
                     &self.trace_expanded_watches,
                 ));
                 if call.is_some() && self.trace_instance_filter.is_none() {
@@ -4752,7 +4747,7 @@ impl Editor {
                         div()
                             .ml(px(146.))
                             .text_size(px(9.))
-                            .text_color(rgb(0x73808d))
+                            .text_color(rgb(theme::MUTED))
                             .child(format!("call {}", call.unwrap_or_default())),
                     );
                 }
@@ -4832,7 +4827,7 @@ impl Editor {
             .py_1()
             .flex_shrink_0()
             .text_size(px(11.))
-            .child(div().text_color(rgb(0x91baf1)).child(if scoped {
+            .child(div().text_color(rgb(theme::ACCENT)).child(if scoped {
                 "Last node execution in view"
             } else if debugger_stop_selected {
                 "Last debugger stop"
@@ -4850,7 +4845,7 @@ impl Editor {
             if self.session.trace_map_stale {
                 last_execution = last_execution.child(
                     div()
-                        .text_color(rgb(0xffce83))
+                        .text_color(rgb(theme::WARNING))
                         .child("Source changed since this run."),
                 );
             } else if scoped {
@@ -4858,7 +4853,7 @@ impl Editor {
                     function.and_then(|function| self.last_scoped_node_entry(&function.id, node));
                 last_execution = last_execution.child(
                     div()
-                        .text_color(rgb(if entry.is_some() { 0x8ddbaf } else { 0x73808d }))
+                        .text_color(rgb(if entry.is_some() { theme::RUN } else { theme::MUTED }))
                         .child(entry.map_or_else(
                             || "No matching event in retained history".to_owned(),
                             |event| format!("Event #{} · call #{}", event.sequence, event.call_id),
@@ -4867,20 +4862,20 @@ impl Editor {
             } else if let Some(timestamp) = timestamp {
                 last_execution = last_execution.child(
                     div()
-                        .text_color(rgb(0x8ddbaf))
+                        .text_color(rgb(theme::RUN))
                         .child(format_utc_millis(*timestamp)),
                 );
             } else {
                 last_execution = last_execution.child(
                     div()
-                        .text_color(rgb(0x73808d))
+                        .text_color(rgb(theme::MUTED))
                         .child("Not executed in this run."),
                 );
             }
         } else {
             last_execution = last_execution.child(
                 div()
-                    .text_color(rgb(0x73808d))
+                    .text_color(rgb(theme::MUTED))
                     .child("Select a node to see its most recent execution time."),
             );
         }
@@ -4895,7 +4890,7 @@ impl Editor {
                     .py_1()
                     .flex_shrink_0()
                     .text_size(px(11.))
-                    .text_color(rgb(0x91baf1))
+                    .text_color(rgb(theme::ACCENT))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -4906,10 +4901,10 @@ impl Editor {
                                 .id("trace-detail-mode")
                                 .px_2()
                                 .py_1()
-                                .rounded_sm()
+                                .rounded(gpui::px(theme::CONTROL_RADIUS))
                                 .cursor_pointer()
-                                .bg(rgb(0x252b33))
-                                .hover(|item| item.bg(rgb(0x354353)))
+                                .bg(rgb(theme::SUBTLE))
+                                .hover(|item| item.bg(rgb(theme::HOVER)))
                                 .child(if nodes_only {
                                     "Show all events"
                                 } else {
@@ -5019,7 +5014,7 @@ impl Editor {
             self.navigate_trace_source(range, event.node_id);
         } else {
             self.canvas_state.selection.clear();
-            self.selected = event.node_id.filter(|id| self.session.graph.nodes.contains_key(id));
+            self.selected = event.node_id.filter(|id| self.session.graph().nodes.contains_key(id));
             if self.selected.is_some() {
                 self.frame_selection();
             }
@@ -5089,18 +5084,17 @@ pub(super) fn wire_highlights(editor: &Editor) -> WireHighlights {
     let Some(function) = active_trace_function(editor, map) else {
         return WireHighlights::default();
     };
-    let inferred = editor.session.graph.inferred_pins().ok();
+    let inferred = editor.session.graph().inferred_pins().ok();
     let mut flow_nodes = BTreeSet::new();
     let mut outgoing = BTreeMap::<Pin, Vec<(Pin, Pin)>>::new();
     let mut flow_pairs = std::collections::BTreeMap::<(NodeId, NodeId), Vec<(Pin, Pin)>>::new();
-    for link in &editor.session.graph.links {
+    for link in &editor.session.graph().links {
         let is_flow = {
             inferred
                 .as_ref()
                 .and_then(|pins| pins.signal(link.from, true))
                 .or_else(|| {
-                    editor.session
-                        .graph
+                    editor.session.graph()
                         .nodes
                         .get(&link.from.node)
                         .and_then(|node| node.pin(link.from.slot, true))
@@ -5147,8 +5141,7 @@ pub(super) fn wire_highlights(editor: &Editor) -> WireHighlights {
         let key = (event.task_id, event.call_id);
         match &event.kind {
             TraceEventKind::Branch { arm } => {
-                let Some(slot) = editor.session
-                    .graph
+                let Some(slot) = editor.session.graph()
                     .nodes
                     .get(&node)
                     .and_then(|n| branch_output(n.kind, arm))
@@ -5243,9 +5236,9 @@ mod tests {
         history.remember_pin_preview(&stop);
         stop.watches[0].children = None;
         history.remember_pin_preview(&stop);
-        let captured = history.pin_value(blueprint_infrastructure::services().runner, &stop, "state").unwrap();
+        let Some(captured) = history.pin_value(blueprint_infrastructure::services().runner, &stop, "state") else { panic!("Missing captured watch data") };
         assert!(captured.variables_reference.is_none());
-        let fields = captured.children.unwrap();
+        let Some(fields) = captured.children else { panic!("Missing captured watch data") };
         assert_eq!(fields[0].value, "42");
         assert!(fields[0].variables_reference.is_none());
         assert_eq!(history.pin_previews.len(), 1);
@@ -5465,7 +5458,7 @@ mod tests {
                                     editor
                                         .session.execution_preferences.breakpoints
                                         .toggle(&path, line, &source)
-                                        .unwrap()
+                                        .is_ok_and(|enabled| enabled)
                                 );
                             }
                             let first = editor.session.execution_preferences.breakpoints.all()[0].id;
@@ -5713,7 +5706,7 @@ mod tests {
                 handle.update(cx, |editor, _, cx| -> anyhow::Result<()> {
                     editor.select_recorded_thread(1, 2);
                     let entry = &editor.session.debug_stop_history[0];
-                    anyhow::ensure!(editor.recorded_values(entry).unwrap().locals[0].value == "other thread");
+                    anyhow::ensure!(editor.recorded_values(entry).ok_or_else(|| anyhow::anyhow!("Missing recorded state"))?.locals[0].value == "other thread");
                     editor.recorded_frame_selection = Some((1, 2, 2));
                     anyhow::ensure!(editor.recorded_values(entry).is_none() && editor.recorded_stack(entry).thread_id == 2);
                     editor.select_recorded_thread(1, 1);
@@ -5724,7 +5717,7 @@ mod tests {
                     let build = BuildId::fresh();
                     for (sequence, id, amount) in [(1, 7, 10), (2, 8, 100), (3, 7, 30)] {
                         let mut item = event(sequence, 1, TraceEventKind::DebugObjectSnapshot);
-                        item.build_id = build.clone();
+                        item.build_id = build;
                         item.sequence = sequence;
                         item.debug_object_id = Some(id);
                         item.debug_object_name = Some("Worker".into());
@@ -5743,7 +5736,7 @@ mod tests {
                             editor.select_debug_object(Some(id));
                             anyhow::ensure!(editor.trace_selection_sequence.is_none());
                         }
-                        let (entry, state) = editor.selected_instance_state().unwrap();
+                        let (entry, state) = editor.selected_instance_state().ok_or_else(|| anyhow::anyhow!("Missing recorded state"))?;
                         anyhow::ensure!(entry.debug_object_id == Some(id));
                         anyhow::ensure!(state.children[0].value.display == expected);
                     }
@@ -6176,10 +6169,9 @@ mod tests {
         );
         let (exit, duration) = super::node_timings(events.iter())[&selected.sequence];
         assert_eq!(duration, None);
-        let later = events
+        let Some(later) = events
             .iter()
-            .find(|event| event.sequence == exit)
-            .expect("paired exit");
+            .find(|event| event.sequence == exit) else { panic!("Missing paired exit") };
         assert_eq!(
             trace_watch_snapshot(&events, later),
             vec![("amount".into(), "20".into(), false, None)]

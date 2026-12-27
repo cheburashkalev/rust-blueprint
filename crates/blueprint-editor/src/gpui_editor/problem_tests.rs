@@ -71,9 +71,8 @@ fn bp104_from_call_to_diagnostic_apply_recheck_undo_and_back() -> Result<()> {
                     }
                     Ok(())
                 };
-                e.install_document(Document::open(&main)?, Some(0))?;
-                let call = *e.session
-                    .graph
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
+                let call = *e.session.graph()
                     .nodes
                     .iter()
                     .find(|(_, n)| n.display_name().contains("send"))
@@ -126,10 +125,10 @@ fn bp104_from_call_to_diagnostic_apply_recheck_undo_and_back() -> Result<()> {
                 assert!(!out);
                 assert_eq!(Some(pin.node), e.selected);
                 assert!(
-                    e.session.graph
+                    e.session.graph()
                         .links
                         .iter()
-                        .any(|l| l.to == pin && e.session.graph.check_link(*l).is_err())
+                        .any(|l| l.to == pin && e.session.graph().check_link(*l).is_err())
                 );
                 let outside = temp.path().join("outside.rs");
                 fs::write(&outside, "let x = true;\n")?;

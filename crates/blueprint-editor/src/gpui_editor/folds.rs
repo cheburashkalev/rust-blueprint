@@ -215,14 +215,14 @@ impl View {
 
 impl Editor {
     pub(super) fn frame_visible_in_scope(&self, index: usize) -> bool {
-        if self.session.graph.folds.is_empty() {
+        if self.session.graph().folds.is_empty() {
             return true;
         }
-        let (ids, _) = super::enclosed(&self.session.graph, index);
+        let (ids, _) = super::enclosed(self.session.graph(), index);
         if ids.is_empty() {
             return self.canvas_state.scope.is_none();
         }
-        self.session.graph
+        self.session.graph()
             .folds
             .iter()
             .filter(|f| ids.is_subset(&f.members))
@@ -231,11 +231,10 @@ impl Editor {
             == self.canvas_state.scope
     }
     pub(in crate::gpui_editor) fn fold_path(&self) -> Vec<(u64, String)> {
-        let Some(open) = scope_fold(&self.session.graph, self.canvas_state.scope) else {
+        let Some(open) = scope_fold(self.session.graph(), self.canvas_state.scope) else {
             return vec![];
         };
-        let mut levels = self.session
-            .graph
+        let mut levels = self.session.graph()
             .folds
             .iter()
             .filter(|f| open.members.is_subset(&f.members))
@@ -247,12 +246,12 @@ impl Editor {
             .collect()
     }
     pub(in crate::gpui_editor) fn selected_fold(&self) -> Option<u64> {
-        if self.session.graph.folds.is_empty() {
+        if self.session.graph().folds.is_empty() {
             return None;
         }
         let mut ids = self.canvas_state.selection.clone();
         ids.extend(self.selected);
-        self.session.graph
+        self.session.graph()
             .folds
             .iter()
             .find(|f| f.members == ids && Some(f.key) != self.canvas_state.scope)
@@ -266,20 +265,19 @@ impl Editor {
         members.extend(self.selected);
         ensure!(members.len() >= 2, "Select at least two nodes");
         ensure!(
-            members.iter().all(|id| self.session
-                .graph
+            members.iter().all(|id| self.session.graph()
                 .nodes
                 .get(id)
                 .is_some_and(|n| !n.kind.is_signature_node())),
             "Keep function entry and return outside the selection"
         );
-        if let Some(open) = scope_fold(&self.session.graph, self.canvas_state.scope) {
+        if let Some(open) = scope_fold(self.session.graph(), self.canvas_state.scope) {
             ensure!(
                 members.is_subset(&open.members) && members != open.members,
                 "Select part of the current graph"
             );
         }
-        for f in &self.session.graph.folds {
+        for f in &self.session.graph().folds {
             ensure!(
                 f.members.is_disjoint(&members)
                     || (members != f.members
@@ -288,9 +286,9 @@ impl Editor {
             );
         }
         let key = (1..)
-            .find(|key| self.session.graph.folds.iter().all(|f| f.key != *key))
+            .find(|key| self.session.graph().folds.iter().all(|f| f.key != *key))
             .context("No group identifier")?;
-        self.session.graph.folds.push(Fold {
+        self.session.add_fold(Fold {
             key,
             title: format!("Graph {key}"),
             members: members.clone(),
@@ -303,7 +301,7 @@ impl Editor {
         Ok(())
     }
     pub(in crate::gpui_editor) fn enter_fold(&mut self, key: Option<u64>) {
-        if key.is_some() && scope_fold(&self.session.graph, key).is_none() {
+        if key.is_some() && scope_fold(self.session.graph(), key).is_none() {
             return;
         }
         self.cancel_canvas_gesture();
@@ -313,7 +311,7 @@ impl Editor {
         self.clear_route_point();
         self.canvas_state.scope = key;
         self.canvas_state.hovered_pin = None;
-        self.status = scope_fold(&self.session.graph, key).map_or_else(
+        self.status = scope_fold(self.session.graph(), key).map_or_else(
             || "Graph".into(),
             |f| format!("{} · {} nodes", f.title, f.members.len()),
         );
@@ -325,16 +323,14 @@ impl Editor {
         if let Some(doc) = &self.session.document {
             doc.ensure_writable()?
         }
-        let index = self.session
-            .graph
+        let index = self.session.graph()
             .folds
             .iter()
             .position(|f| f.key == key)
             .context("Group removed")?;
-        let group = self.session.graph.folds.remove(index);
+        let group = self.session.expand_fold(index)?;
         if self.canvas_state.scope == Some(key) {
-            self.canvas_state.scope = self.session
-                .graph
+            self.canvas_state.scope = self.session.graph()
                 .folds
                 .iter()
                 .filter(|f| group.members.is_subset(&f.members))
@@ -349,35 +345,16 @@ impl Editor {
         Ok(())
     }
     pub(in crate::gpui_editor) fn maintain_folds(&mut self) {
-        if let Some(open) = scope_fold(&self.session.graph, self.canvas_state.scope) {
-            let members = open.members.clone();
-            for fold in &mut self.session.graph.folds {
-                if members.is_subset(&fold.members) {
-                    fold.members.extend(
-                        self.session.graph
-                            .nodes
-                            .keys()
-                            .filter(|id| !self.session.previous.nodes.contains_key(id))
-                            .copied(),
-                    );
-                }
-            }
-        }
-        let mut seen = BTreeSet::new();
-        self.session.graph.folds.retain_mut(|fold| {
-            fold.members.retain(|id| self.session.graph.nodes.contains_key(id));
-            !fold.members.is_empty() && seen.insert(fold.members.clone())
-        });
+        self.session.maintain_folds(self.canvas_state.scope);
         self.validate_scope();
     }
     pub(in crate::gpui_editor) fn validate_scope(&mut self) {
-        if scope_fold(&self.session.graph, self.canvas_state.scope).is_none() {
+        if scope_fold(self.session.graph(), self.canvas_state.scope).is_none() {
             self.canvas_state.scope = None;
         }
     }
     pub(in crate::gpui_editor) fn reveal_fold_member(&mut self, id: NodeId) {
-        let scope = self.session
-            .graph
+        let scope = self.session.graph()
             .folds
             .iter()
             .filter(|f| f.members.contains(&id))
@@ -389,12 +366,12 @@ impl Editor {
         }
     }
     pub(in crate::gpui_editor) fn folded_fit(&self) -> Option<([f32; 2], f32)> {
-        if self.session.graph.folds.is_empty() {
+        if self.session.graph().folds.is_empty() {
             return None;
         }
-        let view = View::new(&self.session.graph, self.canvas_state.scope);
+        let view = View::new(self.session.graph(), self.canvas_state.scope);
         layout::fit_boxes(
-            self.session.graph
+            self.session.graph()
                 .nodes
                 .iter()
                 .filter(|(id, _)| view.visible(**id))
@@ -409,6 +386,7 @@ impl Editor {
         mut surface: T,
         view: &View,
         pins_view: &super::super::pin_display::PinViews<'_>,
+        focus: WireFocus,
         cx: &mut Context<Self>,
     ) -> T {
         let z = self.zoom;
@@ -416,6 +394,11 @@ impl Editor {
             let key = card.key;
             let tunnel = card.tunnel;
             let selected = !tunnel && self.selected_fold() == Some(key);
+            let endpoint = card.ports.iter().enumerate().any(|(side, ports)| {
+                let output = (side == 1) != tunnel;
+                ports.iter().any(|pin| focus.endpoint(*pin, output))
+            });
+            let opacity = focus.opacity(endpoint);
             let mut body = div()
                 .id((
                     if tunnel {
@@ -460,7 +443,7 @@ impl Editor {
                     let title = port.compact();
                     let hint = port.tooltip();
                     let pin = *pin;
-                    let connected = port.mutable_borrow.is_some() && self.session.graph.links.iter().any(|wire| {
+                    let connected = port.mutable_borrow.is_some() && self.session.graph().links.iter().any(|wire| {
                         if real_output { wire.from == pin } else { wire.to == pin }
                     });
                     let icon = div()
@@ -557,7 +540,7 @@ impl Editor {
                     });
                 }
             }
-            if !tunnel && let Some(fold) = scope_fold(&self.session.graph, Some(key)) {
+            if !tunnel && let Some(fold) = scope_fold(self.session.graph(), Some(key)) {
                 body = body
                     .cursor(CursorStyle::PointingHand)
                     .child(
@@ -578,7 +561,7 @@ impl Editor {
                             w.focus(&e.focus, cx);
                             if event.click_count == 2 {
                                 e.enter_fold(Some(key));
-                            } else if let Some(f) = scope_fold(&e.session.graph, Some(key)) {
+                            } else if let Some(f) = scope_fold(e.session.graph(), Some(key)) {
                                 let members = f.members.clone();
                                 e.clear_comments();
                                 if event.modifiers.control {
@@ -601,7 +584,13 @@ impl Editor {
                         }),
                     );
             }
-            surface = surface.child(body);
+            if opacity < 1. {
+                surface = surface.child(dimmed_card_backing(
+                    [card.pos[0] * z + self.pan[0], card.pos[1] * z + self.pan[1]],
+                    [WIDTH * z, card.size[1] * z], 7. * z,
+                ));
+            }
+            surface = surface.child(body.opacity(opacity));
         }
         surface
     }

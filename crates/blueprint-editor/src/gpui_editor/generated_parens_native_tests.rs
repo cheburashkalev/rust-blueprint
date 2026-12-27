@@ -43,16 +43,16 @@ fn native_snake_check_and_run_after_generated_parens_cleanup() -> Result<()> {
                     let project = crate::project::CargoProject::open_blueprint(&manifest)?;
                     e.session.target = project.preferred_target(&manifest);
                     e.session.project = Some(project);
-                    let doc = Document::open(&path)?;
+                    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let function = doc.functions.items.iter().position(|f| f.name == "main")
                         .context("main function")?;
                     let original = doc.source.clone();
                     e.install_document(doc, Some(function))?;
                     assert_eq!(e.session.function, function);
                     if mode == "after" {
-                        let statements_before = e.session.graph.clone();
+                        let statements_before = e.session.graph().clone();
                         e.save()?;
-                        let updated = Document::open(&path)?;
+                        let updated = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                         ensure!(updated.source != original, "Save did not regenerate parentheses");
                         let old = crate::project::reverse::Functions::parse(&original)?;
                         let old_range = old.items[function].item_range.clone();

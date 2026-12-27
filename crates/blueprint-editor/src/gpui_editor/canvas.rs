@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::Editor;
 #[path = "alignment.rs"]
 mod alignment;
@@ -37,6 +38,18 @@ mod wire_curve;
 mod wire_insert;
 #[path = "wire_routes.rs"]
 mod wire_routes;
+#[cfg(all(test, windows))]
+#[path = "canvas_layer_tests.rs"]
+mod layer_tests;
+#[cfg(all(test, windows))]
+#[path = "wire_focus_tests.rs"]
+mod wire_focus_tests;
+#[cfg(all(test, windows))]
+#[path = "set_accent_tests.rs"]
+mod set_accent_tests;
+#[cfg(test)]
+#[path = "overview_tests.rs"]
+mod overview_tests;
 use crate::graph::{Kind, Link, Node, NodeId, Pin, Signal};
 pub(super) use drag::{Symbol, symbol_row};
 use gpui::{
@@ -113,15 +126,6 @@ fn exec_pin_mark(tint: u32, zoom: f32, connected: bool) -> gpui::AnyElement {
         .into_any_element()
 }
 
-fn node_face(colors: style::FaceColors, header: f32, height: f32) -> gpui::Background {
-    let fade = (header / height).min(1.);
-    gpui::linear_gradient(
-        180.,
-        gpui::linear_color_stop(rgb(colors.top), 0.),
-        gpui::linear_color_stop(rgb(colors.body), fade),
-    )
-}
-
 fn pin_tints(
     signal: Signal,
     aggregate: bool,
@@ -136,20 +140,33 @@ fn variable_tooltip(name: &str, view: &super::pin_display::PinView<'_>) -> Strin
     format!("{name}: {ty}")
 }
 
-const VARIABLE_FACE: u32 = 0x191c20;
-
-fn variable_background(tint: u32, sheen_extent: f32) -> gpui::Background {
-    // A soft type-colored top sheen, fading into the dark card.
+fn variable_tint(neutral: u32, tint: u32, eighths: u32) -> u32 {
     let channel = |shift: u32| {
-        let neutral = (0x51565e_u32 >> shift) & 0xff;
+        let neutral = (neutral >> shift) & 0xff;
         let accent = (tint >> shift) & 0xff;
-        (neutral * 3 + accent * 2) / 5
+        (neutral * (8 - eighths) + accent * eighths) / 8
     };
-    let top = (channel(16) << 16) | (channel(8) << 8) | channel(0);
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+fn variable_set_header(tone: Option<super::pin_palette::Tone>) -> gpui::Background {
+    let Some(tone) = tone else {
+        return gpui::solid_background(rgb(theme::HOVER));
+    };
+    gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(rgb(variable_tint(theme::HOVER, tone.rgb, 2)), 0.),
+        gpui::linear_color_stop(rgb(variable_tint(style::BODY, tone.rgb, 1)), 1.),
+    )
+}
+
+fn variable_background(tint: u32) -> gpui::Background {
+    // Only a quiet upper-edge cue; the graph's type color still belongs to its ports.
+    let top = variable_tint(0x414245, tint, 1);
     gpui::linear_gradient(
         180.,
         gpui::linear_color_stop(rgb(top), 0.),
-        gpui::linear_color_stop(rgb(VARIABLE_FACE), 0.67 * sheen_extent),
+        gpui::linear_color_stop(rgb(style::BODY), 0.20),
     )
 }
 
@@ -170,7 +187,7 @@ fn watch_marker(zoom: f32) -> impl IntoElement {
         .left(px((style::PIN_BOX - 12.) * zoom * 0.5))
         .w(px(12. * zoom))
         .h(px(8. * zoom))
-        .child(debug_symbol(EYE, 0xffd166, true))
+        .child(debug_symbol(EYE, theme::WARNING, true))
         .child(
             div()
                 .absolute()
@@ -256,6 +273,7 @@ pub(super) struct CanvasState {
     origin: Rc<Cell<Point<Pixels>>>,
     extent: Rc<Cell<[f32; 2]>>,
     right_press: Option<RightPress>,
+    overview_press: Option<OverviewPress>,
     drag: Option<CanvasDrag>,
     connecting: Option<Pin>,
     connecting_input: Option<Pin>,
@@ -349,6 +367,41 @@ struct WireSegment {
     origin: Option<(Link, usize)>,
     flow: FlowSegment,
     emphasized: bool,
+}
+
+/// One actual link (not one of its painted segments). No view state is persisted.
+#[derive(Clone, Copy, Default)]
+struct WireFocus(Option<Link>);
+
+impl WireFocus {
+    const DIM: f32 = 0.38;
+
+    fn opacity(self, keep: bool) -> f32 {
+        if self.0.is_some() && !keep { Self::DIM } else { 1. }
+    }
+    fn link(self, link: Option<Link>) -> bool {
+        self.0.is_some() && self.0 == link
+    }
+    fn node(self, node: NodeId) -> f32 {
+        self.opacity(self.0.is_some_and(|link| link.from.node == node || link.to.node == node))
+    }
+    fn endpoint(self, pin: Pin, output: bool) -> bool {
+        self.0.is_some_and(|link| if output { link.from == pin } else { link.to == pin })
+    }
+}
+
+/// GPUI opacity fades each primitive and can make a card face translucent.
+/// Preserve wire occlusion with a paint-only backing at the same rounded bounds.
+fn dimmed_card_backing(position: [f32; 2], size: [f32; 2], radius: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let mut face = gpui::fill(bounds, rgb(theme::BG));
+            face.corner_radii = px(radius).into();
+            window.paint_quad(face);
+        },
+    ).absolute().left(px(position[0])).top(px(position[1]))
+        .w(px(size[0])).h(px(size[1]))
 }
 
 #[derive(Clone, Copy)]
@@ -583,6 +636,7 @@ fn wire_geometry(graph: &crate::graph::Graph, hover: Option<(bool, Pin)>) -> Wir
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep the view builder inputs explicit at the call site")]
 fn projected_wires(
     graph: &crate::graph::Graph,
     hover: Option<(bool, Pin)>,
@@ -667,9 +721,9 @@ fn drawn_grid_pitch(zoom: f32) -> f32 {
     pitch
 }
 
-fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &mut gpui::Window) {
+fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, opacity: f32, window: &mut gpui::Window) {
     let pitch = drawn_grid_pitch(zoom);
-    for (step, tint) in [(pitch, 0x292a2c), (pitch * 8., 0x36383b)] {
+    for (step, tint) in [(pitch, 0x222225), (pitch * 8., theme::BORDER)] {
         let mut path = PathBuilder::stroke(px(1.));
         let mut x = pan[0].rem_euclid(step);
         while x < f32::from(bounds.size.width) {
@@ -686,12 +740,310 @@ fn grid(bounds: gpui::Bounds<Pixels>, pan: [f32; 2], zoom: f32, window: &mut gpu
             y += step;
         }
         if let Ok(lines) = path.build() {
-            window.paint_path(lines, rgb(tint));
+            window.paint_path(lines, rgb(tint).opacity(opacity));
         }
     }
 }
 
+const OVERVIEW_W: f32 = 252.;
+const OVERVIEW_H: f32 = 126.;
+const OVERVIEW_RIGHT: f32 = 16.;
+const OVERVIEW_BOTTOM: f32 = 62.;
+const OVERVIEW_PAD: f32 = 12.;
+const OVERVIEW_TITLE: f32 = 32.;
+
+#[derive(Clone, Copy)]
+struct OverviewProjection {
+    world: [f32; 2],
+    offset: [f32; 2],
+    scale: f32,
+}
+
+impl OverviewProjection {
+    fn new(nodes: &[(NodeId, [f32; 2], [f32; 2])], inner: [f32; 2]) -> Option<Self> {
+        let mut iter = nodes.iter();
+        let &(_, mut lo, first_size) = iter.next()?;
+        let mut hi = [lo[0] + first_size[0], lo[1] + first_size[1]];
+        for &(_, pos, size) in iter {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(pos[axis]);
+                hi[axis] = hi[axis].max(pos[axis] + size[axis]);
+            }
+        }
+        let span = [hi[0] - lo[0], hi[1] - lo[1]];
+        let scale = ((inner[0] - 12.) / span[0].max(1.))
+            .min((inner[1] - 12.) / span[1].max(1.))
+            .min(0.65);
+        Some(Self {
+            world: lo,
+            offset: [(inner[0] - span[0] * scale) * 0.5, (inner[1] - span[1] * scale) * 0.5],
+            scale,
+        })
+    }
+
+    fn map(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [
+            self.offset[0] + (x - self.world[0]) * self.scale,
+            self.offset[1] + (y - self.world[1]) * self.scale,
+        ]
+    }
+
+    fn unmap(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [
+            self.world[0] + (x - self.offset[0]) / self.scale,
+            self.world[1] + (y - self.offset[1]) / self.scale,
+        ]
+    }
+}
+
+#[test]
+fn overview_maps_negative_graph_coordinates_and_keeps_aspect() {
+    let nodes = [
+        (NodeId(0), [-200., 20.], [60., 20.]),
+        (NodeId(1), [160., 200.], [40., 30.]),
+    ];
+    let p = OverviewProjection::new(&nodes, [220., 82.]).unwrap();
+    for target in [[-200., 20.], [160., 200.], [0., 0.]] {
+        let world = p.unmap(p.map(target));
+        assert!((world[0] - target[0]).abs() < 0.001);
+        assert!((world[1] - target[1]).abs() < 0.001);
+    }
+    assert_eq!(OverviewProjection::new(&[], [220., 82.]).map(|p| p.scale), None);
+}
+
+#[derive(Clone, Copy)]
+struct OverviewPress {
+    projection: OverviewProjection,
+    map: gpui::Bounds<Pixels>,
+    origin: Point<Pixels>,
+    down: Point<Pixels>,
+    viewport: [f32; 2],
+    zoom: f32,
+    pan: [f32; 2],
+    grab_offset: Option<[f32; 2]>,
+    moved: bool,
+}
+
+fn overview_pointer(map: gpui::Bounds<Pixels>, pointer: Point<Pixels>) -> [f32; 2] {
+    let point = pointer - map.origin;
+    [
+        f32::from(point.x.clamp(px(0.), map.size.width)),
+        f32::from(point.y.clamp(px(0.), map.size.height)),
+    ]
+}
+
+impl OverviewPress {
+    fn target(&mut self, pointer: Point<Pixels>, released: bool) -> Option<[f32; 2]> {
+        self.moved |= (pointer - self.down).magnitude() > 4.;
+        if !self.moved && !released {
+            return None;
+        }
+        let [x, y] = overview_pointer(self.map, pointer);
+        let [dx, dy] = if self.moved { self.grab_offset.unwrap_or_default() } else { [0.; 2] };
+        Some(self.projection.unmap([x + dx, y + dy]))
+    }
+}
+
+// GPUI already owns the native mouse capture on Windows. Listen before canvas
+// and dock widgets so leaving the Overview never turns this into their drag.
+fn listen_to_overview(window: &mut gpui::Window, editor: &gpui::WeakEntity<Editor>) {
+    let moving = editor.clone();
+    window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, w, app| {
+        if phase.capture()
+            && moving.update(app, |e, cx| {
+                if e.canvas_state.overview_press.is_none() {
+                    return false;
+                }
+                if ev.pressed_button == Some(MouseButton::Left) && e.focus.is_focused(w) {
+                    e.move_overview(ev.position, false);
+                } else {
+                    e.finish_overview(false);
+                }
+                cx.notify();
+                true
+            }).unwrap_or(false)
+        {
+            app.stop_propagation();
+        }
+    });
+    let release = editor.clone();
+    window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, w, app| {
+        if phase.capture()
+            && release.update(app, |e, cx| {
+                if e.canvas_state.overview_press.is_none() {
+                    return false;
+                }
+                if ev.button == MouseButton::Left {
+                    if e.focus.is_focused(w) {
+                        e.move_overview(ev.position, true);
+                    }
+                    e.finish_overview(false);
+                    cx.notify();
+                }
+                true
+            }).unwrap_or(false)
+        {
+            app.stop_propagation();
+        }
+    });
+    let other_button = editor.clone();
+    window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, _, app| {
+        if phase.capture() && other_button.read_with(app, |e, _| e.canvas_state.overview_press.is_some()).unwrap_or(false) {
+            if ev.button == MouseButton::Left {
+                // A new primary down after a lost capture is a new gesture.
+                let _ = other_button.update(app, |e, cx| {
+                    e.finish_overview(false);
+                    cx.notify();
+                });
+            } else {
+                app.stop_propagation();
+            }
+        }
+    });
+    let scroll = editor.clone();
+    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, app| {
+        if phase.capture() && scroll.read_with(app, |e, _| e.canvas_state.overview_press.is_some()).unwrap_or(false) {
+            app.stop_propagation();
+        }
+    });
+}
+
 impl Editor {
+    fn move_overview(&mut self, pointer: Point<Pixels>, released: bool) {
+        let viewport = self.canvas_state.extent.get();
+        let Some(press) = self.canvas_state.overview_press.as_mut() else { return };
+        if press.viewport != viewport || press.origin != self.canvas_state.origin.get() || press.zoom != self.zoom {
+            // A layout or zoom change invalidates the pointer-to-map transform.
+            self.canvas_state.overview_press = None;
+            return;
+        }
+        if let Some(world) = press.target(pointer, released) {
+            self.pan = [
+                viewport[0] * 0.5 - world[0] * self.zoom,
+                viewport[1] * 0.5 - world[1] * self.zoom,
+            ];
+        }
+    }
+
+    pub(super) fn finish_overview(&mut self, restore_camera: bool) -> bool {
+        let Some(press) = self.canvas_state.overview_press.take() else { return false };
+        if restore_camera && self.zoom == press.zoom {
+            self.pan = press.pan;
+        }
+        true
+    }
+
+    fn clear_overview_hover(&mut self) -> bool {
+        let had_pin = self.canvas_state.hovered_pin.take().is_some();
+        let had_wire = self.canvas_state.hovered_wire.take().is_some();
+        if had_pin {
+            self.update_debug_hover_watch(None);
+        }
+        had_pin || had_wire
+    }
+
+    fn overview(&self, view: &folds::View, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let viewport = self.canvas_state.extent.get();
+        if viewport[0] < 640. || viewport[1] < 420. {
+            return None;
+        }
+        let inner = [
+            OVERVIEW_W - 2. * OVERVIEW_PAD,
+            OVERVIEW_H - OVERVIEW_TITLE - OVERVIEW_PAD,
+        ];
+        let nodes: Vec<_> = self.session.graph().nodes.iter()
+            .filter(|(id, _)| view.visible(**id))
+            .map(|(&id, node)| (id, node.position, node_size(node)))
+            .collect();
+        let projection = OverviewProjection::new(&nodes, inner)?;
+        let pan = self.pan;
+        let zoom = self.zoom;
+        let selected = self.selected;
+        let visible_begin = projection.map([-pan[0] / zoom, -pan[1] / zoom]);
+        let visible_end = projection.map([(viewport[0] - pan[0]) / zoom, (viewport[1] - pan[1]) / zoom]);
+        let lo = [visible_begin[0].max(0.), visible_begin[1].max(0.)];
+        let hi = [visible_end[0].min(inner[0]), visible_end[1].min(inner[1])];
+        let map_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+        let capture_bounds = map_bounds.clone();
+        let map_scene = canvas(
+            move |bounds, _, _| capture_bounds.set(bounds),
+            move |bounds, _, window, _| {
+                #[cfg(all(test, windows))]
+                overview_tests::record(bounds, lo, hi, projection);
+                let rectangle = |[x, y]: [f32; 2], [w, h]: [f32; 2]| gpui::Bounds::new(
+                    bounds.origin + point(px(x), px(y)),
+                    gpui::size(px(w), px(h)),
+                );
+                if hi[0] > lo[0] && hi[1] > lo[1] {
+                    window.paint_quad(gpui::fill(
+                        rectangle(lo, [hi[0] - lo[0], hi[1] - lo[1]]),
+                        rgb(super::graphite::ACCENT_BG),
+                    ));
+                }
+                for &(id, pos, size) in &nodes {
+                    window.paint_quad(gpui::fill(
+                        rectangle(
+                            projection.map(pos),
+                            [(size[0] * projection.scale).max(2.), (size[1] * projection.scale).max(2.)],
+                        ),
+                        rgb(if selected == Some(id) { super::graphite::ACCENT } else { 0x666971 }),
+                    ));
+                }
+                if hi[0] > lo[0] && hi[1] > lo[1] {
+                    window.paint_quad(gpui::outline(
+                        rectangle(lo, [hi[0] - lo[0], hi[1] - lo[1]]),
+                        rgb(0x6688b2),
+                        gpui::BorderStyle::Solid,
+                    ));
+                }
+            },
+        ).size_full();
+        Some(div().absolute().id("graph-overview")
+            .right(px(OVERVIEW_RIGHT)).bottom(px(OVERVIEW_BOTTOM))
+            .w(px(OVERVIEW_W)).h(px(OVERVIEW_H))
+            .rounded_md().bg(rgb(super::graphite::DOCK)).border_1()
+            .border_color(rgb(super::graphite::BORDER))
+            .child(div().h(px(OVERVIEW_TITLE)).pl(px(OVERVIEW_PAD))
+                .flex().items_center().text_size(px(12.))
+                .text_color(rgb(super::graphite::QUIET)).child("Overview"))
+            .child(div().id("graph-overview-map")
+                .absolute().left(px(OVERVIEW_PAD)).top(px(OVERVIEW_TITLE))
+                .w(px(inner[0])).h(px(inner[1])).rounded_sm().overflow_hidden()
+                .bg(rgb(super::graphite::FIELD)).occlude()
+                .cursor(if self.canvas_state.overview_press.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+                .when(self.canvas_state.overview_press.is_none(), |d| d.tooltip(|_, cx| cx.new(|_| Hint("Click to center · Drag to pan".into())).into()))
+                .on_mouse_move(cx.listener(|this, _, _, cx| {
+                    if this.clear_overview_hover() {
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, w, cx| {
+                    let viewport = this.canvas_state.extent.get();
+                    let zoom = this.zoom;
+                    let map = map_bounds.get();
+                    let [x, y] = overview_pointer(map, event.position);
+                    let center = projection.map([
+                        (viewport[0] * 0.5 - this.pan[0]) / zoom,
+                        (viewport[1] * 0.5 - this.pan[1]) / zoom,
+                    ]);
+                    let inside = (lo[0]..=hi[0]).contains(&x) && (lo[1]..=hi[1]).contains(&y);
+                    this.canvas_state.overview_press = Some(OverviewPress {
+                        projection, map, origin: this.canvas_state.origin.get(), down: event.position,
+                        viewport, zoom, pan: this.pan, moved: false,
+                        grab_offset: inside.then_some([center[0] - x, center[1] - y]),
+                    });
+                    this.clear_overview_hover();
+                    w.focus(&this.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .child(map_scene)))
+    }
+
     pub(super) fn arrange_canvas(&mut self, mode: super::layout::ArrangeMode) {
         if !self.session.has_canvas() {
             return;
@@ -700,16 +1052,15 @@ impl Editor {
             self.status = "Open the group to arrange its nodes".into();
             return;
         }
-        let view = folds::View::new(&self.session.graph, self.canvas_state.scope);
-        let visible = self.session
-            .graph
+        let view = folds::View::new(self.session.graph(), self.canvas_state.scope);
+        let visible = self.session.graph()
             .nodes
             .keys()
             .copied()
             .filter(|&id| view.visible(id))
             .collect();
         let (selection, mode) = if let Some(frame) = self.selected_frame() {
-            let (members, _) = comments::enclosed(&self.session.graph, frame);
+            let (members, _) = comments::enclosed(self.session.graph(), frame);
             if members.len() < 2 {
                 return;
             }
@@ -720,18 +1071,21 @@ impl Editor {
                 mode,
             )
         };
+        let mut arranged = self.session.graph().clone();
         if super::layout::arrange_scoped(
-            &mut self.session.graph,
+            &mut arranged,
             &visible,
             &selection,
             mode,
             view.arrange_obstacles(),
         ) {
+            self.session.apply_layout(arranged);
             self.record_change("Arrange nodes", Vec::new());
         }
     }
 
     fn begin_right_press(&mut self, origin: Point<Pixels>, target: RightTarget) {
+        self.canvas_state.hovered_wire = None;
         if matches!(target, RightTarget::Point(_)) {
             self.canvas_state.point_menu = None;
         } else {
@@ -777,6 +1131,7 @@ impl Editor {
     }
 
     fn begin_drag(&mut self, anchor: Option<NodeId>, origin: Point<Pixels>) {
+        self.canvas_state.hovered_wire = None;
         self.canvas_state.insertion = None;
         let mut positions = std::collections::BTreeMap::new();
         if let Some(id) = anchor {
@@ -786,17 +1141,17 @@ impl Editor {
                 .iter()
                 .chain(std::iter::once(&id))
             {
-                if let Some(node) = self.session.graph.nodes.get(&key) {
+                if let Some(node) = self.session.graph().nodes.get(&key) {
                     positions.insert(key, node.position);
                 }
             }
         }
-        let folded_frames = if positions.len() > 1 && !self.session.graph.folds.is_empty() {
-            (0..self.session.graph.frames.len())
+        let folded_frames = if positions.len() > 1 && !self.session.graph().folds.is_empty() {
+            (0..self.session.graph().frames.len())
                 .filter(|&i| {
-                    let (ids, _) = enclosed(&self.session.graph, i);
+                    let (ids, _) = enclosed(self.session.graph(), i);
                     !ids.is_empty()
-                        && self.session.graph.folds.iter().any(|f| {
+                        && self.session.graph().folds.iter().any(|f| {
                             ids.is_subset(&f.members)
                                 && f.members.iter().all(|id| positions.contains_key(id))
                         })
@@ -900,6 +1255,7 @@ impl Editor {
     }
 
     pub(super) fn cancel_canvas_gesture(&mut self) {
+        self.finish_overview(true);
         self.canvas_state.literal = None;
         self.canvas_state.symbol_drop = None;
         self.canvas_state.navigation.open = false;
@@ -933,9 +1289,7 @@ impl Editor {
         }
         if let Some(plan) = &self.canvas_state.insertion {
             // Keep the underlying graph unchanged while the user chooses a pair.
-            if let Some(node) = self.session.graph.nodes.get_mut(&plan.id) {
-                node.position = drag.positions[&plan.id];
-            }
+            self.session.position_node(plan.id,drag.positions[&plan.id]);
             if let [pair] = plan.choices.as_slice() {
                 self.insert_choice(*pair);
             }
@@ -951,7 +1305,7 @@ impl Editor {
             return;
         }
         if let Some(index) = self.selected_frame() {
-            self.session.graph.frames.remove(index);
+            self.session.remove_comment(index);
             self.clear_comments();
             self.record_change("Delete comment", vec![]);
             return;
@@ -984,6 +1338,31 @@ impl Editor {
         })
     }
 
+    fn hover_focus_candidate(&self) -> Option<Link> {
+        let state = &self.canvas_state;
+        if state.hovered_pin.is_some()
+            || state.overview_press.is_some()
+            || state.drag.is_some()
+            || state.right_press.is_some()
+            || state.point_drag.is_some()
+            || state.comments.drag.is_some()
+            || state.comments.edit.is_some()
+            || state.marquee.is_some()
+            || state.connecting.is_some()
+            || state.connecting_input.is_some()
+            || state.moving_wire.is_some()
+            || state.context.is_some()
+            || state.point_menu.is_some()
+            || state.wire_menu.is_some()
+            || state.literal.is_some()
+            || self.panel.menu.is_some()
+            || self.form.is_some()
+        {
+            return None;
+        }
+        state.hovered_wire
+    }
+
     pub(super) fn canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let zoom = self.zoom;
         let pan = self.pan;
@@ -992,7 +1371,7 @@ impl Editor {
         let viewport = extent.get();
         let owner = self.selected_local();
         let related = self.related_nodes();
-        let view = folds::View::new(&self.session.graph, self.canvas_state.scope);
+        let view = folds::View::new(self.session.graph(), self.canvas_state.scope);
         let trace_highlights = super::trace_view::wire_highlights(self);
         let trace_active = self.trace_animating();
         let trace_pulse_color = if trace_active {
@@ -1025,13 +1404,14 @@ impl Editor {
             });
         let inferred = self.graph_pin_types();
         let pin_views = super::pin_display::PinViews::new(self, &inferred);
+        let candidate = self.hover_focus_candidate();
         let WireGeometry {
             mut wires,
             connected_pins,
         } = projected_wires(
-            &self.session.graph,
+            self.session.graph(),
             self.canvas_state.hovered_pin,
-            self.canvas_state.hovered_wire,
+            candidate,
             &view,
             Some(&trace_highlights.executed),
             Some(&trace_highlights.current),
@@ -1039,13 +1419,17 @@ impl Editor {
             &inferred,
             |pin| pin_views.get(pin, true)?.tone.map(|tone| tone.rgb),
         );
+        // A removed link or a scope change must not leave the entire graph dim.
+        let focus = WireFocus(candidate.filter(|link| wires.iter().any(|wire| {
+            wire.origin.is_some_and(|(origin, _)| origin == *link)
+        })));
         if let Some(plan) = &self.canvas_state.insertion
             && self.canvas_state.drag.is_some()
-            && let Some(node) = self.session.graph.nodes.get(&plan.id)
-            && let Some(from) = self.session.graph.nodes.get(&plan.wire.from.node)
-            && let Some(to) = self.session.graph.nodes.get(&plan.wire.to.node)
+            && let Some(node) = self.session.graph().nodes.get(&plan.id)
+            && let Some(from) = self.session.graph().nodes.get(&plan.wire.from.node)
+            && let Some(to) = self.session.graph().nodes.get(&plan.wire.to.node)
         {
-            let points = self.session.graph.route_points(plan.wire);
+            let points = self.session.graph().route_points(plan.wire);
             let left = points
                 .get(plan.segment.wrapping_sub(1))
                 .copied()
@@ -1082,7 +1466,7 @@ impl Editor {
             .map(|(output, pin)| self.wire_preview(pin, output));
         let endpoint = |output, pin: Pin| {
             view.port_point(output, pin).or_else(|| {
-                let node = self.session.graph.nodes.get(&pin.node)?;
+                let node = self.session.graph().nodes.get(&pin.node)?;
                 Some(pin_offset(node, pin.slot, output))
             })
         };
@@ -1097,7 +1481,7 @@ impl Editor {
             // snapping uses the real source color so release doesn't jump.
             let (source_out, source) = snap.filter(|(out, _)| *out).unwrap_or((output, pin));
             if let Some(stroke) = wire_stroke(
-                &self.session.graph,
+                self.session.graph(),
                 &inferred,
                 source,
                 source_out,
@@ -1116,6 +1500,7 @@ impl Editor {
                 .is_some_and(|press| press.moved)
             || self.canvas_state.marquee.is_some();
         let cursor = self.canvas_state.cursor.clone();
+        let overview_owner = cx.weak_entity();
         let gesture_style = self.canvas_state.comments.drag.as_ref()
             .and_then(comments::Move::cursor)
             .or_else(|| manipulating.then_some(CursorStyle::Crosshair));
@@ -1140,7 +1525,7 @@ impl Editor {
             .flex_1()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(0x171717))
+            .bg(rgb(super::graphite::BG))
             .when(wiring, |d| d.cursor(CursorStyle::Crosshair))
             .on_drop(cx.listener(|this, symbol: &Symbol, window, cx| {
                 let position = this.canvas_position(window.mouse_position());
@@ -1154,6 +1539,7 @@ impl Editor {
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.canvas_state.focused_watch = None;
+                    this.canvas_state.hovered_wire = None;
                     this.clear_route_point();
                     this.canvas_state.context = None;
                     this.canvas_state.wire_menu = None;
@@ -1291,9 +1677,9 @@ impl Editor {
                 let can_hover = event.pressed_button.is_none()
                     || this.canvas_state.connecting.is_some()
                     || this.canvas_state.connecting_input.is_some();
-                let hit_view = can_hover.then(|| folds::View::new(&this.session.graph, this.canvas_state.scope));
+                let hit_view = can_hover.then(|| folds::View::new(this.session.graph(), this.canvas_state.scope));
                 let hovered = if let Some(view) = &hit_view {
-                    this.session.graph
+                    this.session.graph()
                         .nodes
                         .iter()
                         .rev()
@@ -1306,8 +1692,8 @@ impl Editor {
                                             return false;
                                         }
                                         let pin = Pin { node: id, slot };
-                                        let wired = this.session.graph.links.iter().any(|link| link.to == pin);
-                                        if !this.session.graph.break_targets(id).is_some_and(|targets| {
+                                        let wired = this.session.graph().links.iter().any(|link| link.to == pin);
+                                        if !this.session.graph().break_targets(id).is_some_and(|targets| {
                                             break_display::Display::new(node, &targets, wired).shows_pin(output, slot)
                                         }) {
                                             return false;
@@ -1320,7 +1706,7 @@ impl Editor {
                                     let wiring = this.canvas_state.connecting.is_some()
                                         || this.canvas_state.connecting_input.is_some()
                                         || this.canvas_state.moving_wire.is_some();
-                                    let connected = this.session.graph.links.iter().any(|link| link.to == pin);
+                                    let connected = this.session.graph().links.iter().any(|link| link.to == pin);
                                     !style::inline_field_visible(this.zoom, output, connected, wiring)
                                         || this.literal_kind(pin).is_none()
                                 })
@@ -1338,6 +1724,7 @@ impl Editor {
                 let hovered_wire = if hovered.is_none() && event.pressed_button.is_none()
                     && this.canvas_state.connecting.is_none()
                     && this.canvas_state.connecting_input.is_none()
+                    && this.canvas_state.moving_wire.is_none()
                     && let Some(view) = &hit_view
                 {
                     this.hovered_wire_at(world, view)
@@ -1352,9 +1739,9 @@ impl Editor {
                     if let Some(m) = &mut this.canvas_state.marquee {
                         m.end = world;
                         this.canvas_state.selection.clone_from(&m.base);
-                        let view = folds::View::new(&this.session.graph, this.canvas_state.scope);
+                        let view = folds::View::new(this.session.graph(), this.canvas_state.scope);
                         for key in view.marquee(m.start, world) {
-                            if let Some(f) = this.session.graph.folds.iter().find(|f| f.key == key) {
+                            if let Some(f) = this.session.graph().folds.iter().find(|f| f.key == key) {
                                 for id in &f.members {
                                     if m.toggle && m.base.contains(id) {
                                         this.canvas_state.selection.remove(id);
@@ -1364,7 +1751,7 @@ impl Editor {
                                 }
                             }
                         }
-                        for (&id, node) in &this.session.graph.nodes {
+                        for (&id, node) in &this.session.graph().nodes {
                             if !view.visible(id) {
                                 continue;
                             }
@@ -1471,6 +1858,7 @@ impl Editor {
                     cx.stop_propagation();
                     return;
                 }
+                this.canvas_state.hovered_wire = None;
                 let delta = event.delta.pixel_delta(px(24.));
                 if this.has_inline_literal(cx) {
                     this.finish_literal(cx);
@@ -1497,7 +1885,25 @@ impl Editor {
                     },
                     move |bounds, _, window, _| {
                         cursor.paint(gesture_style, window);
-                        grid(bounds, pan, zoom, window);
+                        grid(bounds, pan, zoom, focus.opacity(false), window);
+                        listen_to_overview(window, &overview_owner);
+                        #[cfg(all(test, windows))]
+                        wire_focus_tests::record(wire_focus_tests::Paint::Grid(focus.opacity(false)));
+                        #[cfg(all(test, windows))]
+                        layer_tests::record(layer_tests::Paint::Grid);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        // Keep both the comment fill and its border behind the graph links.
+        // A paint-only Canvas adds no hitbox; comment and reroute gestures stay
+        // in their existing order, and cards/pins still paint over the links.
+        surface = self.comment_layer(surface, focus.opacity(false), cx);
+        surface = surface.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
                         let viewport = [
                             f32::from(bounds.origin.x),
                             f32::from(bounds.origin.y),
@@ -1520,7 +1926,11 @@ impl Editor {
                             12.
                         };
                         let mut next = phase;
-                        for wire in wires {
+                        // At crossings the focused link paints last, but
+                        // every curve remains below all the cards and sockets.
+                        let keep = |wire: &&WireSegment| focus.link(wire.origin.map(|(link, _)| link));
+                        for wire in wires.iter().filter(|wire| !keep(wire)).chain(wires.iter().filter(keep)) {
+                            let opacity = focus.opacity(focus.link(wire.origin.map(|(link, _)| link)));
                             let curve = wire.curve.map(screen);
                             let width = wire.stroke.width(wire.flow, wire.emphasized);
                             let visible = curve.intersects(viewport, width * 0.5 + 1.);
@@ -1533,7 +1943,11 @@ impl Editor {
                                 path.move_to(from);
                                 path.cubic_bezier_to(to, a, b);
                                 if let Ok(path) = path.build() {
-                                    window.paint_path(path, rgb(wire.stroke.tint));
+                                    window.paint_path(path, rgb(wire.stroke.tint).opacity(opacity));
+                                    #[cfg(all(test, windows))]
+                                    wire_focus_tests::record(wire_focus_tests::Paint::Wire(wire.origin, opacity, wire.stroke.tint));
+                                    #[cfg(all(test, windows))]
+                                    layer_tests::record(layer_tests::Paint::Wire(wire.stroke.exec));
                                 }
                             }
                             if wire.flow != FlowSegment::Idle {
@@ -1553,7 +1967,7 @@ impl Editor {
                                                 point(px(x - 3.5), px(y - 3.5)),
                                                 gpui::size(px(7.), px(7.)),
                                             ),
-                                            rgb(0xffffff),
+                                            rgb(0xffffff).opacity(opacity),
                                         );
                                         dot.corner_radii = px(3.5).into();
                                         window.paint_quad(dot);
@@ -1566,15 +1980,13 @@ impl Editor {
                 .absolute()
                 .size_full(),
             );
-        surface = self.comment_layer(surface, cx);
-        surface = self.route_handles(surface, cx);
-        surface = self.fold_layer(surface, &view, &pin_views, cx);
+        surface = self.route_handles(surface, focus, cx);
+        surface = self.fold_layer(surface, &view, &pin_views, focus, cx);
         // An overlapping data node must not cover the paused node's ports.
-        let stopped = debug_stopped_node.and_then(|id| self.session.graph.nodes.get_key_value(&id));
+        let stopped = debug_stopped_node.and_then(|id| self.session.graph().nodes.get_key_value(&id));
         let mut pin_preview = None;
-        let break_targets = self.session.graph.break_target_index();
-        for (&id, node) in self.session
-            .graph
+        let break_targets = self.session.graph().break_target_index();
+        for (&id, node) in self.session.graph()
             .nodes
             .iter()
             .filter(|(id, _)| Some(**id) != debug_stopped_node)
@@ -1603,6 +2015,7 @@ impl Editor {
             let variable_set = style::variable_set_name(node);
             let shared_face = !get && variable_get.is_none() && variable_set.is_none();
             let card_radius = style::card_radius(node);
+            let opacity = focus.node(id);
             let inner_radius = px((card_radius - style::BORDER) * zoom);
             let builder = style::collection_builder(node);
             let row_h = style::row_height(node);
@@ -1701,7 +2114,7 @@ impl Editor {
                             .w(px((width - style::BORDER * 2.) * zoom))
                             .h(px(face_height * zoom))
                             .rounded(inner_radius)
-                            .bg(node_face(style::face_colors(node), HEADER, face_height)),
+                            .bg(rgb(style::face_colors(node).body)),
                     )
                 })
                 .when(shared_face, |card| card.child(
@@ -1709,6 +2122,9 @@ impl Editor {
                         .id("card-title")
                         .tooltip(move |_, cx| cx.new(|_| style::Hint(title_hint.clone())).into())
                         .h(px(HEADER * zoom))
+                        .rounded_tl(inner_radius)
+                        .rounded_tr(inner_radius)
+                        .bg(rgb(style::face_colors(node).top))
                         .px(px(10. * zoom))
                         .when(issue.is_some(), |d| d.pr(px(30. * zoom)))
                         .flex()
@@ -1716,9 +2132,9 @@ impl Editor {
                         .overflow_hidden()
                         .text_size(px((style::FONT * zoom).max(9.).min(HEADER * zoom * 0.75)))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .when(node.function.is_some() && !builder, |d| {
+                        .when(style::shows_function_marker(node), |d| {
                             d.child(div().mr_1().flex_shrink_0()
-                                .text_color(rgb(0xc9d3d7)).child("\u{0192}"))
+                                .text_color(rgb(theme::BODY)).child("\u{0192}"))
                         })
                         .when(builder, |d| {
                             let tint = pin_views.get(Pin { node: id, slot: 0 }, true)
@@ -1734,12 +2150,12 @@ impl Editor {
                                     .px_1()
                                     .flex_shrink_0()
                                     .rounded_sm()
-                                    .bg(rgb(0x19232d))
+                                    .bg(rgb(theme::ACCENT_BG))
                                     .text_color(rgb(
                                         if mode == crate::graph::CallEvaluation::OnExec {
-                                            0xbad9f3
+                                            theme::ACCENT_TEXT
                                         } else {
-                                            0xffce83
+                                            theme::WARNING
                                         },
                                     ))
                                     .text_size(px((10. * zoom).max(9.)))
@@ -1761,7 +2177,7 @@ impl Editor {
                 pins = pins
                     .rounded(px(row_h * 0.5 * zoom))
                     .overflow_hidden()
-                    .bg(variable_background(tint, 1.))
+                    .bg(variable_background(tint))
                     .child(
                         div()
                             .id("variable-get-name")
@@ -1780,28 +2196,30 @@ impl Editor {
             if let Some(name) = variable_set {
                 let input = Pin { node: id, slot: 1 };
                 let view = pin_views.get(input, false);
-                let hint = view.as_ref().map_or_else(|| name.to_owned(), |view| variable_tooltip(name, view));
-                let tint = view.as_ref().map_or(style::MUTED, |view| {
-                    let aggregate = view.tone.is_some_and(|tone| tone.collection)
-                        || style::collection_type(view.type_text());
-                    let signal = inferred.signal(input, false).unwrap_or(view.signal);
-                    pin_tints(signal, aggregate, view.tone).1
-                });
+                let hint = view.as_ref()
+                    .map_or_else(|| name.to_owned(), |view| variable_tooltip(name, view));
+                // The Value pin already resolved the real Rust type. Never color an
+                // unknown SET from the coarse Signal or from its Exec ports.
+                let header = variable_set_header(view.and_then(|view| view.tone));
+                let label = div().id("variable-set-label").absolute().left_0().right_0().top_0()
+                    .h(px(style::VARIABLE_SET_EXEC * zoom))
+                    .rounded_tl(inner_radius)
+                    .rounded_tr(inner_radius)
+                    .bg(header)
+                    .text_color(rgb(0xffffff))
+                    .flex().items_center().justify_center()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
+                    .child("SET");
+                #[cfg(all(test, windows))]
+                let label = label.child(set_accent_tests::observe(id, header));
                 let face_height = style::VARIABLE_SET_EXEC + style::VARIABLE_SET_VALUE;
-                // Paint the sheen on the rounded face itself; child overflow masks are rectangular.
                 pins = pins.relative()
                     .h(px(face_height * zoom))
                     .rounded(inner_radius)
                     .overflow_hidden()
-                    .bg(variable_background(tint, style::VARIABLE_SET_EXEC / face_height))
-                    .child(
-                        div().id("variable-set-label").absolute().left_0().right_0().top_0()
-                            .h(px(style::VARIABLE_SET_EXEC * zoom))
-                            .flex().items_center().justify_center()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
-                            .child("SET"),
-                    );
+                    .bg(rgb(style::BODY))
+                    .child(label);
             }
             for output in [false, true] {
                 let column_width = style::column_width(node, output);
@@ -2000,7 +2418,7 @@ impl Editor {
                             .when(focused_watch, |row| row.bg(rgb(if integer_tone {
                                 super::pin_palette::INTEGER_WATCH
                             } else {
-                                0x594520
+                                theme::WARNING_BG
                             })).rounded_sm())
                             .when(self.problem.pin == Some((output, pin)), |row| {
                                 row.bg(rgb(0x75383e)).text_color(rgb(0xffdfd4))
@@ -2054,7 +2472,7 @@ impl Editor {
                                 MouseButton::Right,
                                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                     let world = this.canvas_position(event.position);
-                                    let Some(node) = this.session.graph.nodes.get(&pin.node) else {
+                                    let Some(node) = this.session.graph().nodes.get(&pin.node) else {
                                         return;
                                     };
                                     let center = pin_offset(node, slot, output);
@@ -2108,7 +2526,7 @@ impl Editor {
                         .items_center()
                         .justify_center()
                         .rounded_sm()
-                        .bg(rgb(0x2a392e))
+                        .bg(rgb(theme::RUN_BG))
                         .text_color(rgb(style::COLLECTION_TINT))
                         .text_size(px(17. * zoom))
                         .font_weight(gpui::FontWeight::BOLD)
@@ -2117,48 +2535,49 @@ impl Editor {
                 );
             }
             if builder {
+                let tint = pin_views.add_pin_tint(id).unwrap_or(theme::QUIET);
+                let add = div()
+                    .id("add-collection-pin")
+                    .px(px(5. * zoom))
+                    .py(px(2. * zoom))
+                    .rounded_sm()
+                    .hover(|d| d.bg(rgb(theme::HOVER)))
+                    .text_color(rgb(tint))
+                    .text_size(px(11. * zoom))
+                    .cursor_pointer()
+                    .child("Add pin  ⊕")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.finish_literal(cx);
+                            window.focus(&this.focus, cx);
+                            this.selected = Some(id);
+                            this.canvas_state.selection.clear();
+                            if let Err(e) = this.edit_node_arguments(id, crate::graph::ArgumentEdit::Add) {
+                                this.set_status(e.to_string());
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                #[cfg(all(test, windows))]
+                let add = add.child(super::pin_display::add_pin_tint_tests::observe(id, false, tint));
                 card = card.child(
                     div()
                         .h(px(style::ADD_PIN_HEIGHT * zoom))
                         .px(px(7. * zoom))
                         .when(!shared_face, |footer| footer.bg(rgb(style::BODY)))
                         .flex()
-                        .justify_end()
+                        .justify_start()
                         .items_center()
-                        .child(
-                            div()
-                                .id("add-collection-pin")
-                                .px(px(5. * zoom))
-                                .py(px(2. * zoom))
-                                .rounded_sm()
-                                .bg(rgb(0x2e3930))
-                                .hover(|d| d.bg(rgb(0x405746)))
-                                .text_color(rgb(0xe2efdc))
-                                .text_size(px(11. * zoom))
-                                .cursor_pointer()
-                                .child("Add pin  ⊕")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.finish_literal(cx);
-                                        window.focus(&this.focus, cx);
-                                        this.selected = Some(id);
-                                        this.canvas_state.selection.clear();
-                                        if let Err(e) = this.edit_node_arguments(id, crate::graph::ArgumentEdit::Add) {
-                                            this.set_status(e.to_string());
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                )
-                                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                        ),
+                        .child(add),
                 );
             }
             if let Some(issue) = issue {
                 let message = issue.clone();
                 let clicked_message = issue.clone();
-                let tint = if issue.starts_with("Warning:") { 0xf4c775 } else { style::ISSUE };
+                let tint = if issue.starts_with("Warning:") { theme::WARNING } else { style::ISSUE };
                 let badge = (20. * zoom).max(14.).min(HEADER * zoom * 0.85);
                 card = card.child(
                     div()
@@ -2221,7 +2640,18 @@ impl Editor {
                         }),
                 );
             }
-            surface = surface.child(card);
+            #[cfg(all(test, windows))]
+            let card = card.child(layer_tests::mark(layer_tests::Paint::Card(id)));
+            #[cfg(all(test, windows))]
+            let card = card.child(wire_focus_tests::mark(wire_focus_tests::Paint::Node(id, opacity)));
+            if opacity < 1. {
+                surface = surface.child(dimmed_card_backing(
+                    [node.position[0] * zoom + pan[0], node.position[1] * zoom + pan[1]],
+                    [width * zoom, height * zoom],
+                    card_radius * zoom,
+                ));
+            }
+            surface = surface.child(card.opacity(opacity));
             if debug_stopped {
                 surface = surface.child(
                     div()
@@ -2232,7 +2662,7 @@ impl Editor {
                         .h(px(height * zoom + 4.))
                         .rounded(px(card_radius * zoom + 2.))
                         .border_2()
-                        .border_color(rgb(0xe74d56)),
+                        .border_color(rgb(0xe74d56)).opacity(opacity),
                 );
             }
             if let Some(bp) = graph_breakpoint {
@@ -2243,6 +2673,7 @@ impl Editor {
                         .absolute()
                         .left(px(node.position[0] * zoom + pan[0] - diameter * 0.5))
                         .top(px(node.position[1] * zoom + pan[1] - diameter * 0.5))
+                        .opacity(opacity)
                         .child(self.breakpoint_context_target(
                             breakpoint_marker(
                                 bp,
@@ -2257,7 +2688,7 @@ impl Editor {
                         )),
                 );
             }
-            if let Some(note) = self.session.graph.notes.get(&id) {
+            if let Some(note) = self.session.graph().notes.get(&id) {
                 surface = surface.child(
                     div()
                         .absolute()
@@ -2272,18 +2703,19 @@ impl Editor {
                                 0.
                             }))
                         .max_w(px((width * zoom).max(115.)))
+                        .opacity(opacity)
                         .truncate()
                         .rounded_md()
                         .px_2()
-                        .bg(rgb(0x344456))
+                        .bg(rgb(theme::ACCENT_BG))
                         .text_size(px((13. * zoom).clamp(11., 16.)))
-                        .text_color(rgb(0xe1edf9))
+                        .text_color(rgb(theme::ACCENT_TEXT))
                         .child(note.clone()),
                 );
             }
         }
         if let Some(id) = debug_stopped_node.filter(|id| view.visible(*id))
-            && let Some(node) = self.session.graph.nodes.get(&id)
+            && let Some(node) = self.session.graph().nodes.get(&id)
         {
             const ARROW: &[(f32, f32)] = &[
                 (0.32, 0.),
@@ -2302,7 +2734,7 @@ impl Editor {
                     .left(px(center - 13.))
                     .top(px(top - 31.))
                     .w(px(26.))
-                    .h(px(30.))
+                    .h(px(30.)).opacity(focus.node(id))
                     .child(debug_symbol(ARROW, 0xff4149, true))
                     .child(debug_symbol(ARROW, 0x581b20, false)),
             );
@@ -2319,7 +2751,7 @@ impl Editor {
                     .h(px((m.end[1] - m.start[1]).abs() * zoom))
                     .bg(gpui::rgba(0x629ac328))
                     .border_1()
-                    .border_color(rgb(0x80adcd)),
+                    .border_color(rgb(theme::ACCENT)),
             );
         }
         if let Some((anchor, title, value, pin, output)) = pin_preview {
@@ -2346,7 +2778,7 @@ impl Editor {
                     .rounded_sm()
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(0x505358))
+                    .border_color(rgb(theme::EDGE))
                     .bg(rgb(style::BODY))
                     .text_color(rgb(style::TEXT))
                     .text_size(px(style::FONT))
@@ -2356,8 +2788,8 @@ impl Editor {
                             div()
                                 .px_2()
                                 .py_1()
-                                .bg(rgb(0x151619))
-                                .text_color(rgb(0xffd166))
+                                .bg(rgb(theme::FIELD))
+                                .text_color(rgb(theme::WARNING))
                                 .child(value),
                         )
                     })
@@ -2381,8 +2813,8 @@ impl Editor {
         }
         if let Some(feedback) = feedback {
             let (tint, message) = match feedback {
-                Ok(preview) => (0x204235, preview.label.to_owned()),
-                Err(error) => (0x4a2429, error.to_string()),
+                Ok(preview) => (theme::RUN_BG, preview.label.to_owned()),
+                Err(error) => (theme::ERROR_BG, error.to_string()),
             };
             surface = surface.child(
                 div()
@@ -2401,10 +2833,18 @@ impl Editor {
                     .bottom_2()
                     .left_2()
                     .p_2()
-                    .bg(rgb(0x4a2429))
-                    .text_color(rgb(0xffd3d3))
+                    .bg(rgb(theme::ERROR_BG))
+                    .text_color(rgb(theme::ERROR_TEXT))
                     .child(error.clone()),
             );
+        }
+        if !wiring
+            && self.canvas_state.drag.is_none()
+            && self.canvas_state.point_drag.is_none()
+            && self.canvas_state.marquee.is_none()
+            && let Some(overview) = self.overview(&view, cx)
+        {
+            surface = surface.child(overview);
         }
         surface
             .child(self.node_context(cx))

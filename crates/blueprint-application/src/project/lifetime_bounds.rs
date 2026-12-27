@@ -148,7 +148,7 @@ pub fn remove_bound(
                     .bounds
                     .clone()
                     .into_iter()
-                    .filter(|l| l.ident.to_string() != target_bare)
+                    .filter(|l| l.ident != target_bare)
                     .collect();
                 p.bounds = kept;
                 if p.bounds.len() != before {
@@ -156,7 +156,7 @@ pub fn remove_bound(
                 }
             }
             syn::GenericParam::Type(p) => {
-                if p.ident.to_string() != bound.subject {
+                if p.ident != bound.subject {
                     continue;
                 }
                 let before = p.bounds.len();
@@ -239,11 +239,10 @@ fn collect_nested_outlives(ty: &syn::Type, bounds: &mut Vec<LifetimeBound>) {
             syn::visit::visit_type_reference(self, node);
             if let Some(lifetime) = &node.lifetime {
                 let name = lifetime.ident.to_string();
-                if name != "static" && name != "_" {
-                    if let Some(position) = self.stack.iter().rposition(|n| *n == name) {
+                if name != "static" && name != "_"
+                    && let Some(position) = self.stack.iter().rposition(|n| *n == name) {
                         self.stack.truncate(position);
                     }
-                }
             }
         }
     }
@@ -267,7 +266,7 @@ fn attach_bound(
                 if format!("'{}", p.lifetime.ident) != subject {
                     continue;
                 }
-                if p.bounds.iter().any(|l| l.ident.to_string() == target_bare) {
+                if p.bounds.iter().any(|l| l.ident == target_bare) {
                     return false;
                 }
                 p.bounds
@@ -275,7 +274,7 @@ fn attach_bound(
                 return true;
             }
             syn::GenericParam::Type(p) => {
-                if p.ident.to_string() != subject {
+                if p.ident != subject {
                     continue;
                 }
                 if p.bounds.iter().any(|b| {

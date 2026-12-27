@@ -238,7 +238,7 @@ fn main() {
         let dir = tempfile::tempdir()?;
         crate::project::write_project(source, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
-        let document = super::super::document::Document::open(&path)?;
+        let document = super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let saved = std::fs::read_to_string(&path)?;
         let mut analyzer =
             super::super::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
@@ -280,7 +280,7 @@ fn main() {
                 assert_eq!(locations.len(), 2, "{name}, unplugged: {unplug}\n{text}");
                 let facts = resolve_nominal_locations(&snapshot, &path, &text, &locations);
                 assert_eq!(facts.len(), count, "{name}, unplugged: {unplug}: {facts:?}");
-                for (&node, _) in &sites {
+                for &node in sites.keys() {
                     let expected = graph.nodes[&node]
                         .pin_declared_type(1, false)
                         .context("value type")?;
@@ -305,7 +305,7 @@ fn main() {
         let text = "fn main() { let value = String::new(); std::hint::black_box(value); }";
         crate::project::write_project(text, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let graph = doc.select_graph(0)?;
         let node = graph
             .nodes
@@ -364,7 +364,7 @@ fn demo<T>(outer: Result<T>, inner: Result<bool>, optional: &Maybe<u32>) {
         let dir = tempfile::tempdir()?;
         crate::project::write_project(text, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let function = doc
             .functions
             .items
@@ -461,10 +461,10 @@ fn custom_read() -> Result<u16> { Err(42) }
             },
             move |cx, handle| {
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                    e.install_document(super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                     let mut read = Node::new(Kind::RustExpr);
                     read.value = "crossterm::event::read()".into();
-                    let read = e.session.graph.place(read, [50., 50.])?;
+                    let read = e.session.fixture_graph_mut().place(read, [50., 50.])?;
                     let template = NODE_TEMPLATES
                         .as_ref()
                         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -473,7 +473,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                         .context("Match Result")?;
                     let mut node = template.node.clone();
                     node.value.clear(); // no unwired fallback in this fixture
-                    let match_ = e.session.graph.place(node, [360., 80.])?;
+                    let match_ = e.session.fixture_graph_mut().place(node, [360., 80.])?;
                     let (scrutinee, value, error) = (
                         Pin {
                             node: match_,
@@ -495,7 +495,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                         },
                         to: scrutinee,
                     };
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: NodeId(0),
                             slot: 0,
@@ -505,7 +505,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                             slot: 0,
                         },
                     })?;
-                    e.session.graph.connect(source)?;
+                    e.session.fixture_graph_mut().connect(source)?;
                     e.record_change("Add library Result match", Vec::new());
                     let rendered = e.session.live_source()?;
                     assert!(rendered.contains("Err(_)"), "No Err body yet: {rendered}");
@@ -543,8 +543,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                     );
 
                     let print = e
-                        .session
-                        .graph
+                        .session.fixture_graph_mut()
                         .place(Node::new(Kind::Print), [680., 110.])?;
                     let print_exec = Pin {
                         node: print,
@@ -563,19 +562,19 @@ fn custom_read() -> Result<u16> { Err(42) }
                     };
                     let mut key_check = Node::new(Kind::RustExpr);
                     key_check.value = "input.is_key_press()".into();
-                    let key_check = e.session.graph.place(key_check, [650., 0.])?;
-                    let evaluate = e.session.graph.place(
+                    let key_check = e.session.fixture_graph_mut().place(key_check, [650., 0.])?;
+                    let evaluate = e.session.fixture_graph_mut().place(
                         Node::new(Kind::RustAction(RustAction::Evaluate(true))),
                         [850., 0.],
                     )?;
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: value,
                         to: Pin {
                             node: key_check,
                             slot: 0,
                         },
                     })?;
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: key_check,
                             slot: 0,
@@ -585,7 +584,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                             slot: 1,
                         },
                     })?;
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: match_,
                             slot: 1,
@@ -595,13 +594,12 @@ fn custom_read() -> Result<u16> { Err(42) }
                             slot: 0,
                         },
                     })?;
-                    e.session.graph.connect(err_flow)?;
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(err_flow)?;
+                    e.session.fixture_graph_mut().connect(Link {
                         from: error,
                         to: print_value,
                     })?;
-                    e.session
-                        .graph
+                    e.session.fixture_graph_mut()
                         .nodes
                         .get_mut(&read)
                         .context("event read")?
@@ -612,7 +610,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                     assert_eq!(display(e, print_value, false)?, io_name);
                     let code = e.session.live_source()?;
                     assert!(code.contains("Err(error)"), "{code}");
-                    let mut wrong_arm = e.session.graph.clone();
+                    let mut wrong_arm = e.session.graph().clone();
                     wrong_arm.links.retain(|l| *l != err_flow);
                     wrong_arm.connect(Link {
                         from: Pin {
@@ -631,8 +629,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                         .context("error payload must not compile in Ok")?;
                     assert!(format!("{bad:#}").contains("only available inside its own arm"));
 
-                    e.session
-                        .graph
+                    e.session.fixture_graph_mut()
                         .nodes
                         .get_mut(&read)
                         .context("event read")?
@@ -643,7 +640,7 @@ fn custom_read() -> Result<u16> { Err(42) }
                     assert_eq!(display(e, value, true)?, "Event");
                     assert_eq!(display(e, error, true)?, "u16");
                     assert_eq!(display(e, print_value, false)?, "u16");
-                    e.session.graph.links.retain(|l| *l != source);
+                    e.session.fixture_graph_mut().links.retain(|l| *l != source);
                     e.record_change("Disconnect scrutinee", Vec::new());
                     complete(e, cx)?;
                     assert_eq!(display(e, error, true)?, "?");
@@ -708,7 +705,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
         let dir = tempfile::tempdir()?;
         crate::project::write_project(text, dir.path(), &Default::default())?;
         let path = dir.path().join("src/main.rs").canonicalize()?;
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let function = doc
             .functions
             .items
@@ -787,13 +784,12 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
             },
             move |cx, handle| {
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                    e.install_document(super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                     let mut raw = Node::new(Kind::RustExpr);
                     raw.value = "&vec![3_i64, 4_i64]".into();
-                    let value = e.session.graph.place(raw, [95., 60.])?;
+                    let value = e.session.fixture_graph_mut().place(raw, [95., 60.])?;
                     let loop_ = e
-                        .session
-                        .graph
+                        .session.fixture_graph_mut()
                         .place(Node::new(Kind::Loop(LoopKind::For, false)), [350., 90.])?;
                     let (exec, iterable, body, then, item) = (
                         Pin {
@@ -824,14 +820,14 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         },
                         to: iterable,
                     };
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: NodeId(0),
                             slot: 0,
                         },
                         to: exec,
                     })?;
-                    e.session.graph.connect(wire)?;
+                    e.session.fixture_graph_mut().connect(wire)?;
                     e.record_change("Add borrowed For", Vec::new());
                     let complete = |e: &mut Editor, cx: &mut Context<Editor>| -> Result<()> {
                         e.refresh_pin_analysis(cx);
@@ -864,12 +860,12 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                     for (flow, output) in [(exec, false), (body, true), (then, true)] {
                         assert_eq!(display(e, flow, output)?, "Flow");
                     }
-                    let print = e.session.graph.place(Node::new(Kind::Print), [650., 90.])?;
+                    let print = e.session.fixture_graph_mut().place(Node::new(Kind::Print), [650., 90.])?;
                     let print_value = Pin {
                         node: print,
                         slot: 1,
                     };
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: body,
                         to: Pin {
                             node: print,
@@ -880,14 +876,13 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         from: item,
                         to: print_value,
                     };
-                    assert!(e.session.graph.plan_wire(printed, None, None)?.unknown);
+                    assert!(e.session.graph().plan_wire(printed, None, None)?.unknown);
                     assert!(
-                        !e.session
-                            .graph
+                        !e.session.graph()
                             .plan_wire(printed, e.semantic_wire_hint(item), None)?
                             .unknown
                     );
-                    e.session.graph.connect(printed)?;
+                    e.session.fixture_graph_mut().connect(printed)?;
                     e.record_change("Print Item from Body", Vec::new());
                     complete(e, cx)?;
                     assert_eq!(display(e, print_value, false)?, "&i64");
@@ -914,7 +909,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         ["3", "4"]
                     );
 
-                    let mut outside = e.session.graph.clone();
+                    let mut outside = e.session.graph().clone();
                     outside.links.retain(|link| link.from != body);
                     outside.connect(Link {
                         from: then,
@@ -938,8 +933,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                     for (code, expected) in
                         [("vec![7_i64]", "i64"), ("&mut vec![8_i64]", "&mut i64")]
                     {
-                        e.session
-                            .graph
+                        e.session.fixture_graph_mut()
                             .nodes
                             .get_mut(&value)
                             .context("Rust expression")?
@@ -950,7 +944,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         assert_eq!(display(e, item, true)?, expected);
                         assert_eq!(display(e, print_value, false)?, expected);
                     }
-                    e.session.graph.links.retain(|link| *link != wire);
+                    e.session.fixture_graph_mut().links.retain(|link| *link != wire);
                     e.record_change("Disconnect iterable", Vec::new());
                     assert_eq!(display(e, item, true)?, "?");
                     complete(e, cx)?;
@@ -962,14 +956,14 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
 
                     // Without Exec, an arbitrary DAG has no trustworthy
                     // local scope to analyze; do not keep the attached type.
-                    e.session.graph.links.retain(|link| link.to != exec);
+                    e.session.fixture_graph_mut().links.retain(|link| link.to != exec);
                     e.record_change("Detach arbitrary For", Vec::new());
                     complete(e, cx)?;
                     assert_eq!(display(e, item, true)?, "?");
 
                     // A direct function parameter does have an exact lexical
                     // binding we can safely probe without connecting Exec.
-                    let doc = super::super::Document::open(&path)?;
+                    let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let function = doc
                         .functions
                         .items
@@ -978,8 +972,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         .context("detached function")?;
                     e.install_document(doc, Some(function))?;
                     let loop_ = e
-                        .session
-                        .graph
+                        .session.fixture_graph_mut()
                         .place(Node::new(Kind::Loop(LoopKind::For, false)), [350., 90.])?;
                     let iterable = Pin {
                         node: loop_,
@@ -989,7 +982,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         node: loop_,
                         slot: 2,
                     };
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: NodeId(0),
                             slot: 1,
@@ -1082,10 +1075,9 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
             },
             move |cx, handle| {
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                    e.install_document(super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                     let start = e
-                        .session
-                        .graph
+                        .session.graph()
                         .nodes
                         .iter()
                         .find(|(_, n)| n.kind == Kind::Start)
@@ -1093,8 +1085,8 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         .context("Start")?;
                     let mut expression = Node::new(Kind::RustExpr);
                     expression.value = "String::new()".into();
-                    let node = e.session.graph.place(expression, [95., 60.])?;
-                    let evaluate = e.session.graph.place(
+                    let node = e.session.fixture_graph_mut().place(expression, [95., 60.])?;
+                    let evaluate = e.session.fixture_graph_mut().place(
                         Node::new(Kind::RustAction(RustAction::Evaluate(true))),
                         [350., 90.],
                     )?;
@@ -1104,7 +1096,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                         slot: 1,
                     };
                     let wire = Link { from, to: target };
-                    e.session.graph.connect(Link {
+                    e.session.fixture_graph_mut().connect(Link {
                         from: Pin {
                             node: start,
                             slot: 0,
@@ -1114,7 +1106,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                             slot: 0,
                         },
                     })?;
-                    e.session.graph.connect(wire)?;
+                    e.session.fixture_graph_mut().connect(wire)?;
                     e.record_change("Add opaque expression", Vec::new());
                     let complete = |e: &mut Editor, cx: &mut Context<Editor>| -> Result<()> {
                         e.refresh_pin_analysis(cx);
@@ -1155,8 +1147,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                     );
                     assert!(std::process::Command::new(exe).output()?.status.success());
 
-                    e.session
-                        .graph
+                    e.session.fixture_graph_mut()
                         .nodes
                         .get_mut(&node)
                         .context("Rust expression")?
@@ -1166,7 +1157,7 @@ fn demo<T>(generic: impl IntoIterator<Item = T>) {
                     complete(e, cx)?;
                     assert_eq!(comparable(&display(e, from, true)?), "Vec<i64>");
                     assert_eq!(comparable(&display(e, target, false)?), "Vec<i64>");
-                    e.session.graph.links.retain(|l| *l != wire);
+                    e.session.fixture_graph_mut().links.retain(|l| *l != wire);
                     e.record_change("Disconnect wire", Vec::new());
                     assert_eq!(display(e, from, true)?, "?");
                     assert_eq!(display(e, target, false)?, "?");

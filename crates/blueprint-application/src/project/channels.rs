@@ -99,7 +99,7 @@ impl<T: Send> Clone for ChannelSender<T> {
             state.sender_count = state
                 .sender_count
                 .checked_add(1)
-                .expect("channel sender count exhausted");
+                .unwrap_or_else(|| panic!("channel sender count exhausted"));
         }
         Self {
             state: Arc::clone(&self.state),

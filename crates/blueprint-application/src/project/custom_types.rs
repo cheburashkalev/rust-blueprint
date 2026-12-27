@@ -301,7 +301,7 @@ fn ensure_lifetimes_bound(
             continue;
         }
         ensure!(
-            bounds.iter().any(|bound| *bound == name),
+            bounds.contains(&name),
             "Lifetime '{name}' is not a parameter of this type. \
              Add it to Type parameters or pick another borrow."
         );

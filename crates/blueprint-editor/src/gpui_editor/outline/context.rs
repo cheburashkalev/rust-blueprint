@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{AddSymbol, Editor};
 use crate::{gpui_editor::dock::Pane, graph::NodeId, project::reverse::MemberKind};
 use anyhow::{Context as _, Result, bail};
@@ -81,7 +82,7 @@ impl Editor {
             }
             ContextTarget::Local(id) => {
                 actions.push(("Get node".into(), ContextAction::Get));
-                if self.session.graph.nodes.get(&id).is_some_and(|node| {
+                if self.session.graph().nodes.get(&id).is_some_and(|node| {
                     matches!(
                         &node.local_binding,
                         Some(crate::graph::LocalBinding::Named { mutable: true, .. })
@@ -117,8 +118,7 @@ impl Editor {
                     .document
                     .as_ref()
                     .and_then(|document| document.functions.types.iter().find(|ty| ty.name == key))
-                {
-                    if let Some(caller) = self.session
+                    && let Some(caller) = self.session
                         .document
                         .as_ref()
                         .and_then(|document| document.functions.items.get(self.session.function))
@@ -147,7 +147,6 @@ impl Editor {
                             actions.push(("Add Break node".into(), ContextAction::BreakNode));
                         }
                     }
-                }
                 actions.extend([
                     ("Find references".into(), ContextAction::FindReferences),
                     ("Rename".into(), ContextAction::Rename),
@@ -181,10 +180,10 @@ impl Editor {
             .occlude()
             .w(px(184.))
             .p_1()
-            .bg(rgb(0x242527))
-            .rounded_md()
+            .bg(rgb(theme::CARD))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .border_1()
-            .border_color(rgb(0x4e5054))
+            .border_color(rgb(theme::EDGE))
             .shadow_md()
             .flex()
             .flex_col()
@@ -207,9 +206,9 @@ impl Editor {
                     .px_2()
                     .flex()
                     .items_center()
-                    .text_color(rgb(0xe2e5e9))
+                    .text_color(rgb(theme::TEXT))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x354b60)))
+                    .hover(|s| s.bg(rgb(theme::ACCENT_HOVER)))
                     .child(label)
                     .on_click(cx.listener(move |editor, _, window, cx| {
                         editor.sidebar.outline_context = None;
@@ -237,7 +236,7 @@ impl Editor {
             ContextAction::Delete => {
                 self.sidebar.confirm_delete_type = true;
                 self.sidebar.outline_context = Some(target.clone());
-                return Ok(());
+                Ok(())
             }
             ContextAction::ConfirmDelete => {
                 let doc = self.session.document.as_ref().context("Open a Rust file")?;
@@ -256,21 +255,21 @@ impl Editor {
                 self.panel.outline = None;
                 self.panel.symbol_name = None;
                 self.sidebar.confirm_delete_type = false;
-                return Ok(());
+                Ok(())
             }
             ContextAction::AddConstant => {
                 let ContextTarget::Type{key,..}=target else {bail!("Select a type")};
-                return self.begin_impl_constant(key,None,cx);
+                self.begin_impl_constant(key,None,cx)
             }
-            ContextAction::Open => return self.open_context_target(target, cx),
-            ContextAction::AddNode => return self.add_context_node(target),
-            ContextAction::Get => return self.add_context_variable(target, false),
-            ContextAction::Set => return self.add_context_variable(target, true),
-            ContextAction::FindReferences => return self.find_context_references(target, cx),
+            ContextAction::Open => self.open_context_target(target, cx),
+            ContextAction::AddNode => self.add_context_node(target),
+            ContextAction::Get => self.add_context_variable(target, false),
+            ContextAction::Set => self.add_context_variable(target, true),
+            ContextAction::FindReferences => self.find_context_references(target, cx),
             ContextAction::Rename => match target {
                 ContextTarget::Local(id) => {
                     self.select_local(*id, true);
-                    let name = self.session.graph.nodes[id]
+                    let name = self.session.graph().nodes[id]
                         .local_binding
                         .as_ref()
                         .and_then(|binding| match binding {
@@ -278,7 +277,7 @@ impl Editor {
                             _ => None,
                         })
                         .context("Variable no longer exists")?;
-                    return self.start_local_name(*id, name, true, window, cx);
+                    self.start_local_name(*id, name, true, window, cx)
                 }
                 ContextTarget::Function(index) => {
                     let function = self.session
@@ -286,29 +285,29 @@ impl Editor {
                         .as_ref()
                         .and_then(|doc| doc.functions.items.get(*index))
                         .context("Function no longer exists")?;
-                    return self.start_symbol_name(
+                    self.start_symbol_name(
                         AddSymbol::Function,
                         function.name.clone(),
                         true,
                         window,
                         cx,
-                    );
+                    )
                 }
                 ContextTarget::Member { key, kind } => {
-                    return self.start_symbol_name(*kind, key.clone(), true, window, cx);
+                    self.start_symbol_name(*kind, key.clone(), true, window, cx)
                 }
                 ContextTarget::Type { key, kind } => {
-                    return self.start_symbol_name(
+                    self.start_symbol_name(
                         AddSymbol::Type(*kind),
                         key.clone(),
                         true,
                         window,
                         cx,
-                    );
+                    )
                 }
             },
-            ContextAction::MakeNode(index) => return self.add_type_constructor(target, index),
-            ContextAction::BreakNode => return self.add_break_type_node(target),
+            ContextAction::MakeNode(index) => self.add_type_constructor(target, index),
+            ContextAction::BreakNode => self.add_break_type_node(target),
         }
     }
 
@@ -380,7 +379,7 @@ impl Editor {
         };
         let node = symbol.template(false)?;
         let position = self.canvas_position(self.canvas_center());
-        let id = self.session.graph.place(node, position)?;
+        let id = self.session.place(node, position)?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();
@@ -390,8 +389,7 @@ impl Editor {
 
     fn add_context_variable(&mut self, target: &ContextTarget, set: bool) -> Result<()> {
         let symbol = match target {
-            ContextTarget::Local(id) => self.session
-                .graph
+            ContextTarget::Local(id) => self.session.graph()
                 .nodes
                 .get(id)
                 .and_then(|node| node.local_binding.as_ref())
@@ -417,7 +415,7 @@ impl Editor {
         };
         let node = symbol.template(set)?;
         let position = self.canvas_position(self.canvas_center());
-        let id = self.session.graph.place(node, position)?;
+        let id = self.session.place(node, position)?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();
@@ -440,8 +438,7 @@ impl Editor {
                 .map(|function| function.name.clone())
                 .context("Function no longer exists")?,
             ContextTarget::Member { key, .. } | ContextTarget::Type { key, .. } => key.clone(),
-            ContextTarget::Local(id) => self.session
-                .graph
+            ContextTarget::Local(id) => self.session.graph()
                 .nodes
                 .get(id)
                 .and_then(|node| node.local_binding.as_ref())
@@ -479,8 +476,8 @@ impl Editor {
                 .map(|ty| ty.name_offset)
                 .context("Type no longer exists")?,
             ContextTarget::Local(id) => {
-                let spans = document.source_spans(self.session.function, &self.session.graph)?;
-                let name = self.session.graph.nodes[id]
+                let spans = document.source_spans(self.session.function, self.session.graph())?;
+                let name = self.session.graph().nodes[id]
                     .local_binding
                     .as_ref()
                     .and_then(|binding| match binding {
@@ -546,9 +543,7 @@ impl Editor {
         let mut node = crate::graph::Node::new(crate::graph::Kind::RustSyntax);
         node.syntax = Some(syntax);
         node.struct_type = definition.path_from(caller.module_path());
-        let id = self.session
-            .graph
-            .place(node, self.canvas_position(self.canvas_center()))?;
+        let id = self.session.place(node, self.canvas_position(self.canvas_center()))?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();
@@ -584,9 +579,7 @@ impl Editor {
         .projections();
         let mut node = crate::graph::Node::break_struct(&type_name, fields);
         node.value.clone_from(&type_name);
-        let id = self.session
-            .graph
-            .place(node, self.canvas_position(self.canvas_center()))?;
+        let id = self.session.place(node, self.canvas_position(self.canvas_center()))?;
         self.selected = Some(id);
         self.canvas_state.selection.clear();
         self.changed();

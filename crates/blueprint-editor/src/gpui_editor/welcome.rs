@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::shell::Command;
 use blueprint_application::ports::{DocumentStore, Services};
 use super::*;
@@ -96,7 +97,7 @@ impl Editor {
         let heading = |text: &'static str| {
             div()
                 .text_size(px(11.))
-                .text_color(rgb(0x8a95a1))
+                .text_color(rgb(theme::QUIET))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(text)
         };
@@ -110,7 +111,7 @@ impl Editor {
             recent = recent.child(
                 div()
                     .text_size(px(12.))
-                    .text_color(rgb(0x7d8792))
+                    .text_color(rgb(theme::MUTED))
                     .child("Проекты ещё не открывались."),
             );
         }
@@ -131,10 +132,10 @@ impl Editor {
                     .id(("welcome-recent", i))
                     .px_2()
                     .py_2()
-                    .rounded_md()
+                    .rounded(gpui::px(theme::PANEL_RADIUS))
                     .cursor_pointer()
-                    .bg(rgb(0x232932))
-                    .hover(|s| s.bg(rgb(0x2f3946)))
+                    .bg(rgb(theme::SUBTLE))
+                    .hover(|s| s.bg(rgb(theme::HOVER)))
                     .child(
                         div()
                             .flex()
@@ -145,14 +146,14 @@ impl Editor {
                             .child(
                                 div()
                                     .text_size(px(10.))
-                                    .text_color(rgb(0x8a95a1))
+                                    .text_color(rgb(theme::QUIET))
                                     .child(date),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(rgb(0x6f7a86))
+                            .text_color(rgb(theme::MUTED))
                             .child(dir),
                     )
                     .on_click(cx.listener(move |e, _, w, cx| {
@@ -192,10 +193,10 @@ impl Editor {
                     .id(("welcome-doc", i))
                     .px_2()
                     .py_1()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .cursor_pointer()
-                    .text_color(rgb(0x84b6d8))
-                    .hover(|s| s.text_color(rgb(0xa8d2f0)).bg(rgb(0x232932)))
+                    .text_color(rgb(theme::ACCENT))
+                    .hover(|s| s.text_color(rgb(theme::ACCENT_TEXT)).bg(rgb(theme::SUBTLE)))
                     .child(format!("{title} · {file}"))
                     .on_click(cx.listener(move |e, _, _, cx| {
                         e.report(open_in_os(e.services.documents, &path, cx));
@@ -204,16 +205,16 @@ impl Editor {
             );
         }
         super::scroll::ScrollArea::new("welcome-scroll", div().size_full().flex().justify_center().items_start().pt(px(56.)).px_6()
-            .bg(rgb(0x171c21))
+            .bg(rgb(theme::BG))
             .child(div().w(px(860.)).max_w_full().flex().flex_col().gap_4()
                 .child(div().flex().flex_col().gap_1()
                     .child(div().text_size(px(30.)).font_weight(gpui::FontWeight::BOLD).child("Rust Blueprint"))
-                    .child(div().text_size(px(14.)).text_color(rgb(0x9aa6b2))
+                    .child(div().text_size(px(14.)).text_color(rgb(theme::QUIET))
                         .child("Визуальная среда: собери функцию из нод — получи готовый Rust-проект.")))
                 .child(div().flex().flex_row().gap_6().items_start()
                     .child(div().flex().flex_col().flex_1().min_w_0().child(recent))
                     .child(div().flex().flex_col().child(actions).child(links)))
-                .child(div().text_size(px(11.)).text_color(rgb(0x6f7a86))
+                .child(div().text_size(px(11.)).text_color(rgb(theme::MUTED))
                     .child("Ctrl+O — открыть · Ctrl+N — новый проект · Enter в поле — подтвердить")))
             ).flex_1().min_h_0().into_any_element()
     }
@@ -229,11 +230,12 @@ fn big_action(
         .id(id)
         .px_3()
         .py_2()
-        .rounded_md()
+        .rounded(gpui::px(theme::PANEL_RADIUS))
         .cursor_pointer()
         .text_size(px(14.))
-        .bg(rgb(0x2b4a63))
-        .hover(|s| s.bg(rgb(0x3a6280)).text_color(gpui::white()))
+        .text_color(rgb(theme::ACCENT_TEXT))
+        .bg(rgb(theme::ACCENT_BG))
+        .hover(|s| s.bg(rgb(theme::ACCENT_HOVER)).text_color(rgb(theme::TEXT)))
         .child(name)
         .on_click(cx.listener(move |e, _, w, cx| e.dispatch(cmd.clone(), w, cx)))
 }

@@ -428,7 +428,7 @@ fn for_item_clears_mutable_vector_in_place() -> Result<()> {
     let deref = create(&mut g, Kind::Operator(Operator::Dereference))?;
     let assign = create(&mut g, Kind::RustAssign(Assignment::Set, true))?;
     let default = create(&mut g, Kind::RustExpr)?;
-    g.nodes.get_mut(&default).unwrap().value = "T::default()".into();
+    g.nodes.get_mut(&default).ok_or_else(||anyhow::anyhow!("Missing default node"))?.value = "T::default()".into();
     connect(&mut g, NodeId(0), 0, scan)?;
     connect(&mut g, scan, 2, deref)?;
     for (node, slot) in [(deref, 2), (default, 1)] {

@@ -17,14 +17,14 @@ impl SourceView {
 impl Editor {
     pub(super) fn prepare_local_usage(&mut self) {
         if self.selected.is_some_and(|id| {
-            self.session.graph.nodes.get(&id).is_some_and(|n| {
+            self.session.graph().nodes.get(&id).is_some_and(|n| {
                 n.local_binding.is_some()
                     || matches!(
                         n.kind,
                         Kind::RustSyntax | Kind::VariableSet | Kind::RustAssign(..)
                     )
             })
-        }) && self.session.graph.nodes.values().any(|n| n.local_binding.is_some())
+        }) && self.session.graph().nodes.values().any(|n| n.local_binding.is_some())
         {
             self.prepare_source_view();
             self.local_index();
@@ -32,11 +32,11 @@ impl Editor {
     }
     pub(super) fn local_index(&self) -> Option<&Index> {
         let view = self.source_view.as_ref()?;
-        Some(view.usage.get_or_init(|| Index::build(&view.text, &view.spans, &self.session.graph)))
+        Some(view.usage.get_or_init(|| Index::build(&view.text, &view.spans, self.session.graph())))
     }
     pub(super) fn selected_local(&self) -> Option<NodeId> {
         let selected = self.selected?;
-        let node = self.session.graph.nodes.get(&selected)?;
+        let node = self.session.graph().nodes.get(&selected)?;
         if matches!(node.local_binding, Some(LocalBinding::Named { .. })) {
             return Some(selected);
         }
@@ -71,7 +71,7 @@ impl Editor {
                 format!("L{} · #{}", view.line(offset), node.0),
             )
             .on_click(cx.listener(move |e, _, w, cx| {
-                if !e.session.graph.nodes.contains_key(&node) {
+                if !e.session.graph().nodes.contains_key(&node) {
                     return;
                 }
                 e.select_local(node, false);

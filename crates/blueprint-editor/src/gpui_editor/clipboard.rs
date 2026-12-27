@@ -15,27 +15,27 @@ pub(super) fn has_nodes(cx: &App) -> bool {
 impl Editor {
     pub(super) fn capture_selection(&self) -> Result<Fragment> {
         if let Some(index) = self.selected_frame() {
-            let (nodes, mut frames) = super::canvas::enclosed(&self.session.graph, index);
+            let (nodes, mut frames) = super::canvas::enclosed(self.session.graph(), index);
             frames.sort_by_key(|i| *i != index);
             return Fragment::capture_group(
-                &self.session.graph,
+                self.session.graph(),
                 nodes,
                 frames
                     .into_iter()
-                    .map(|i| self.session.graph.frames[i].clone())
+                    .map(|i| self.session.graph().frames[i].clone())
                     .collect(),
             );
         }
         let mut ids = self.canvas_state.selection.clone();
         ids.extend(self.selected);
-        Fragment::capture(&self.session.graph, ids)
+        Fragment::capture(self.session.graph(), ids)
     }
     fn insert_selection(&mut self, fragment: Fragment, at: [f32; 2]) -> Result<usize> {
-        let first = self.session.graph.frames.len();
+        let first = self.session.graph().frames.len();
         let selected = self.session.paste(fragment, at)?;
         let count = selected.len();
         self.clear_comments();
-        if first < self.session.graph.frames.len() {
+        if first < self.session.graph().frames.len() {
             self.select_frame(first);
         } else {
             self.selected = selected.first().copied();
@@ -200,7 +200,7 @@ mod tests {
         let path = dir.path().join("lib.rs");
         let source = "fn first() { /* keep this */ println!(\"{}\", 1 + 2); }\nfn second() {}\n";
         std::fs::write(&path, source)?;
-        let mut doc = Document::open(&path)?;
+        let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let mut graph = doc.select_graph(0)?;
         let wire = *graph
             .links
@@ -224,7 +224,7 @@ mod tests {
                 move_contents: true,
             });
         }
-        doc.save_graph(0, &graph)?;
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
         assert_eq!(std::fs::read_to_string(&path)?, source);
         let (ids, indices) = crate::gpui_editor::canvas::enclosed(&graph, 1);
         assert_eq!(indices.len(), 2);
@@ -243,8 +243,8 @@ mod tests {
         assert_eq!(target.notes.len(), 1);
         assert!(target.notes.keys().all(|id| pasted.contains(id)));
         target.frames[0].title = "Independent copy".into();
-        doc.save_graph(1, &target)?;
-        let reopened = Document::open(&path)?;
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 1, &target)?;
+        let reopened = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         assert_eq!(reopened.select_graph(0)?, graph);
         assert_eq!(reopened.select_graph(1)?, target);
         assert!(

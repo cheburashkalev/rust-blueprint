@@ -1,3 +1,4 @@
+use anyhow::{Context as _,ensure};
 use super::*;
 use crate::gpui_editor::{Document, Editor, Settings, input, run_window_test, shortcuts};
 use crate::graph::{LocalBinding, NodeId};
@@ -42,7 +43,7 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
         "#,
             )?;
             let (read, write, initial) = handle.update(cx, |e, w, cx| -> Result<_> {
-                let doc = Document::open(&path)?;
+                let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 e.session.function = 0;
                 e.set_graph(doc.select_graph(0)?);
                 e.session.document = Some(doc);
@@ -55,10 +56,10 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                 };
                 let read = find("source.amount")?;
                 let write = find("destination.amount")?;
-                let initial = e.session.graph.clone();
+                let initial = e.session.graph().clone();
                 e.drop_symbol(&read, [300., 240.], false, false);
                 assert!(e.canvas_state.symbol_drop.is_some());
-                assert_eq!(e.session.graph, initial);
+                assert_eq!(e.session.graph(), &initial);
                 w.focus(&e.focus, cx);
                 Ok((read, write, initial))
             })??;
@@ -77,15 +78,15 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                         .is_some_and(|s| s.contains("source.amount") && s.contains("&mut")),
                     "Missing shared receiver explanation"
                 );
-                assert_eq!(e.session.graph, initial);
+                assert_eq!(e.session.graph(), &initial);
                 e.drop_symbol(&read, [300., 240.], true, false);
                 let getter = e.selected.context("Get")?;
                 assert_eq!(
-                    e.pin_display_type(&e.session.graph.nodes[&getter], 0, false)
+                    e.pin_display_type(&e.session.graph().nodes[&getter], 0, false)
                         .as_deref(),
                     Some("Invoice")
                 );
-                assert!(e.session.graph.links.iter().any(|l| l.from.slot == 1
+                assert!(e.session.graph().links.iter().any(|l| l.from.slot == 1
                     && l.to
                         == Pin {
                             node: getter,
@@ -94,17 +95,17 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                 e.drop_symbol(&write, [600., 40.], false, true);
                 ensure!(e.canvas_state.error.is_none(), "{:?}", e.canvas_state.error);
                 let setter = e.selected.context("Set")?;
-                assert_eq!(e.session.graph.nodes[&setter].kind, Kind::VariableSet);
-                assert!(e.session.graph.links.iter().any(|l| l.from.slot == 2
+                assert_eq!(e.session.graph().nodes[&setter].kind, Kind::VariableSet);
+                assert!(e.session.graph().links.iter().any(|l| l.from.slot == 2
                     && l.to
                         == Pin {
                             node: setter,
                             slot: 1
                         }));
                 e.history(false);
-                assert!(!e.session.graph.nodes.contains_key(&setter));
+                assert!(!e.session.graph().nodes.contains_key(&setter));
                 e.history(true);
-                e.session.graph.connect(Link {
+                e.session.fixture_graph_mut().connect(Link {
                     from: Pin {
                         node: NodeId(0),
                         slot: 0,
@@ -114,7 +115,7 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                         slot: 0,
                     },
                 })?;
-                e.session.graph.connect(Link {
+                e.session.fixture_graph_mut().connect(Link {
                     from: Pin {
                         node: getter,
                         slot: 0,
@@ -124,12 +125,13 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                         slot: 2,
                     },
                 })?;
+                let graph = e.session.graph().clone();
                 e.session.document
                     .as_mut()
                     .context("document")?
-                    .save_graph(0, &e.session.graph)?;
-                let restored = Document::open(&path)?.select_graph(0)?;
-                assert_eq!(restored.links, e.session.graph.links);
+                    .save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
+                let restored = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
+                assert_eq!(restored.links, e.session.graph().links);
                 let mut graph = initial;
                 let id = graph.add(Kind::RustLet, [40., 100.])?;
                 let binding = LocalBinding::Named {
@@ -145,12 +147,12 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                 assert!(e.canvas_state.symbol_drop.is_some());
                 e.drop_symbol(&local, [200., 300.], true, false);
                 assert_eq!(
-                    e.session.graph.nodes[&e.selected.context("read")?].kind,
+                    e.session.graph().nodes[&e.selected.context("read")?].kind,
                     Kind::RustSyntax
                 );
                 e.drop_symbol(&local, [200., 500.], false, true);
                 assert_eq!(
-                    e.session.graph.nodes[&e.selected.context("write")?].kind,
+                    e.session.graph().nodes[&e.selected.context("write")?].kind,
                     Kind::VariableSet
                 );
                 e.set_graph(graph.clone());
@@ -161,9 +163,9 @@ fn bp073_fields_and_locals_get_set() -> Result<()> {
                     .context("local field")?;
                 e.drop_symbol(&field, [500., 220.], false, true);
                 ensure!(e.canvas_state.error.is_none(), "{:?}", e.canvas_state.error);
-                assert_eq!(e.session.graph.nodes.len(), graph.nodes.len() + 2);
+                assert_eq!(e.session.graph().nodes.len(), graph.nodes.len() + 2);
                 e.history(false);
-                assert_eq!(e.session.graph, graph);
+                assert_eq!(e.session.graph(), &graph);
                 Ok(())
             })??;
             let bin = dir.path().join("invoice.exe");
@@ -193,7 +195,7 @@ fn bp073_imported_initializer_clears_its_local_card() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("layout.rs");
     std::fs::write(&path, "fn copy_amount() { let mut limit:i64=42; }")?;
-    let imported = Document::open(&path)?.select_graph(0)?;
+    let imported = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
     let declaration = imported
         .nodes
         .values()

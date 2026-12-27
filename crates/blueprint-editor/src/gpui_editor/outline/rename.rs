@@ -60,7 +60,7 @@ impl Editor {
 
     pub(in crate::gpui_editor) fn selected_rename_target(&self) -> Option<RenameTarget> {
         let doc = self.session.document.as_ref()?;
-        if let Some(node) = self.selected.and_then(|id| self.session.graph.nodes.get(&id)) {
+        if let Some(node) = self.selected.and_then(|id| self.session.graph().nodes.get(&id)) {
             if let Some(owner) = self.selected_local() {
                 return Some(RenameTarget::Local(owner));
             }
@@ -87,7 +87,7 @@ impl Editor {
     fn rename_name<'a>(&'a self, target: &'a RenameTarget) -> Option<&'a str> {
         match target {
             RenameTarget::Item(_, key) => key.rsplit("::").next(),
-            RenameTarget::Local(id) => match self.session.graph.nodes.get(id)?.local_binding.as_ref()? {
+            RenameTarget::Local(id) => match self.session.graph().nodes.get(id)?.local_binding.as_ref()? {
                 LocalBinding::Named { name, .. } => Some(name),
                 _ => None,
             },
@@ -249,7 +249,7 @@ impl Editor {
     ) -> Result<()> {
         self.ensure_not_entrypoint_rename(target)?;
         let ident = syn::parse_str::<syn::Ident>(name).context("Enter a valid Rust identifier")?;
-        ensure!(ident.to_string() == name, "Enter just the name");
+        ensure!(ident == name, "Enter just the name");
         let old = self
             .rename_name(target)
             .context("Select a symbol")?
@@ -265,10 +265,10 @@ impl Editor {
         let offset = match target {
             RenameTarget::Local(id) => {
                 ensure!(
-                    !name_taken(&self.session.graph, name, Some(*id)),
+                    !name_taken(self.session.graph(), name, Some(*id)),
                     "This name is already used in this function"
                 );
-                let spans = doc.source_spans(self.session.function, &self.session.graph)?;
+                let spans = doc.source_spans(self.session.function, self.session.graph())?;
                 local_offset(&doc.source, &spans, *id, &old)?
             }
             RenameTarget::Item(kind, key) => self.declaration_for_rename(*kind, key, &old, name)?,
@@ -304,7 +304,7 @@ impl Editor {
                 }
             }
             RenameTarget::Local(_) => {
-                if let Some((&id, _)) = self.session.graph.nodes.iter().find(|(_, n)| matches!(&n.local_binding, Some(LocalBinding::Named { name: binding, .. }) if binding == name)) {
+                if let Some((&id, _)) = self.session.graph().nodes.iter().find(|(_, n)| matches!(&n.local_binding, Some(LocalBinding::Named { name: binding, .. }) if binding == name)) {
                     self.select_local(id, false);
                 }
             }

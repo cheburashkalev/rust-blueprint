@@ -61,13 +61,13 @@ fn session() -> EditorSession {
 fn conflict_is_detected_before_any_write() -> Result<()> {
     let store = MemoryStore::default();
     let mut session = session();
-    session.disconnect(session.graph.links[1]);
+    session.disconnect(session.graph().links[1]);
     session.checkpoint("edit", vec![edit("first"), edit("conflict")])?;
-    let edited = session.graph.clone();
+    let edited = session.graph().clone();
     assert!(session.navigate_history(&store, false).is_err());
-    assert_eq!(session.graph, edited);
-    assert_eq!(session.edit_history.undo_len(), 1);
-    assert_eq!(session.edit_history.redo_len(), 0);
+    assert_eq!(session.graph(), &edited);
+    assert_eq!(session.history().undo_len(), 1);
+    assert_eq!(session.history().redo_len(), 0);
     assert!(store.writes.into_inner().ok().context("writes")?.is_empty());
     Ok(())
 }
@@ -109,29 +109,25 @@ fn rollback_reverses_prior_writes_and_reports_failures() -> Result<()> {
 fn layout_and_wiring_are_distinct_history_commands() -> Result<()> {
     let store = MemoryStore::default();
     let mut s = session();
-    let original = s.graph.clone();
-    s.graph
-        .nodes
-        .get_mut(&NodeId(1))
-        .context("missing node")?
-        .position = [10., 20.];
+    let original = s.graph().clone();
+    s.position_node(NodeId(1), [10.,20.]);
     assert!(!s.checkpoint("Move", vec![])?);
-    let connected = s.graph.clone();
-    let link = s.graph.links[1];
+    let connected = s.graph().clone();
+    let link = s.graph().links[1];
     s.disconnect(link);
     assert!(s.checkpoint("Disconnect", vec![])?);
-    let disconnected = s.graph.clone();
+    let disconnected = s.graph().clone();
     s.navigate_history(&store, false)?;
-    assert_eq!(s.graph, connected);
+    assert_eq!(s.graph(), &connected);
     s.navigate_history(&store, false)?;
-    assert_eq!(s.graph, original);
+    assert_eq!(s.graph(), &original);
     s.navigate_history(&store, true)?;
     s.navigate_history(&store, true)?;
-    assert_eq!(s.graph, disconnected);
+    assert_eq!(s.graph(), &disconnected);
     let plan = s.plan_wire(link, None, None)?;
     s.apply_wire(plan, None);
     assert!(s.checkpoint("Connect", vec![])?);
-    assert!(s.graph.links.contains(&link));
+    assert!(s.graph().links.contains(&link));
     Ok(())
 }
 
@@ -140,7 +136,7 @@ fn stale_check_does_not_overwrite_the_edited_session() -> Result<()> {
     use blueprint_application::{checks::Phase, project::CHECK_PASSED};
     let mut s = session();
     s.checks.start(true);
-    s.graph.notes.insert(NodeId(1), "draft".into());
+    s.set_annotation(NodeId(1), "draft".into());
     assert!(!s.checkpoint("Annotate", vec![])?);
     assert_eq!(s.checks.cargo, Phase::Stale);
     assert!(!s.checks.accepts_results());

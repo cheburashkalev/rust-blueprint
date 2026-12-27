@@ -34,7 +34,7 @@ pub(super) fn actions(editor: &Editor) -> Result<Vec<super::node_catalog::NodeAc
 }
 
 pub(super) fn outdated_use(editor: &Editor, node: NodeId) -> Option<(String, u32, u32)> {
-    let usage = use_for_node(&editor.session.graph, node)?;
+    let usage = use_for_node(editor.session.graph(), node)?;
     let (library, _) = read(
         editor.services.documents,
         &library_path(&editor.session).ok()?,
@@ -43,7 +43,7 @@ pub(super) fn outdated_use(editor: &Editor, node: NodeId) -> Option<(String, u32
     let latest = latest_definitions(&library)
         .into_iter()
         .find(|definition| definition.id == usage.template_id)?;
-    update_available(usage, latest.version).then(|| (latest.name, usage.version, latest.version))
+    update_available(usage, latest.version).then_some((latest.name, usage.version, latest.version))
 }
 
 impl Editor {
@@ -119,14 +119,14 @@ pub(super) fn signature(definition: &Definition) -> String {
         ports
             .iter()
             .map(|port| {
-                let name = if port.kind == PortKind::Execution {
+
+                if port.kind == PortKind::Execution {
                     format!("{} · exec", port.name)
                 } else {
                     port.type_constraint
                         .as_ref()
                         .map_or_else(|| port.name.clone(), |ty| format!("{}: {ty}", port.name))
-                };
-                name
+                }
             })
             .collect::<Vec<_>>()
             .join(", ")

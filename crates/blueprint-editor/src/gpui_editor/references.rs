@@ -39,12 +39,12 @@ impl Editor {
             "Could not open the graph containing this reference"
         );
         anyhow::ensure!(
-            self.session.graph.nodes.contains_key(&node),
+            self.session.graph().nodes.contains_key(&node),
             "The referenced node is no longer in this graph"
         );
         self.selected = Some(node);
         self.canvas_state.selection.clear();
-        let position = self.session.graph.nodes[&node].position;
+        let position = self.session.graph().nodes[&node].position;
         self.pan = [
             self.bounds[0] * 0.5 - position[0] * self.zoom,
             self.bounds[1] * 0.5 - position[1] * self.zoom,

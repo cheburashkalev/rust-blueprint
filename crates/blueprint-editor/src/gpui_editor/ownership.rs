@@ -37,7 +37,7 @@ impl Editor {
                     format!("L{} · #{}", site.line, id.0),
                 )
                 .on_click(cx.listener(move |editor, _, w, cx| {
-                    if editor.session.graph.nodes.contains_key(&id)
+                    if editor.session.graph().nodes.contains_key(&id)
                         && editor
                             .ownership
                             .iter()
@@ -107,7 +107,7 @@ fn bp085_related_positions_are_checked_against_current_source() -> anyhow::Resul
         ),
     ] {
         std::fs::write(&path, source)?;
-        let mut doc = Document::open(&path)?;
+        let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let graph = doc.select_graph(0)?;
         let spans = doc.source_spans(0, &graph)?;
         let p = rustc_problem(&path, code)?;
@@ -139,7 +139,7 @@ pub(super) fn partial_move_example(
         path,
         "struct Invoice { title: String, customer: String, total: i64 }\nfn send(invoice: Invoice) {}\nfn main() {}\n",
     )?;
-    let mut doc = Document::open(path)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, path)?;
     let mut g = doc.select_graph(0)?;
     let start = *g
         .nodes
@@ -169,7 +169,7 @@ pub(super) fn partial_move_example(
             to: Pin { node: b, slot: t },
         })?;
     }
-    doc.save_graph(0, &g)?;
+    doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &g)?;
     let problem = rustc_problem(path, "E0382")?;
     Ok((doc, g, problem, split))
 }
@@ -190,7 +190,7 @@ fn bp093_move_marks_only_checked_projection() -> anyhow::Result<()> {
     );
     doc.source = doc.source.replace(".title", ".total");
     assert!(field_moves(&problem, &doc, &spans, &lines, &g).is_empty());
-    let reopened = Document::open(&path)?;
+    let reopened = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     assert_eq!(reopened.select_graph(0)?, g);
     Ok(())
 }

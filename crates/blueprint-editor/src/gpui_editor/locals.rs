@@ -1,11 +1,13 @@
+use crate::gpui_editor::graphite as theme;
 use super::{
     ClosePopup, ConfirmForm, Editor, Save,
     dock::Pane,
     input::{Change, TextInput},
     inspector::{Properties, checkbox, property},
 };
-use crate::graph::{Graph, Kind, Link, LocalBinding, Node, NodeId, Pin, RustSyntax};
-use anyhow::{Context as _, Result, ensure};
+use crate::graph::{LocalBinding, NodeId, Pin};
+#[cfg(test)] use crate::graph::Kind;
+use anyhow::{Context as _, Result};
 use gpui::{Context, Div, Entity, Focusable, Subscription, Window, div, prelude::*, px, rgb};
 
 pub(super) struct LocalName {
@@ -24,124 +26,9 @@ pub(super) struct LocalProperties {
     mutable: bool,
 }
 
-pub(super) fn name_taken(graph: &Graph, name: &str, except: Option<NodeId>) -> bool {
-    fn unraw(name: &str) -> &str {
-        name.strip_prefix("r#").unwrap_or(name)
-    }
-    let name = unraw(name);
-    graph.nodes.iter().any(|(id, n)| {
-        n.entry_inputs.iter().any(|p| unraw(&p.name) == name) ||
-        (Some(*id) != except && matches!(&n.local_binding, Some(LocalBinding::Named {name: other, ..}) if unraw(other) == name))
-    })
-}
-
-fn create_binding(graph: &mut Graph, name: String) -> Result<NodeId> {
-    let (&start, entry) = graph
-        .nodes
-        .iter()
-        .find(|(_, n)| n.kind == Kind::Start)
-        .context("Missing function entry")?;
-    let x = entry.position[0];
-    let y = if graph.nodes.len() == 1 {
-        entry.position[1]
-    } else {
-        graph
-            .nodes
-            .values()
-            .map(|n| n.position[1] + super::canvas::node_size(n)[1])
-            .fold(entry.position[1], f32::max)
-            + 36.
-    };
-    let start = Pin {
-        node: start,
-        slot: 0,
-    };
-    let next = graph.links.iter().find(|l| l.from == start).map(|l| l.to);
-    let id = graph.add(Kind::RustLet, [x + 264., y])?;
-    let initial = graph.add(Kind::Literal, [x, y + 106.])?;
-    graph
-        .nodes
-        .get_mut(&id)
-        .context("Missing local")?
-        .local_binding = Some(LocalBinding::Named {
-        name,
-        rust_type: "bool".into(),
-        mutable: false,
-        by_ref: false,
-    });
-    graph
-        .nodes
-        .get_mut(&initial)
-        .context("Missing initializer")?
-        .value = "false".into();
-    let exec = Pin { node: id, slot: 0 };
-    graph.connect(Link {
-        from: start,
-        to: exec,
-    })?;
-    if let Some(to) = next {
-        graph.connect(Link { from: exec, to })?;
-    }
-    graph.connect(Link {
-        from: Pin {
-            node: initial,
-            slot: 0,
-        },
-        to: Pin { node: id, slot: 1 },
-    })?;
-    Ok(id)
-}
-
-fn local_initializer_text(node: &Node) -> Option<&str> {
-    match node.kind {
-        Kind::Literal | Kind::RustExpr => Some(&node.value),
-        Kind::RustSyntax | Kind::RustFunctionResult if node.function.is_none() => {
-            let syntax = node.syntax.as_ref()?;
-            let [source] = syntax.fragments.as_slice() else { return None };
-            if syntax.inputs.is_empty() && syntax.variadic.is_none()
-                && Node::string_new_ident(&syn::parse_str(source).ok()?).is_some()
-            {
-                Some(source)
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-fn editable_initializer(graph: &Graph, id: NodeId) -> Option<NodeId> {
-    let source = graph
-        .links
-        .iter()
-        .find(|l| l.to == (Pin { node: id, slot: 1 }))?
-        .from
-        .node;
-    (graph
-        .nodes
-        .get(&source)
-        .and_then(local_initializer_text).is_some()
-        && !graph.links.iter().any(|l| l.to.node == source)
-        && graph.links.iter().filter(|l| l.from.node == source).count() == 1)
-        .then_some(source)
-}
-
-pub(super) fn default_expression(ty: &str) -> Option<&'static str> {
-    Some(match ty.trim().replace(' ', "").as_str() {
-        "bool" => "false",
-        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128"
-        | "usize" => "0",
-        "f32" | "f64" => "0.0",
-        "String" => "String::new()",
-        "&str" | "&'astr" | "&'staticstr" => r#""""#,
-        "char" => "'\\0'",
-        "()" => "()",
-        "Vec<String>" => "Vec::new()",
-        "serde_json::Value" => "serde_json::Value::Null",
-        _ => return None,
-    })
-}
-
+pub(super) use blueprint_application::locals::{name_taken, local_initializer_text,editable_initializer};
+#[cfg(test)]
+use blueprint_application::locals::create_binding;
 impl Editor {
     pub(super) fn select_local(&mut self, id: NodeId, naming: bool) {
         self.panel.outline = None;
@@ -165,23 +52,8 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        ensure!(
-            self.session.document
-                .as_ref()
-                .and_then(|d| d.functions.items.get(self.session.function))
-                .is_some_and(|f| f.has_body()),
-            "Select a function with a body"
-        );
         self.commit_local_name(cx)?;
-        let mut name = String::from("new_var");
-        let mut index = 1;
-        while name_taken(&self.session.graph, &name, None) {
-            name = format!("new_var_{index}");
-            index += 1;
-        }
-        let mut graph = self.session.graph.clone();
-        let id = create_binding(&mut graph, name.clone())?;
-        self.session.graph = graph;
+        let (id, name) = self.session.create_local(super::canvas::node_size)?;
         self.changed();
         self.select_local(id, true);
         self.sidebar.closed_sections.remove("Local variables");
@@ -242,22 +114,8 @@ impl Editor {
             self.panel.local_name = None;
             return Ok(());
         }
-        let ident =
-            syn::parse_str::<syn::Ident>(name).context("Enter a valid Rust variable name")?;
-        ensure!(ident.to_string() == name, "Enter just the variable name");
-        ensure!(
-            !name_taken(&self.session.graph, name, Some(edit.id)),
-            "This name is already used in this function"
-        );
-        let binding = self.session
-            .graph
-            .nodes
-            .get_mut(&edit.id)
-            .and_then(|n| n.local_binding.as_mut());
-        if let Some(LocalBinding::Named { name: old, .. }) = binding {
-            *old = name.to_owned();
-            self.changed();
-        }
+        self.session.name_local(edit.id,name)?;
+        self.changed();
         self.panel.local_name = None;
         Ok(())
     }
@@ -268,7 +126,7 @@ impl Editor {
             .flex()
             .flex_col()
             .px_1()
-            .bg(rgb(0x294b62))
+            .bg(rgb(theme::ACCENT_BG))
             .child(
                 div()
                     .flex()
@@ -322,13 +180,12 @@ impl Editor {
         mutable: bool,
         cx: &mut Context<Self>,
     ) -> Properties {
-        let initializer = self.session
-            .graph
+        let initializer = self.session.graph()
             .links
             .iter()
             .find(|l| l.to == (Pin { node: id, slot: 1 }))
             .map(|l| l.from.node);
-        let editable = editable_initializer(&self.session.graph, id);
+        let editable = editable_initializer(self.session.graph(), id);
         if self
             .panel
             .local_properties
@@ -343,7 +200,7 @@ impl Editor {
                     (
                         source,
                         property(
-                            local_initializer_text(&self.session.graph.nodes[&source]).unwrap_or_default().to_owned(),
+                            local_initializer_text(&self.session.graph().nodes[&source]).unwrap_or_default().to_owned(),
                             Self::apply_local_properties,
                             cx,
                         ),
@@ -382,7 +239,7 @@ impl Editor {
                 defaults.value(
                     "Initial value",
                     initializer
-                        .and_then(|n| self.session.graph.nodes.get(&n))
+                        .and_then(|n| self.session.graph().nodes.get(&n))
                         .map_or_else(|| "Unconnected".into(), |n| n.display_name().into_owned()),
                 );
             }
@@ -413,7 +270,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.initializer.as_ref())
         {
-            let saved = local_initializer_text(&self.session.graph.nodes[source]).unwrap_or_default();
+            let saved = local_initializer_text(&self.session.graph().nodes[source]).unwrap_or_default();
             if field.read(cx).value() != saved {
                 field.update(cx, |f, cx| f.set_value(saved.to_owned(), cx));
             }
@@ -427,16 +284,15 @@ impl Editor {
         ty: &str,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let Some(LocalBinding::Named { mutable, .. }) = self.session
-            .graph
+        let Some(LocalBinding::Named { mutable, .. }) = self.session.graph()
             .nodes
             .get(&id)
             .and_then(|n| n.local_binding.as_ref())
         else {
             anyhow::bail!("Variable no longer exists")
         };
-        let initializer = editable_initializer(&self.session.graph, id)
-            .map(|source| (source, local_initializer_text(&self.session.graph.nodes[&source]).unwrap_or_default().to_owned()));
+        let initializer = editable_initializer(self.session.graph(), id)
+            .map(|source| (source, local_initializer_text(&self.session.graph().nodes[&source]).unwrap_or_default().to_owned()));
         self.update_local(id, ty.to_owned(), *mutable, initializer.clone())?;
         self.select_local(id, false);
         if let Some(p) = &self.panel.local_properties
@@ -448,7 +304,7 @@ impl Editor {
                 && field.read(cx).value() == old
             {
                 field.update(cx, |f, cx| {
-                    f.set_value(local_initializer_text(&self.session.graph.nodes[&source]).unwrap_or_default().to_owned(), cx)
+                    f.set_value(local_initializer_text(&self.session.graph().nodes[&source]).unwrap_or_default().to_owned(), cx)
                 });
             }
         }
@@ -462,93 +318,12 @@ impl Editor {
         is_mutable: bool,
         initializer: Option<(NodeId, String)>,
     ) -> Result<()> {
-        let ty = ty.as_str();
-        if !ty.is_empty() {
-            syn::parse_str::<syn::Type>(ty).context("Invalid variable type")?;
-        }
-        let mut graph = self.session.graph.clone();
-        let Some(LocalBinding::Named {
-            name,
-            rust_type,
-            mutable,
-            ..
-        }) = graph
-            .nodes
-            .get_mut(&id)
-            .and_then(|n| n.local_binding.as_mut())
-        else {
-            anyhow::bail!("Variable no longer exists")
-        };
-        *mutable = is_mutable;
-        let old_type = rust_type.clone();
-        *rust_type = ty.into();
-        let name = name.clone();
-        if let Some((source, initial)) = initializer {
-            let node = graph
-                .nodes
-                .get_mut(&source)
-                .context("Missing initializer")?;
-            let prior = local_initializer_text(node).unwrap_or_default();
-            let value = if ty != old_type
-                && initial == prior
-                && default_expression(&old_type) == Some(initial.as_str())
-            {
-                default_expression(ty).unwrap_or(&initial)
-            } else {
-                &initial
-            };
-            let parsed = syn::parse_str::<syn::Expr>(value).context("Invalid initial value")?;
-            if prior != value {
-                if Node::is_absolute_std_string_new(&parsed) {
-                    node.use_empty_string(value.to_owned());
-                } else if Node::string_new_ident(&parsed).is_some() {
-                    // Even before rust-analyzer proves it is std's constructor,
-                    // this is a zero-argument call, never a generic Rust expression pin.
-                    node.kind = Kind::RustFunctionResult;
-                    node.value = value.into();
-                    node.syntax = Some(RustSyntax {
-                        title: "Result · String::new".into(), inputs: Vec::new(), input_types: Vec::new(),
-                        fragments: vec![value.into()], variadic: None, rust_type: None,
-                    });
-                } else {
-                    node.kind = if matches!(parsed, syn::Expr::Lit(_)) { Kind::Literal } else { Kind::RustExpr };
-                    node.value = value.to_owned();
-                    node.syntax = None;
-                }
-            }
-
-        }
-        let ambiguous = name_taken(&graph, &name, Some(id));
-        let declaration = id;
-        if ambiguous {
-            self.prepare_source_view();
-        }
-        let mut affected = std::collections::BTreeSet::from([id]);
-        for (&id, n) in &mut graph.nodes {
-            if let Some(s) = &mut n.syntax
-                && ((n.kind == Kind::RustSyntax
-                    && s.title == format!("Get · {name}")
-                    && n.value == name)
-                    || (n.kind == Kind::VariableSet
-                        && s.fragments.first() == Some(&format!("{name} = "))))
-            {
-                if ambiguous
-                    && self.local_index().and_then(|index| index.owner(id)) != Some(declaration)
-                {
-                    continue;
-                }
-                s.rust_type = (!ty.is_empty()).then(|| ty.to_owned());
-                affected.insert(id);
-            }
-        }
-        for &wire in &graph.links {
-            if affected.contains(&wire.from.node) || affected.contains(&wire.to.node) {
-                graph
-                    .check_link(wire)
-                    .context("Variable type is incompatible with a connected pin")?;
-            }
-        }
-        self.session.graph = graph;
+        let ambiguous = self.session.local_has_shadow(id);
+        if ambiguous { self.prepare_source_view(); }
+        let owners = if ambiguous {
+            self.local_index().map(|index| self.session.graph().nodes.keys().filter_map(|&n| index.owner(n).map(|owner|(n,owner))).collect())
+        } else { None };
+        let name = self.session.update_local(id, ty, is_mutable, initializer, owners.as_ref())?;
         self.changed();
         self.status = format!("Updated variable {name}");
         Ok(())
@@ -573,13 +348,13 @@ mod tests {
                 |w,cx| cx.new(|cx|Editor::new(w,cx))),
             move |cx,handle| {
                 handle.update(cx,|e,_,cx| -> Result<()> {
-                    e.install_document(Document::open(&path)?,Some(0))?;
-                    let local = create_binding(&mut e.session.graph,"frame".into())?;
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?,Some(0))?;
+                    let local = create_binding(super::super::canvas::node_size,e.session.fixture_graph_mut(),"frame".into())?;
                     e.record_change("Create test variable",Vec::new());
-                    let initial=editable_initializer(&e.session.graph,local).context("editable default")?;
+                    let initial=editable_initializer(e.session.graph(),local).context("editable default")?;
                     e.outline_local_type(local,"String",cx)?;
-                    assert_ne!(e.session.graph.nodes[&initial].kind,Kind::RustExpr);
-                    assert_eq!(e.session.graph.nodes[&initial].pin_count(false),0);
+                    assert_ne!(e.session.graph().nodes[&initial].kind,Kind::RustExpr);
+                    assert_eq!(e.session.graph().nodes[&initial].pin_count(false),0);
                     e.refresh_pin_analysis(cx);
                     let limit=std::time::Instant::now()+std::time::Duration::from_secs(65);
                     while e.pin_analysis_busy() {
@@ -587,13 +362,13 @@ mod tests {
                         anyhow::ensure!(std::time::Instant::now()<limit,"analyzer timeout");
                         std::thread::sleep(std::time::Duration::from_millis(15));
                     }
-                    let n=&e.session.graph.nodes[&initial];
+                    let n=&e.session.graph().nodes[&initial];
                     assert_eq!(n.name(),"Empty String");
                     assert_eq!(n.pin_declared_type(0,true),Some("String"));
                     assert!(e.session.live_source()?.contains("let frame: String = String::new();"));
                     e.outline_local_type(local,"bool",cx)?;
-                    assert_eq!(e.session.graph.nodes[&initial].value,"false");
-                    assert!(e.session.graph.nodes[&initial].syntax.is_none());
+                    assert_eq!(e.session.graph().nodes[&initial].value,"false");
+                    assert!(e.session.graph().nodes[&initial].syntax.is_none());
                     Ok(())
                 })??;
                 Ok(())
@@ -610,7 +385,7 @@ mod tests {
             &path,
             "fn check(new_var: bool) -> bool { let taken = new_var; taken }\nfn other() {}\n",
         )?;
-        let doc = Document::open(&path)?;
+        let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         super::super::run_window_test(
             move |cx| {
                 cx.bind_keys([KeyBinding::new("enter", ConfirmForm, Some("ProjectForm"))]);
@@ -632,7 +407,7 @@ mod tests {
             move |cx, handle| {
                 let (id, before) = handle.update(cx, |e, w, cx| -> Result<_> {
                     e.install_document(doc, Some(0))?;
-                    let before = e.session.graph.clone();
+                    let before = e.session.graph().clone();
                     e.settings.right = false;
                     e.sidebar.closed_sections.insert("Local variables");
                     e.create_local(w, cx)?;
@@ -688,16 +463,16 @@ mod tests {
                     e.apply_local_properties(cx)?;
                     assert!(e.session.live_source()?.contains("let mut flag: i64 = 42;"));
                     e.save_current();
-                    assert_eq!(Document::open(&path)?.select_graph(0)?, e.session.graph);
+                    assert_eq!(&Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?, e.session.graph());
                     assert!(std::fs::read_to_string(&path)?.contains("fn other() {}"));
-                    let saved = e.session.graph.clone();
+                    let saved = e.session.graph().clone();
                     e.create_local(w, cx)?;
                     e.history(false);
-                    assert_eq!(e.session.graph, saved);
+                    assert_eq!(e.session.graph(), &saved);
                     e.history(false);
                     e.history(false);
                     e.history(false);
-                    assert_eq!(e.session.graph, before);
+                    assert_eq!(e.session.graph(), &before);
                     Ok(())
                 })??;
                 Ok(())

@@ -169,9 +169,7 @@ fn stable_identity_source_edits(
                         .is_some_and(|ident| ident == "__rbp_debug_identity")
                 })
             {
-                let serde = derives_serde(&item.attrs)
-                    .then_some("#[serde(skip, default)] ")
-                    .unwrap_or_default();
+                let serde = if derives_serde(&item.attrs) { "#[serde(skip, default)] " } else { Default::default() };
                 let offset = fields.brace_token.span.close().byte_range().start;
                 let separator = if fields.named.is_empty() || fields.named.trailing_punct() {
                     " "
@@ -386,7 +384,7 @@ pub fn stable_debug_object_types(
                 let range = function.span().byte_range();
                 self.functions.iter().any(|trace_function| {
                     self.paths.get(trace_function.source_path.as_path()) == Some(&self.current_path)
-                        && trace_function.name == function.sig.ident.to_string()
+                        && function.sig.ident == trace_function.name
                         && trace_function.source_range.start <= range.start
                         && range.end <= trace_function.source_range.end
                 })
@@ -986,7 +984,8 @@ fn supports_trace_snapshot_type(ty: &syn::Type, local_types: &BTreeSet<String>) 
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let standard = match name_refs.as_slice() {
+
+            match name_refs.as_slice() {
                 [name]
                     if matches!(
                         *name,
@@ -1063,8 +1062,7 @@ fn supports_trace_snapshot_type(ty: &syn::Type, local_types: &BTreeSet<String>) 
                         && supports_trace_snapshot_type(type_arguments[0], local_types)
                 }
                 _ => false,
-            };
-            standard
+            }
         }
         _ => false,
     }
@@ -1294,6 +1292,7 @@ fn source_ident(ident: &syn::Ident, source: &str) -> String {
         .unwrap_or_else(|| ident.to_string())
 }
 
+#[expect(clippy::too_many_arguments, reason = "Mirrors the trace binding context and scope")]
 fn watch_bindings(
     pattern: &syn::Pat,
     ty: Option<&syn::Type>,
@@ -1802,6 +1801,7 @@ fn rust_string(value: &str) -> String {
     format!("{value:?}")
 }
 
+#[expect(clippy::too_many_arguments, reason = "Carries source spans and the selected graph watch context")]
 fn graph_watch_calls(
     runtime: &str,
     function_id: &str,
@@ -2018,9 +2018,10 @@ fn trace_snapshot_struct_fields(
 
 fn trace_snapshot_generics(
     source: &syn::Generics,
-    runtime: &str,
+    build_id: BuildId,
 ) -> (syn::Generics, BTreeSet<String>) {
-    let runtime_path: syn::Path = syn::parse_str(runtime).expect("generated runtime path");
+    let module = quote::format_ident!("{}",runtime_module_name(build_id));
+    let runtime_path: syn::Path = syn::parse_quote!(crate::#module);
     let mut generics = source.clone();
     let mut traceable_types = BTreeSet::new();
     for parameter in &source.params {
@@ -2050,7 +2051,7 @@ fn trace_snapshot_impls(
             syn::Item::Struct(item) if trace_types.contains(&item.ident.to_string()) => {
                 let name = &item.ident;
                 let (generics, generic_trace_types) =
-                    trace_snapshot_generics(&item.generics, &runtime);
+                    trace_snapshot_generics(&item.generics, build_id);
                 if !generic_trace_types.is_empty() {
                     let concrete = trace_types
                         .difference(&generic_trace_types)
@@ -2090,7 +2091,7 @@ fn trace_snapshot_impls(
             syn::Item::Enum(item) if trace_types.contains(&item.ident.to_string()) => {
                 let name = &item.ident;
                 let (generics, generic_trace_types) =
-                    trace_snapshot_generics(&item.generics, &runtime);
+                    trace_snapshot_generics(&item.generics, build_id);
                 let mut field_trace_types = trace_types.clone();
                 field_trace_types.extend(generic_trace_types);
                 let arms = item
@@ -2327,7 +2328,7 @@ fn instrument_code_inner(
                     scope,
                     range.end,
                     range,
-                    &self.code,
+                    self.code,
                     self.debug_types,
                     self.trace_types,
                 ));

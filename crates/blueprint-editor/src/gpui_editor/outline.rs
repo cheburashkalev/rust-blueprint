@@ -1,7 +1,9 @@
+use crate::gpui_editor::graphite as theme;
 use super::{
     Editor,
     canvas::{Symbol, symbol_row},
     details::{button, label},
+    graphite::{self, Icon},
     input::TextInput,
     sidebar::item,
 };
@@ -17,7 +19,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use gpui::{
-    Bounds, Context, Entity, IntoElement, canvas, div, fill, point, prelude::*, px, rgb, size,
+    Context, Entity, IntoElement, div, prelude::*, px, rgb,
 };
 use std::path::PathBuf;
 
@@ -89,7 +91,7 @@ pub(super) enum Draft {
 
 fn menu_item(id: (&'static str, usize), label: &'static str) -> gpui::Stateful<gpui::Div> {
     button(id, label)
-        .bg(rgb(0x242527))
+        .bg(rgb(theme::CARD))
         .min_h(px(24.))
         .py_0()
         .flex()
@@ -155,10 +157,12 @@ fn is_event_handler(function: &Function, handlers: &[String]) -> bool {
 
 fn outline_group_header(text: String, depth: usize) -> gpui::AnyElement {
     div()
-        .pl(px(10. + depth as f32 * 12.))
+        .min_w_0()
+        .truncate()
+        .pl(px(8. + depth as f32 * 14.))
         .py_1()
-        .text_size(px(10.))
-        .text_color(rgb(0xaab4be))
+        .text_size(px(12.))
+        .text_color(rgb(graphite::QUIET))
         .child(text)
         .into_any_element()
 }
@@ -184,21 +188,14 @@ impl Editor {
         {
             return row.into_any_element();
         }
-        let selected = index == self.session.function
-            && self.panel.outline.is_none()
-            && self.selected.is_none_or(|id| {
-                self.session.graph
-                    .nodes
-                    .get(&id)
-                    .is_some_and(|node| node.kind.is_signature_node())
-            });
+        let selected = index == self.session.function;
         let row = item(
             ("outline-function", index),
             "ƒ",
             display,
             depth,
             selected,
-            0x84c7ec,
+            graphite::ACCENT,
         )
         .on_click(
             cx.listener(move |editor, event: &gpui::ClickEvent, window, cx| {
@@ -262,10 +259,8 @@ impl Editor {
         let toolbar = div()
             .flex()
             .items_center()
-            .gap_1()
-            .px_1()
-            .py_1()
-            .bg(rgb(0x212224))
+            .gap(px(5.))
+            .pb(px(6.))
             .child(
                 self.outline_trigger(
                     OutlineMenu::Add,
@@ -276,15 +271,14 @@ impl Editor {
                         .gap_1()
                         .items_center()
                         .px_2()
-                        .h(px(23.))
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(rgb(0x4b4d50))
-                        .bg(rgb(0x333537))
+                        .h(px(29.))
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .bg(rgb(graphite::BAR))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x414448)))
-                        .child(div().text_color(rgb(0x9acf77)).child("+"))
-                        .child("Add"),
+                        .hover(|s| s.bg(rgb(graphite::HOVER)))
+                        .child(graphite::glyph(Icon::Plus, graphite::BODY))
+                        .tooltip(|_, cx| cx.new(|_| super::canvas::Hint("Add symbol".into())).into()),
                     cx,
                 ),
             )
@@ -299,8 +293,9 @@ impl Editor {
                             "Events"
                         },
                     )
-                    .bg(rgb(0x333537))
-                    .min_h(px(23.))
+                    .bg(rgb(graphite::BAR))
+                    .flex_shrink_0()
+                    .min_h(px(29.))
                     .px_2()
                     .on_click(cx.listener(|editor, _, _, cx| {
                         editor.sidebar.event_graph = !editor.sidebar.event_graph;
@@ -317,23 +312,25 @@ impl Editor {
                     has_body,
                     div()
                         .id("outline-options")
-                        .w(px(20.))
-                        .h(px(23.))
+                        .w(px(24.))
+                        .h(px(29.))
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .rounded_sm()
-                        .hover(|s| s.bg(rgb(0x414448)))
-                        .child("⋯"),
+                        .rounded(px(4.))
+                        .hover(|s| s.bg(rgb(graphite::HOVER)))
+                        .child(graphite::glyph(Icon::More, graphite::QUIET))
+                        .tooltip(|_, cx| cx.new(|_| super::canvas::Hint("Outliner options".into())).into()),
                     cx,
                 ),
             );
-        body = body.bg(rgb(0x191a1c)).child(toolbar);
+        body = body.bg(rgb(graphite::DOCK)).px(px(14.)).pt(px(7.)).child(toolbar);
         let mut function_rows = Vec::new();
         let mut alias_rows = Vec::new();
         if has_body {
-            for (id,name,ty) in local_alias::aliases(&self.session.graph) {
+            for (id,name,ty) in local_alias::aliases(self.session.graph()) {
                 if !matches(&name) && !matches(&ty){continue}
                 let row=item(("local-type",id.0),"T",format!("{name} = {ty}"),0,false,0xbda6e4)
                     .on_click(cx.listener(move|e,_,_,cx|{
@@ -407,7 +404,7 @@ impl Editor {
                 cx,
             ));
         }
-        for (&id, node) in &self.session.graph.nodes {
+        for (&id, node) in &self.session.graph().nodes {
             let Some(LocalBinding::Named {
                 name,
                 rust_type,
@@ -425,13 +422,14 @@ impl Editor {
                 self.local_name_row(edit, cx).into_any_element()
             } else {
                 let caption = format!("{}{name}", if *mutable { "mut " } else { "" });
+                let tone = super::pin_palette::tone(rust_type, Default::default());
                 let row = item(
                     ("outline-local", id.0),
-                    "●",
+                    if tone.is_some_and(|tone| tone.collection) { "▦" } else { "●" },
                     caption,
                     0,
                     selected_local == Some(id),
-                    0x82c9a0,
+                    tone.map_or(graphite::MUTED, |tone| tone.label_rgb(false)),
                 )
                 .on_click(cx.listener(
                     move |editor, event: &gpui::ClickEvent, w, cx| {
@@ -447,31 +445,48 @@ impl Editor {
                 self.context_row(row, super::outline::ContextTarget::Local(id), cx)
                     .into_any_element()
             };
-            let picker = self.rust_type_picker(
-                ("outline-local-type", id.0),
-                rust_type,
-                Some("Infer from value"),
-                caller.map_or(&[][..], |f| f.module_path()),
-                super::picker::TypeScope::Function,
-                cx,
-                move |editor, value, _, cx| {
-                    let result = editor.outline_local_type(id, value, cx);
-                    editor.report(result);
-                },
-            );
-            local_rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .bg(rgb(if selected_local == Some(id) {
-                        0x294b62
-                    } else {
-                        0x1b2026
-                    }))
-                    .child(div().flex_1().min_w_0().child(row))
-                    .child(div().w(px(94.)).pr_1().child(picker))
-                    .into_any_element(),
-            );
+            let type_caption = if rust_type.is_empty() { "Inferred" } else { rust_type }.to_owned();
+            let type_hint = format!("{type_caption} · Select to edit the local type");
+            let mut item = div()
+                .flex().flex_col().min_w_0()
+                .child(
+                    div().flex().items_center().min_w_0().rounded(px(4.))
+                        .when(selected_local == Some(id), |s| s.bg(rgb(graphite::ACCENT_BG)))
+                        .child(div().flex_1().min_w_0().child(row))
+                        .child(
+                            div().id(("outline-local-type-summary", id.0))
+                                .focusable().tab_index(0)
+                                .focus(|s| s.text_color(rgb(graphite::ACCENT_TEXT)))
+                                .max_w(px(94.)).min_w_0().flex_shrink_0()
+                                .pr(px(8.))
+                                .cursor_pointer()
+                                .font_family("Consolas").text_size(px(12.))
+                                .text_color(rgb(graphite::QUIET))
+                                .child(div().truncate().child(type_caption))
+                                .tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(type_hint.clone())).into())
+                                .on_click(cx.listener(move |editor, _, w, cx| {
+                                    editor.select_local(id, true);
+                                    editor.outline_clicked(1, w, cx);
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            if selected_local == Some(id) {
+                let picker = self.rust_type_picker(
+                    ("outline-local-type", id.0),
+                    rust_type,
+                    Some("Infer from value"),
+                    caller.map_or(&[][..], |f| f.module_path()),
+                    super::picker::TypeScope::Function,
+                    cx,
+                    move |editor, value, _, cx| {
+                        let result = editor.outline_local_type(id, value, cx);
+                        editor.report(result);
+                    },
+                );
+                item = item.child(div().pl(px(20.)).pr(px(8.)).py_1().child(picker));
+            }
+            local_rows.push(item.into_any_element());
         }
         for (index, definition) in document.functions.types.iter().enumerate() {
             let key = definition.name.clone();
@@ -611,7 +626,7 @@ impl Editor {
                         format!("{name} : {rust_type}"),
                         2,
                         false,
-                        0x9fb9da,
+                        theme::ACCENT_TEXT,
                     )
                     .on_click(cx.listener(
                         move |editor, event: &gpui::ClickEvent, w, cx| {
@@ -973,7 +988,7 @@ impl Editor {
                     name.clone(),
                     0,
                     false,
-                    if write.is_some() { 0x78ceaa } else { 0x9fb9da },
+                    if write.is_some() { 0x78ceaa } else { theme::ACCENT_TEXT },
                 );
                 field_rows.push(symbol_row(row, symbol).into_any_element());
             }
@@ -1001,7 +1016,7 @@ impl Editor {
         ] {
             if title=="Local types" && !has_body {continue;}
             let searching = !query.is_empty();
-            if (searching || self.sidebar.hide_empty) && count == 0 {
+            if (searching || !self.sidebar.show_empty) && count == 0 {
                 continue;
             }
             found |= count > 0;
@@ -1013,36 +1028,38 @@ impl Editor {
                 .h_full()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(5.))
                 .child(
-                    div()
-                        .w(px(10.))
-                        .text_color(rgb(0xaeb0b3))
-                        .child(if count == 0 {
-                            ""
-                        } else if open {
-                            "▾"
-                        } else {
-                            "▸"
-                        }),
+                    div().w(px(18.)).flex_shrink_0().when(count > 0, |slot| {
+                        slot.child(graphite::glyph(
+                            if open { Icon::Down } else { Icon::Right },
+                            graphite::QUIET,
+                        ))
+                    }),
                 )
                 .child(
                     div()
-                        .truncate()
-                        .text_size(px(11.))
+                        .flex_1().min_w_0().truncate()
+                        .text_size(px(12.))
+                        .text_color(rgb(graphite::QUIET))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(title.to_uppercase()),
                 );
             if count > 0 {
                 disclosure = disclosure.child(
                     div()
-                        .text_size(px(10.))
-                        .text_color(rgb(0xa6a9ae))
-                        .child(format!("({count})")),
+                        .text_size(px(12.))
+                        .flex_shrink_0()
+                        .font_family("Consolas")
+                        .text_color(rgb(graphite::QUIET))
+                        .child(count.to_string()),
                 );
                 if !searching {
                     disclosure =
                         disclosure
+                            .focusable()
+                            .tab_index(0)
+                            .focus(|s| s.bg(rgb(graphite::ACCENT_BG)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |e, _, _, cx| {
                                 if !e.sidebar.closed_sections.remove(title) {
@@ -1055,11 +1072,12 @@ impl Editor {
             let mut header = div()
                 .flex()
                 .items_center()
-                .h(px(25.))
-                .px_1()
-                .bg(rgb(0x303133))
-                .border_t_1()
-                .border_color(rgb(0x171819))
+                .h(px(28.))
+                .gap(px(6.))
+                .px(px(3.))
+                .when(count > 0 && title != "Functions", |s| {
+                    s.mt(px(4.)).border_t_1().border_color(rgb(graphite::SUBTLE))
+                })
                 .child(disclosure);
             if add.is_some() || matches!(title, "Types" | "Constants & statics" | "Local types") {
                 let trigger = div()
@@ -1070,36 +1088,9 @@ impl Editor {
                     .w(px(22.))
                     .h_full()
                     .cursor_pointer()
-                    .text_color(rgb(0xd6d8db))
-                    .hover(|s| s.text_color(rgb(0xb8e69c)))
-                    .child(
-                        div()
-                            .border_1()
-                            .border_color(rgb(0x84888d))
-                            .rounded_full()
-                            .w(px(15.))
-                            .h(px(15.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                canvas(
-                                    |_, _, _| (),
-                                    |bounds, _, window, _| {
-                                        let color = window.text_style().color;
-                                        for (w, h) in [(7., 1.), (1., 7.)] {
-                                            let origin =
-                                                bounds.center() - point(px(w / 2.), px(h / 2.));
-                                            window.paint_quad(fill(
-                                                Bounds::new(origin, size(px(w), px(h))),
-                                                color,
-                                            ));
-                                        }
-                                    },
-                                )
-                                .size(px(7.)),
-                            ),
-                    );
+                    .rounded(px(4.))
+                    .hover(|s| s.bg(rgb(graphite::HOVER)))
+                    .child(graphite::glyph(Icon::Plus, graphite::QUIET));
                 header = if title=="Local types" {
                     header.child(trigger.on_click(cx.listener(|e,_,_,cx|{
                         let result=e.begin_alias(None,cx);
@@ -1140,20 +1131,21 @@ impl Editor {
             .flex()
             .flex_col()
             .min_w_0()
-            .bg(rgb(0x191a1c));
+            .bg(rgb(theme::FIELD));
         let heading = div()
             .flex()
             .items_center()
             .gap_1()
             .px_2()
             .py_1()
-            .bg(rgb(0x212224))
+            .bg(rgb(theme::STRIP))
             .child(label("Entry Points"))
             .child(div().flex_1())
             .child(
                 button(("outline-event-symbols", 0usize), "Symbols")
-                    .bg(rgb(0x333537))
-                    .min_h(px(23.))
+                    .bg(rgb(graphite::BAR))
+                    .flex_shrink_0()
+                    .min_h(px(29.))
                     .px_2()
                     .on_click(cx.listener(|editor, _, _, cx| {
                         editor.sidebar.event_graph = false;
@@ -1181,17 +1173,17 @@ impl Editor {
                     .items_center()
                     .h(px(25.))
                     .px_2()
-                    .bg(rgb(0x303133))
+                    .bg(rgb(theme::BORDER))
                     .border_t_1()
-                    .border_color(rgb(0x171819))
+                    .border_color(rgb(theme::BG))
                     .text_size(px(10.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(0xaab4be))
+                    .text_color(rgb(theme::QUIET))
                     .child(group.to_uppercase())
                     .child(
                         div()
                             .ml_1()
-                            .text_color(rgb(0xa6a9ae))
+                            .text_color(rgb(theme::QUIET))
                             .child(format!("({})", group_entries.len())),
                     ),
             );
@@ -1212,8 +1204,8 @@ impl Editor {
                     }))
                 } else {
                     row.cursor_default()
-                        .text_color(rgb(0x777b80))
-                        .hover(|style| style.bg(rgb(0x1b2026)))
+                        .text_color(rgb(theme::MUTED))
+                        .hover(|style| style.bg(rgb(theme::STRIP)))
                 };
                 body = body.child(row);
                 entry_id += 1;
@@ -1224,7 +1216,7 @@ impl Editor {
                             .pr_1()
                             .pb_1()
                             .text_size(px(10.))
-                            .text_color(rgb(0x92979d))
+                            .text_color(rgb(theme::QUIET))
                             .child(entry.detail),
                     );
                 }
@@ -1235,7 +1227,7 @@ impl Editor {
                 div()
                     .p_2()
                     .text_size(px(11.))
-                    .text_color(rgb(0x92979d))
+                    .text_color(rgb(theme::QUIET))
                     .child("No application entry points were found."),
             );
         }
@@ -1256,7 +1248,7 @@ impl Editor {
                 e.sidebar.outline_menu = (e.sidebar.outline_menu != Some(kind)).then_some(kind);
                 cx.notify();
             }));
-        let wrapper = div().relative().h(px(23.)).flex_shrink_0().child(trigger);
+        let wrapper = div().relative().min_h(px(28.)).flex_shrink_0().child(trigger);
         if self.sidebar.outline_menu != Some(kind) {
             return wrapper;
         }
@@ -1273,10 +1265,10 @@ impl Editor {
             .occlude()
             .w(px(184.))
             .p_1()
-            .bg(rgb(0x242527))
-            .rounded_md()
+            .bg(rgb(theme::CARD))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .border_1()
-            .border_color(rgb(0x4e5054))
+            .border_color(rgb(theme::EDGE))
             .shadow_md()
             .on_mouse_down_out(cx.listener(move |e, event: &gpui::MouseDownEvent, _, cx| {
                 if !trigger_bounds.get().contains(&event.position) {
@@ -1322,10 +1314,10 @@ impl Editor {
         for (key, caption) in [
             "Expand all sections",
             "Collapse all sections",
-            if self.sidebar.hide_empty {
-                "Show empty sections"
-            } else {
+            if self.sidebar.show_empty {
                 "Hide empty sections"
+            } else {
+                "Show empty sections"
             },
         ]
         .into_iter()
@@ -1336,7 +1328,7 @@ impl Editor {
                     match key {
                         0 => e.sidebar.closed_sections.clear(),
                         1 => e.sidebar.closed_sections.extend(SECTIONS),
-                        _ => e.sidebar.hide_empty = !e.sidebar.hide_empty,
+                        _ => e.sidebar.show_empty = !e.sidebar.show_empty,
                     }
                     e.sidebar.outline_menu = None;
                     cx.notify();
@@ -1644,13 +1636,14 @@ impl Editor {
                                 &mut editor.panel.outline
                             {
                                 let next_name = |prefix: &str| {
-                                    (1..)
-                                        .map(|n| format!("{prefix}{n}"))
-                                        .find(|name| {
-                                            rows.iter()
-                                                .all(|(field, _)| field.read(cx).value() != name)
-                                        })
-                                        .unwrap()
+                                    let mut index = 1;
+                                    loop {
+                                        let candidate = format!("{prefix}{index}");
+                                        if rows.iter().all(|(field, _)| field.read(cx).value() != candidate) {
+                                            break candidate;
+                                        }
+                                        index += 1;
+                                    }
                                 };
                                 let name = match &mut settings.body {
                                     TypeBody::Structure { fields, .. } => {

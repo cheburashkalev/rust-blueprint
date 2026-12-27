@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::super::{Editor, analyzer::Query, shortcuts};
 use super::alignment::Alignment;
 use crate::graph::{ArgumentEdit, NodeId};
@@ -41,7 +42,7 @@ impl Editor {
         else {
             return menu;
         };
-        let Some(node) = self.session.graph.nodes.get(&id) else {
+        let Some(node) = self.session.graph().nodes.get(&id) else {
             return menu;
         };
         let count = self
@@ -54,7 +55,7 @@ impl Editor {
                     .filter(|id| !self.canvas_state.selection.contains(id)),
             )
             .filter(|id| {
-                self.session.graph
+                self.session.graph()
                     .nodes
                     .get(id)
                     .is_some_and(|n| !n.kind.is_signature_node())
@@ -138,7 +139,7 @@ impl Editor {
                 }
                 actions.push((label.into(), Action::Align(operation)));
             }
-            for &link in &self.session.graph.links {
+            for &link in &self.session.graph().links {
                 if (link.from.node == anchor || link.to.node == anchor)
                     && self.canvas_state.selection.contains(&link.from.node)
                     && self.canvas_state.selection.contains(&link.to.node)
@@ -168,9 +169,11 @@ impl Editor {
         menu = menu
             .occlude()
             .p_1()
-            .bg(rgb(0x252a31))
+            .bg(rgb(theme::CARD))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
+            .shadow_md()
             .border_1()
-            .border_color(rgb(0x50555d))
+            .border_color(rgb(theme::EDGE))
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -205,22 +208,28 @@ impl Editor {
                 .items_center()
                 .px_2()
                 .h(px(25.))
-                .text_color(rgb(if enabled { 0xe2e5e9 } else { 0x787e85 }))
+                .text_color(rgb(if enabled { theme::TEXT } else { theme::MUTED }))
                 .child(label)
                 .child(div().flex_1())
                 .child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(0x9198a0))
+                        .text_color(rgb(theme::QUIET))
                         .child(shortcut),
                 );
             if !enabled {
                 menu = menu.child(row);
                 continue;
             }
+            #[cfg(all(test, windows))]
+            let row = if matches!(action, Action::Switch) {
+                row.relative().child(super::card_skin_tests::observe_switch_call_control())
+            } else {
+                row
+            };
             menu = menu.child(
                 row.cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x354b60)))
+                    .hover(|s| s.bg(rgb(theme::ACCENT_HOVER)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.canvas_state.context = None;
                         this.selected = Some(id);
@@ -228,11 +237,13 @@ impl Editor {
                             Action::Copy => this.copy_nodes(cx),
                             Action::Duplicate => this.duplicate_nodes(),
                             Action::Align(operation) => {
+                                let mut arranged = this.session.graph().clone();
                                 operation.apply(
-                                    &mut this.session.graph,
+                                    &mut arranged,
                                     &this.canvas_state.selection,
                                     anchor,
                                 );
+                                this.session.apply_layout(arranged);
                                 this.selected = Some(anchor);
                                 this.record_change("Align nodes", Vec::new());
                                 Ok(())
@@ -267,7 +278,7 @@ impl Editor {
                                 Ok(())
                             }
                             Action::Paste => this.paste_nodes(paste_at, window, cx),
-                            Action::Switch => this.session.graph.switch_call_mode(id),
+                            Action::Switch => this.session.switch_call_mode(id),
                             Action::Argument(edit) => this.edit_node_arguments(id, edit),
                             Action::Definition => {
                                 this.canvas_definition(id, cx);

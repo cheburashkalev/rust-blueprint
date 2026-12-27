@@ -279,9 +279,9 @@ fn native_arrange_uses_toolbar_command_undo_and_sidecar() -> Result<()> {
         },
         move |cx, handle| {
             let (before, after) = handle.update(cx, |e, w, cx| -> Result<_> {
-                e.install_document(Document::open(&path)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                 let Fixture { graph, branch, .. } = fixture(true)?;
-                e.session.graph = graph;
+                *e.session.fixture_graph_mut() = graph;
                 e.selected = Some(branch);
                 e.zoom = 0.79;
                 e.pan = [44., 69.];
@@ -289,10 +289,10 @@ fn native_arrange_uses_toolbar_command_undo_and_sidecar() -> Result<()> {
                 e.save()?;
                 let pan = e.pan;
                 let zoom = e.zoom;
-                let before = e.session.graph.clone();
+                let before = e.session.graph().clone();
                 let source = std::fs::read(&path)?;
                 e.dispatch(Command::Arrange(Mode::Connected), w, cx);
-                let after = e.session.graph.clone();
+                let after = e.session.graph().clone();
                 assert_ne!(before, after);
                 assert_eq!(e.pan, pan);
                 assert_eq!(e.zoom, zoom);
@@ -300,18 +300,18 @@ fn native_arrange_uses_toolbar_command_undo_and_sidecar() -> Result<()> {
                 assert_eq!(before.links, after.links);
                 no_overlaps(&after);
                 e.dispatch(Command::Arrange(Mode::Connected), w, cx);
-                assert_eq!(e.session.graph, after);
+                assert_eq!(e.session.graph(), &after);
                 e.dispatch(Command::Undo(false), w, cx);
-                assert_eq!(e.session.graph, before, "one Undo restores the previous layout");
+                assert_eq!(e.session.graph(), &before, "one Undo restores the previous layout");
                 e.dispatch(Command::Undo(true), w, cx);
-                assert_eq!(e.session.graph, after);
+                assert_eq!(e.session.graph(), &after);
                 e.save()?;
                 assert_eq!(
                     std::fs::read(&path)?,
                     source,
                     "Arrange must not rewrite Rust"
                 );
-                assert_eq!(Document::open(&path)?.select_graph(0)?, after);
+                assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?, after);
                 let generated = dir.path().join("generated.exe");
                 let output = std::process::Command::new("rustc")
                     .arg("--edition=2024")
@@ -397,7 +397,7 @@ fn native_arrange_saved_dense_snapshot() -> Result<()> {
         },
         move |cx, handle| {
             let (before, after) = handle.update(cx, |e, w, cx| -> Result<_> {
-                let doc = Document::open(&path)?;
+                let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 let main = doc
                     .functions
                     .items
@@ -407,7 +407,7 @@ fn native_arrange_saved_dense_snapshot() -> Result<()> {
                 e.install_document(doc, Some(main))?;
                 e.selected = None;
                 e.canvas_state.selection.clear();
-                let before = e.session.graph.clone();
+                let before = e.session.graph().clone();
                 let source = e.session.live_source()?;
                 let camera = (e.pan, e.zoom);
                 anyhow::ensure!(
@@ -415,17 +415,17 @@ fn native_arrange_saved_dense_snapshot() -> Result<()> {
                     "expected saved dense graph"
                 );
                 e.dispatch(Command::Arrange(Mode::Connected), w, cx);
-                let after = e.session.graph.clone();
+                let after = e.session.graph().clone();
                 assert_eq!(after.links, before.links);
                 assert_eq!(e.session.live_source()?, source);
                 assert_eq!((e.pan, e.zoom), camera);
                 no_overlaps(&after);
                 e.dispatch(Command::Arrange(Mode::Connected), w, cx);
-                assert_eq!(e.session.graph, after, "idempotent on real dense graph");
+                assert_eq!(e.session.graph(), &after, "idempotent on real dense graph");
                 e.dispatch(Command::Undo(false), w, cx);
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 e.dispatch(Command::Undo(true), w, cx);
-                assert_eq!(e.session.graph, after);
+                assert_eq!(e.session.graph(), &after);
                 if persist {
                     let bytes = std::fs::read(&path)?;
                     e.save()?;
@@ -434,7 +434,7 @@ fn native_arrange_saved_dense_snapshot() -> Result<()> {
                         bytes,
                         "arranging preserves saved Rust"
                     );
-                    assert_eq!(Document::open(&path)?.select_graph(main)?, after);
+                    assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(main)?, after);
                 }
                 Ok((before, after))
             })??;

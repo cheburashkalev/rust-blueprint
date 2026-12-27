@@ -231,14 +231,11 @@ impl Graph {
         let mut result: BTreeMap<_, _> = self
             .nodes
             .iter()
-            .filter_map(|(&id, node)| {
-                matches!(node.kind, Kind::RustAction(RustAction::Break(_))).then(|| {
-                    (
-                        id,
-                        BreakTargets::unavailable(id, "not reachable from a function entry"),
-                    )
-                })
-            })
+            .filter(|(_, node)| matches!(node.kind, Kind::RustAction(RustAction::Break(_))))
+            .map(|(&id, _)| (
+                id,
+                BreakTargets::unavailable(id, "not reachable from a function entry"),
+            ))
             .collect();
         if result.is_empty() {
             return result;

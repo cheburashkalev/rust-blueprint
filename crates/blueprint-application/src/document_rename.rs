@@ -2,14 +2,6 @@ use super::*;
 use crate::graph::{HttpAction, Kind};
 
 impl Document {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn sidecar_edit(
-        &self,
-        updated: &str,
-    ) -> Result<Option<(PathBuf, String, String)>> {
-        self.check_snapshot()?;
-        self.plan_sidecar_edit(updated)
-    }
 
     pub fn sidecar_edit_with(&self, store: &dyn crate::ports::DocumentStore, updated: &str) -> Result<Option<(PathBuf, String, String)>> {
         self.check_snapshot_with(store)?;

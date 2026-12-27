@@ -55,6 +55,7 @@ shortcuts! {
     INFO => HoverInfo, None, "Ctrl+I", ["ctrl-i"];
     RUN => Run, None, "Ctrl+F5", ["ctrl-f5"];
     DEBUG_RUN => DebugRun, Some("Blueprint && !TextInput"), "F5", ["f5"];
+    CONTENT_DRAWER => ToggleDrawer, CANVAS, "Ctrl+J", ["ctrl-j"];
     NEXT_DIAGNOSTIC => NextDiagnostic, None, "Ctrl+F8", ["ctrl-f8"];
     CHECK => Check, None, "Ctrl+Shift+B", ["ctrl-shift-b"];
     DEBUG_INTO => DebugStepInto, Some("Blueprint && !TextInput"), "F11", ["f11"];

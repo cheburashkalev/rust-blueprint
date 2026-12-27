@@ -397,6 +397,7 @@ fn shared_row(
         .map_or_else(|| (target, cost(target)), |(score, _, at)| (at, score))
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep the view builder inputs explicit at the call site")]
 fn place_shared(
     net: &Net,
     order: &[NodeId],

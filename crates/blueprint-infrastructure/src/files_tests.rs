@@ -50,7 +50,7 @@ fn renaming_and_removing_modules_preserves_rust_names_and_target_root() -> Resul
         .parent()
         .context("Missing root")?
         .join("src/main.rs");
-    let mut document = Document::open(&main)?;
+    let mut document = Document::open_with(&crate::storage::Disk, &main)?;
     let child = symbols::create_module(
         &crate::storage::Disk,
         &mut document,
@@ -135,7 +135,7 @@ fn folder_creation_connects_mod_rs() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let main = dir.path().join("main.rs");
     fs::write(&main, "fn main() {}")?;
-    let mut document = Document::open(&main)?;
+    let mut document = Document::open_with(&crate::storage::Disk, &main)?;
     let directory = document
         .path
         .parent()

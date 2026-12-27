@@ -1,11 +1,14 @@
 use super::{Editor, pin_palette::{self, Tone}};
-use crate::graph::{InferredPins, Node, Pin, Signal};
+use crate::graph::{CollectionShape, InferredPins, Node, NodeId, Pin, Signal};
 use std::{borrow::Cow, cell::OnceCell, collections::BTreeMap};
 
 #[path = "pin_borrow.rs"]
 mod borrow;
 pub(super) use borrow::MutableBorrow;
 
+#[cfg(all(test, windows))]
+#[path = "add_pin_tint_tests.rs"]
+pub(super) mod add_pin_tint_tests;
 pub(super) struct PinView<'a> {
     pub(super) name: &'a str,
     pub(super) signal: Signal,
@@ -124,11 +127,53 @@ impl<'a> PinViews<'a> {
         }
     }
 
+    /// Text tint for an Add pin control follows the *new input*, not the
+    /// container icon. Do not extrapolate from a tuple's or a map's slots.
+    pub(super) fn add_pin_tint(&self, id: NodeId) -> Option<u32> {
+        let node = self.editor.session.graph().nodes.get(&id)?;
+        let syntax = node.syntax.as_ref()?;
+        syntax.variadic.as_ref()?;
+        let shape = node.collection_shape()?;
+        if !matches!(shape, CollectionShape::Vec | CollectionShape::Array | CollectionShape::Set) {
+            return None;
+        }
+        let input = |index| self.get(Pin { node: id, slot: node.kind.inputs().len() + index }, false);
+        let tone = if syntax.inputs.is_empty() {
+            let output = Pin { node: id, slot: 0 };
+            let exact = self.inferred.label(output, true).or_else(|| node.pin_declared_type(0, true));
+            exact
+                .and_then(|ty| shape.homogeneous_element_type(ty))
+                .and_then(|element| pin_palette::tone(&element, Default::default()))
+                // A resolved Vec or structural array palette already derives
+                // the element hue, including short Vec verified by analysis.
+                .or_else(|| {
+                    self.get(output, true)?.tone.filter(|tone| tone.collection)
+                })?
+        } else {
+            let first = input(0)?;
+            let ty = first.data_type()?;
+            let tone = first.tone?;
+            (1..syntax.inputs.len()).all(|index| {
+                input(index).is_some_and(|other| {
+                    other.tone == Some(tone) && other.data_type().is_some_and(|other_type| {
+                        ty.chars().filter(|ch| !ch.is_whitespace())
+                            .eq(other_type.chars().filter(|ch| !ch.is_whitespace()))
+                    })
+                })
+            }).then_some(tone)?
+        };
+        Some(match tone.rgb {
+            // The raw pin hues for bool and String do not meet text contrast
+            // on hover/focus backgrounds. Reuse their readable palette shades.
+            pin_palette::BOOLEAN | pin_palette::STRING => tone.label_rgb(true),
+            _ => tone.rgb,
+        })
+    }
+
     fn source(&self, pin: Pin) -> Option<Pin> {
         self.incoming
             .get_or_init(|| {
-                self.editor.session
-                    .graph
+                self.editor.session.graph()
                     .links
                     .iter()
                     .map(|link| (link.to, link.from))
@@ -139,7 +184,7 @@ impl<'a> PinViews<'a> {
     }
 
     pub(super) fn get(&self, pin: Pin, output: bool) -> Option<PinView<'a>> {
-        let node = self.editor.session.graph.nodes.get(&pin.node)?;
+        let node = self.editor.session.graph().nodes.get(&pin.node)?;
         let hint = self.inferred.label(pin, output);
         let mut view = PinView::new(node, pin.slot, output, hint)?;
         if view.mutable_borrow.is_none()

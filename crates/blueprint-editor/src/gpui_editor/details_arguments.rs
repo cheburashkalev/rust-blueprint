@@ -1,4 +1,5 @@
 //! Inline Details drafts are bound to the original pin, source, and type.
+use crate::gpui_editor::graphite as theme;
 use super::{Editor, action, checkbox};
 use crate::{
     gpui_editor::{
@@ -163,8 +164,7 @@ impl Editor {
             });
             return Ok(());
         }
-        let node = self.session
-            .graph
+        let node = self.session.graph()
             .nodes
             .get(&pin.node)
             .context("This pin no longer exists")?;
@@ -173,7 +173,7 @@ impl Editor {
             "The value changed; press Esc to restore it"
         );
         ensure!(
-            !self.session.graph.links.iter().any(|link| link.to == pin),
+            !self.session.graph().links.iter().any(|link| link.to == pin),
             "This input is connected; disconnect it before editing"
         );
         let kind = self
@@ -189,8 +189,7 @@ impl Editor {
     }
 
     fn sync_argument_field(&mut self, pin: Pin, kind: Literal, cx: &mut Context<Self>) {
-        let source = self.session
-            .graph
+        let source = self.session.graph()
             .nodes
             .get(&pin.node)
             .and_then(|n| n.default_at(pin.slot))
@@ -240,15 +239,15 @@ impl Editor {
     pub(super) fn argument_control(&mut self, pin: Pin, cx: &mut Context<Self>) -> gpui::Div {
         use crate::gpui_editor::canvas::Hint;
         let row = div().flex().flex_col().w_full().gap(px(3.)).min_w_0();
-        if self.session.graph.links.iter().any(|link| link.to == pin) {
+        if self.session.graph().links.iter().any(|link| link.to == pin) {
             return row.child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(0xb3c3d5))
+                    .text_color(rgb(theme::BODY))
                     .child("Connected"),
             );
         }
-        let Some(node) = self.session.graph.nodes.get(&pin.node) else {
+        let Some(node) = self.session.graph().nodes.get(&pin.node) else {
             return row;
         };
         if node
@@ -273,7 +272,7 @@ impl Editor {
                     .min_w_0()
                     .truncate()
                     .text_size(px(10.))
-                    .text_color(rgb(0xb3c3d5))
+                    .text_color(rgb(theme::BODY))
                     .child(format!("Saved: {raw}"))
                     .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
             )
@@ -292,7 +291,7 @@ impl Editor {
             return row.child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(0xb3c3d5))
+                    .text_color(rgb(theme::BODY))
                     .child("Connect a typed value"),
             );
         };
@@ -307,8 +306,7 @@ impl Editor {
                                 e.literal_kind(pin) == Some(Literal::Boolean),
                                 "Input type changed"
                             );
-                            let checked = e.session
-                                .graph
+                            let checked = e.session.graph()
                                 .nodes
                                 .get(&pin.node)
                                 .and_then(|n| n.default_at(pin.slot))

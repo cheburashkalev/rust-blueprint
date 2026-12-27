@@ -886,7 +886,7 @@ fn vec_mode_round_trip() -> Result<()> {
     let mut g = f.graph(&out)?;
     let id = find(&g)?;
     assert_eq!(
-        g.nodes[&id].syntax.as_ref().unwrap().vec_repeat(),
+        g.nodes[&id].syntax.as_ref().and_then(|syntax|syntax.vec_repeat()),
         Some(true)
     );
     g.set_vec_repeat(id, false)?;

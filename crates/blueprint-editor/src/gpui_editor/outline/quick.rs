@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{
     AddSymbol, Draft, Editor, Functions, MemberKind, TextInput, TypeKind, TypeSettings, label,
 };
@@ -314,7 +315,7 @@ impl Editor {
         };
         let name = edit.input.read(cx).value().trim();
         let ident = syn::parse_str::<syn::Ident>(name).context("Enter a valid Rust identifier")?;
-        ensure!(ident.to_string() == name, "Enter just the name");
+        ensure!(ident == name, "Enter just the name");
         let old = edit.key.rsplit("::").next().unwrap_or(&edit.key);
         if old != name && edit.existing {
             let target = super::RenameTarget::Item(edit.kind, edit.key.clone());
@@ -392,7 +393,7 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .px_1()
-                .bg(rgb(0x294b62))
+                .bg(rgb(theme::ACCENT_BG))
                 .child(row)
                 .children(edit.error.clone().map(label))
                 .on_action(cx.listener(|e, _: &ConfirmForm, w, cx| e.finish_symbol_name(w, cx)))

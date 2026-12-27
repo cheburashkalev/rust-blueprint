@@ -14,6 +14,195 @@ pub struct OpenedDocument {
     pub constructors_changed: bool,
 }
 
+pub enum OpenedWorkspace {
+    Standalone,
+    Cargo {
+        manifest: PathBuf,
+        opened: OpenedDocument,
+    },
+}
+
+impl EditorSession {
+    pub fn ensure_switch_allowed(&self) -> Result<()> {
+        ensure!(self.job.is_none(), "Stop Cargo before switching projects");
+        Ok(())
+    }
+
+    // Prepare everything off to the side. A failed load must leave the current
+    // graph, analyzer, histories and debugger intact.
+    fn new_workspace(services: crate::ports::Services, graph: Graph) -> Self {
+        Self::new(
+            graph,
+            Default::default(),
+            crate::analysis::Analyzer::new(
+                services.analyzer,
+                services.documents,
+                services.std_source_path,
+            ),
+        )
+    }
+
+    fn activate_workspace(&mut self, mut next: Self) {
+        next.plugins = std::mem::take(&mut self.plugins);
+        next.standard = self.standard.take();
+        next.execution_preferences = std::mem::take(&mut self.execution_preferences);
+        *self = next;
+    }
+
+    pub fn open_plugin_sample(
+        &mut self,
+        services: crate::ports::Services,
+        index: usize,
+    ) -> Result<()> {
+        self.ensure_switch_allowed()?;
+        let graph = self
+            .plugins
+            .items
+            .get(index)
+            .context("Missing plugin")?
+            .sample()?;
+        self.activate_workspace(Self::new_workspace(services, graph));
+        Ok(())
+    }
+
+    pub fn open_workspace(
+        &mut self,
+        services: crate::ports::Services,
+        path: &Path,
+    ) -> Result<OpenedWorkspace> {
+        self.ensure_switch_allowed()?;
+        let migrated;
+        let manifest = if path.extension().is_some_and(|e| e == "blueprint") {
+            let graph = project::open_using(services.documents, path, &self.plugins)?;
+            if !crate::http_api::graph::needs_server(&graph) {
+                let mut next = Self::new_workspace(services, graph);
+                next.standalone = Some(path.into());
+                self.activate_workspace(next);
+                return Ok(OpenedWorkspace::Standalone);
+            }
+            migrated = project::migrate_http_project_using(
+                path,
+                path.parent().context("Missing folder")?,
+                &self.plugins,
+                services.documents,
+                services.project_artifacts,
+            )?;
+            migrated.as_path()
+        } else {
+            path
+        };
+        let project = CargoProject::open_blueprint_using(
+            manifest,
+            services.command_output,
+            services.manifests,
+        )?;
+        let target = project
+            .preferred_target(manifest)
+            .context("Project has no Cargo target")?;
+        let source = services
+            .documents
+            .canonicalize(&project.packages[target.0].targets[target.1].src_path)?;
+        let doc = Document::open_with(services.documents, &source)?;
+        let manifest = project.workspace_root.join("Cargo.toml");
+        let mut next = Self::new_workspace(services, Graph::empty());
+        next.project = Some(project);
+        next.target = Some(target);
+        let opened = next.install_document(services.documents, doc, None)?;
+        self.activate_workspace(next);
+        Ok(OpenedWorkspace::Cargo { manifest, opened })
+    }
+
+    pub fn open_target(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        target: (usize, usize),
+    ) -> Result<OpenedDocument> {
+        let source = &self
+            .project
+            .as_ref()
+            .context("Open a project")?
+            .packages
+            .get(target.0)
+            .and_then(|package| package.targets.get(target.1))
+            .context("Target no longer exists")?
+            .src_path;
+        let path = self.source_in_workspace(store, source)?;
+        let opened = self.install_source(store, &path, None, Some(target))?;
+        self.active_cargo_configuration = None;
+        Ok(opened)
+    }
+
+    pub fn open_source(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        path: &Path,
+        index: Option<usize>,
+    ) -> Result<OpenedDocument> {
+        let path = self.source_in_workspace(store, path)?;
+        let target = self.target_for_source(store, &path);
+        self.install_source(store, &path, index, target)
+    }
+
+    fn install_source(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        path: &Path,
+        index: Option<usize>,
+        target: Option<(usize, usize)>,
+    ) -> Result<OpenedDocument> {
+        let doc = Document::open_with(store, path)?;
+        let previous = self.target;
+        self.target = target.or(previous);
+        match self.install_document(store, doc, index) {
+            Ok(opened) => {
+                if self.target != previous {
+                    self.active_cargo_configuration = None;
+                }
+                Ok(opened)
+            }
+            Err(error) => {
+                self.target = previous;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn select_failed_test(&mut self, index: usize) -> Result<()> {
+        let failure = self
+            .test_failures
+            .get(index)
+            .context("Test result expired. Run the test again.")?;
+        let mut configuration = failure
+            .configuration
+            .clone()
+            .or_else(|| self.active_cargo_configuration.clone())
+            .filter(|configuration| configuration.action == project::CargoAction::Test)
+            .context("Select a Cargo Test configuration before rerunning a failed test")?;
+        configuration.test_filter.clone_from(&failure.name);
+        self.activate_cargo_configuration(configuration)
+    }
+
+    pub fn close_tab(
+        &mut self,
+        store: &dyn crate::ports::DocumentStore,
+        path: &Path,
+    ) -> Result<Option<OpenedDocument>> {
+        let mut opened = None;
+        if self.document.as_ref().is_some_and(|doc| doc.path == path) {
+            if let Some(other) = self.tabs.iter().rev().find(|p| *p != path) {
+                opened =
+                    Some(self.install_document(store, Document::open_with(store, other)?, None)?);
+            } else {
+                self.document = None;
+                self.function = 0;
+                self.set_graph(Graph::empty());
+            }
+        }
+        self.tabs.retain(|p| p != path);
+        Ok(opened)
+    }
+}
+
 pub fn same_file(store: &dyn crate::ports::DocumentStore, left: &Path, right: &Path) -> bool {
     store.canonicalize(left)
         .ok()
@@ -147,15 +336,14 @@ pub fn project_trace_map(
             }
         }
     }
-    if let Some(document) = active_document {
-        if !files.iter().any(|(path, _, _)| path == &document.identity) {
+    if let Some(document) = active_document
+        && !files.iter().any(|(path, _, _)| path == &document.identity) {
             files.insert((
                 document.identity.clone(),
                 "active document".into(),
                 Vec::new(),
             ));
         }
-    }
     for (path, package, module) in files {
         if active_document.is_some_and(|document| document.identity == path) {
             add_document_to_trace_map(

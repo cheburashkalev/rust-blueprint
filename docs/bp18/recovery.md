@@ -34,11 +34,11 @@
 ## Автоматические проверки
 
 ```powershell
-cargo test --locked -p blueprint-application --lib recovery_bp183_project_sidecars_open_after_relocation_to_unicode_path
-cargo test --locked -p blueprint-application --lib interrupted_save_reopens_a_consistent_pair_at_each_boundary
-cargo test --locked -p blueprint-application --lib recovery_preserves_external_changes_and_damaged_journals
-cargo test --locked -p blueprint-application --lib newer_format_is_readable_from_rust_and_all_document_writes_are_rejected
-cargo test --locked -p blueprint-application --lib compare_and_copy_preserve_the_original_and_all_saved_functions
+cargo test --locked -p blueprint-infrastructure --lib recovery_bp183_project_sidecars_open_after_relocation_to_unicode_path
+cargo test --locked -p blueprint-infrastructure --lib interrupted_save_reopens_a_consistent_pair_at_each_boundary
+cargo test --locked -p blueprint-infrastructure --lib recovery_preserves_external_changes_and_damaged_journals
+cargo test --locked -p blueprint-infrastructure --lib newer_format_is_readable_from_rust_and_all_document_writes_are_rejected
+cargo test --locked -p blueprint-infrastructure --lib compare_and_copy_preserve_the_original_and_all_saved_functions
 cargo test --locked -p blueprint-infrastructure --lib missing_analyzer_reports_how_to_install_it
 cargo test --locked -p blueprint-infrastructure --lib cargo_test_job_reports_command_and_classifies_real_results
 ```

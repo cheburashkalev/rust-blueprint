@@ -108,7 +108,7 @@ impl Editor {
                 self.services.documents,
                 &folder,
                 self.session.function,
-                &self.session.graph,
+                self.session.graph(),
                 (self.pan, self.zoom, self.selected),
             )?;
             self.status = format!("Saved a separate copy at {}", path.display());
@@ -128,77 +128,32 @@ impl Editor {
         }
     }
     pub(super) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
-        ensure!(
-            self.session.job.is_none(),
-            "Stop Cargo before switching projects"
-        );
-        if path.extension().is_some_and(|e| e == "blueprint") {
-            let graph = project::open_using(self.services.documents, path, &self.session.plugins)?;
-            if !self.leave_document() {
-                return Ok(());
-            }
-            if crate::http_api::graph::needs_server(&graph) {
-                let manifest = project::migrate_http_project_using(
-                    path,
-                    path.parent().context("Missing folder")?,
-                    &self.session.plugins,
-                    self.services.documents,
-                    self.services.project_artifacts,
-                )?;
-                return self.open_manifest(&manifest, cx);
-            }
-            self.dismiss_welcome();
-            self.session.project = None;
-            self.session.document = None;
-            self.session.standalone = Some(path.into());
-            self.session.files.clear();
-            self.session.tabs.clear();
-            self.session.problems.clear();
-            self.session.checks = Default::default();
-            self.session.preflight.clear();
-            self.session.analyzer.restart();
-            self.session.calls.clear();
-            self.session.handlers.clear();
-            self.session.target = None;
-            self.session.active_cargo_configuration = None;
-            self.libs = Default::default();
-            self.set_graph(graph);
-            return Ok(());
-        }
-        self.open_manifest(path, cx)
-    }
-    fn open_manifest(&mut self, manifest: &Path, cx: &mut Context<Self>) -> Result<()> {
-        let p = CargoProject::open_blueprint_using(manifest, self.services.command_output, self.services.manifests)?;
-        let target = p
-            .preferred_target(manifest)
-            .context("Project has no Cargo target")?;
-        let source = self.services.documents.canonicalize(&p.packages[target.0].targets[target.1].src_path)?;
-        let doc = Document::open_with(self.services.documents, &source)?;
+        self.session.ensure_switch_allowed()?;
         if !self.leave_document() {
             return Ok(());
         }
-        let manifest = p.workspace_root.join("Cargo.toml");
+        let opened = self.session.open_workspace(self.services, path)?;
+        self.show_workspace(opened, cx)
+    }
+
+    pub(super) fn show_workspace(&mut self, workspace: OpenedWorkspace, cx: &mut Context<Self>) -> Result<()> {
         self.dismiss_welcome();
         self.sidebar = Default::default();
         self.file_actions.dismiss();
-        self.session.project = Some(p);
-        self.session.target = Some(target);
-        self.session.active_cargo_configuration = None;
-        self.session.standalone = None;
-        self.session.tabs.clear();
-        self.session.last_functions.clear();
-        self.session.navigation.clear();
-        self.session.problems.clear();
-        self.session.checks = Default::default();
-        self.session.preflight.clear();
         self.libs = Default::default();
         self.console.clear();
-        self.install_document(doc, None)?;
-        self.settings.recent.retain(|p| p != &manifest);
-        self.settings.recent.insert(0, manifest);
-        self.settings.recent.truncate(12);
-        self.save_settings()?;
-        self.refresh_libraries(cx);
+        self.clear_execution_view();
+        match workspace {
+            OpenedWorkspace::Standalone => self.reset_graph_view(),
+            OpenedWorkspace::Cargo { manifest, opened } => {
+                self.show_installed_document(opened);
+                self.settings.recent.retain(|p| p != &manifest);
+                self.settings.recent.insert(0, manifest);
+                self.settings.recent.truncate(12);
+                self.save_settings()?;
+                self.refresh_libraries(cx);
+            }
+        }
         Ok(())
     }
 
@@ -237,18 +192,12 @@ impl Editor {
     }
 
     pub(super) fn open_source(&mut self, path: &Path, index: Option<usize>) -> Result<()> {
-        let path = self.session.source_in_workspace(self.services.documents, path)?;
-        let matching_target = self.session.target_for_source(self.services.documents, &path);
         if !self.leave_document() {
             return Ok(());
         }
-        if let Some(target) = matching_target {
-            if self.session.target != Some(target) {
-                self.session.active_cargo_configuration = None;
-            }
-            self.session.target = Some(target);
-        }
-        self.install_document(Document::open_with(self.services.documents, &path)?, index)
+        let opened = self.session.open_source(self.services.documents, path, index)?;
+        self.show_installed_document(opened);
+        Ok(())
     }
 
     pub(super) fn focus_debug_node(
@@ -283,7 +232,7 @@ impl Editor {
             self.open_source(&trace_function.source_path, Some(function_index))?;
         }
         ensure!(
-            self.session.graph.nodes.contains_key(&node_id),
+            self.session.graph().nodes.contains_key(&node_id),
             "The stopped graph node is unavailable in the current document"
         );
         self.canvas_state.selection.clear();
@@ -324,7 +273,7 @@ impl Editor {
         {
             self.pan = pan;
             self.zoom = zoom.clamp(0.1, 2.5);
-            self.selected = selected.filter(|id| self.session.graph.nodes.contains_key(id));
+            self.selected = selected.filter(|id| self.session.graph().nodes.contains_key(id));
         }
     }
     fn refresh_files(&mut self) {
@@ -363,8 +312,7 @@ impl Editor {
     pub(super) fn enter_definition(&mut self, id: NodeId) -> bool {
         let result = (|| {
             let node = self
-                .session
-                .graph
+                .session.graph()
                 .nodes
                 .get(&id)
                 .context("Select a call or route")?;
@@ -425,7 +373,7 @@ impl Editor {
                 Document::open_with(self.services.documents, &path).and_then(|doc| self.install_document(doc, Some(idx)));
             if result.is_ok() {
                 self.session.navigation.pop();
-                self.selected = self.session.graph.nodes.contains_key(&id).then_some(id);
+                self.selected = self.session.graph().nodes.contains_key(&id).then_some(id);
                 self.frame_selection();
             }
             self.report(result);
@@ -471,7 +419,7 @@ impl Editor {
                         .as_ref()
                         .is_some_and(|d| &d.path == path)
                 {
-                    &self.session.graph
+                    self.session.graph()
                 } else {
                     saved = doc.select_graph(index)?;
                     &saved
@@ -497,7 +445,7 @@ impl Editor {
             trace_map
         } else {
             let mut trace_map = project::tracing::TraceMap::new();
-            let compilation = self.session.plugins.compile_mapped(&self.session.graph)?;
+            let compilation = self.session.plugins.compile_mapped(self.session.graph())?;
             let source_range = 0..compilation.code.len();
             let nodes = compilation
                 .nodes
@@ -507,7 +455,7 @@ impl Editor {
                     source_range: source_range.clone(),
                 })
                 .collect();
-            record_variable_reads(&mut trace_map, "standalone::main", &self.session.graph);
+            record_variable_reads(&mut trace_map, "standalone::main", self.session.graph());
             trace_map.add_function(project::tracing::TraceFunction {
                 id: "standalone::main".into(),
                 name: "main".into(),
@@ -625,36 +573,7 @@ impl Editor {
     }
 
     pub(super) fn rerun_failed_test(&mut self, index: usize, cx: &mut Context<Self>) -> Result<()> {
-        let test_name = self
-            .session.test_failures
-            .get(index)
-            .context("Test result expired. Run the test again.")?
-            .name
-            .clone();
-        let mut configuration = self
-            .session.test_failures
-            .get(index)
-            .and_then(|failure| failure.configuration.clone())
-            .or_else(|| self.session.active_cargo_configuration.clone())
-            .filter(|configuration| configuration.action == project::CargoAction::Test)
-            .context("Select a Cargo Test configuration before rerunning a failed test")?;
-        let project = self
-            .session
-            .project
-            .as_ref()
-            .context("Open the test workspace first")?;
-        project.configured_command(&configuration)?;
-        self.session.target = Some(
-            project
-                .target_index(
-                    &configuration.package_id,
-                    &configuration.target_name,
-                    &configuration.target_kind,
-                )
-                .context("The test target no longer exists")?,
-        );
-        configuration.test_filter = test_name;
-        self.session.active_cargo_configuration = Some(configuration);
+        self.session.select_failed_test(index)?;
         self.execute(false, cx);
         Ok(())
     }
@@ -707,8 +626,7 @@ impl Editor {
             ensure!(
                 check_saved
                     || self
-                        .session
-                        .graph
+                        .session.graph()
                         .http_issues(&self.session.handlers)
                         .is_empty(),
                 "Resolve graph issues in Problems before building"
@@ -926,8 +844,7 @@ impl Editor {
         self.report(result);
         if !self.session.preflight.is_empty()
             || !self
-                .session
-                .graph
+                .session.graph()
                 .http_issues(&self.session.handlers)
                 .is_empty()
         {
@@ -1038,7 +955,7 @@ impl Editor {
                     self.clone_loader = None;
                     match result {
                         Ok(manifest) => {
-                            let opened = self.open_manifest(&manifest, cx);
+                            let opened = self.open_path(&manifest, cx);
                             self.report(opened);
                         }
                         Err(error) => {
@@ -1086,11 +1003,10 @@ impl Editor {
                         self.selected_debug_stop_sequence = Some(snapshot.stop_sequence);
                     }
                     if focus_changed && let Some((function_id, node_id)) = &snapshot.executed_node {
-                        if let Err(error) = self.focus_debug_node(function_id, *node_id) {
-                            if !self.session.trace_map_stale {
+                        if let Err(error) = self.focus_debug_node(function_id, *node_id)
+                            && !self.session.trace_map_stale {
                                 self.status = format!("Debugger graph · {error:#}");
                             }
-                        }
                     } else if focus_changed
                         && !new_stop
                         && snapshot.executed_node.is_none()
@@ -1232,7 +1148,7 @@ impl Editor {
                 .pick_folder()
             {
                 let manifest = project::create_cargo_project_using(&parent, &name, kind, self.services.project_artifacts)?;
-                self.open_manifest(&manifest, cx)?;
+                self.open_path(&manifest, cx)?;
             } else {
                 return Ok(());
             }
@@ -1455,7 +1371,7 @@ fn twice(input: i32) -> i32 {
         let target = project
             .preferred_target(&manifest)
             .context("missing target")?;
-        let document = Document::open(&path)?;
+        let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let map = project_trace_map(&blueprint_infrastructure::storage::Disk, &project, Some(&document))?;
         let function = map
             .functions
@@ -1486,16 +1402,15 @@ fn twice(input: i32) -> i32 {
             .context("main")?
             .id
             .clone();
-        let expected_nodes = ["+= 20", "for item", "match item", "+= 30"].map(|text| {
-            let offset = code.find(text).unwrap();
+        let expected_nodes = ["+= 20", "for item", "match item", "+= 30"].into_iter().map(|text| {
+            let offset = code.find(text).context("Missing breakpoint text")?;
             function
                 .nodes
                 .iter()
                 .filter(|n| n.source_range.contains(&offset))
                 .min_by_key(|n| n.source_range.len())
-                .unwrap()
-                .id
-        });
+                .map(|node| node.id).context("Missing expected breakpoint node")
+        }).collect::<Result<Vec<_>>>()?;
         let bp = project::DebugBreakpoint {
             id: 1,
             path: document.identity.clone(),
@@ -1573,15 +1488,14 @@ fn twice(input: i32) -> i32 {
             if inspect_offset && std::env::var_os("RUST_BLUEPRINT_TEST_OFFSET_WATCH").is_some() {
                 let input = crate::graph::Pin { node, slot: 1 };
                 let output = editor
-                    .session
-                    .graph
+                    .session.graph()
                     .links
                     .iter()
                     .find(|link| link.to == input)
                     .context("missing index wire")?
                     .from;
                 for (id, pin, is_output) in [(44, input, false), (45, output, true)] {
-                    let source = &editor.session.graph.nodes[&pin.node];
+                    let source = &editor.session.graph().nodes[&pin.node];
                     let label = source.pin(pin.slot, is_output).context("index pin")?.0;
                     editor.session.execution_preferences.graph_watches.push(breakpoints::GraphWatch {
                         id,
@@ -1598,7 +1512,7 @@ fn twice(input: i32) -> i32 {
                         type_name: None,
                         name: format!("{} · {label}", source.display_name()),
                         expression: crate::compiler::debug_pin_expression(
-                            &editor.session.graph,
+                            editor.session.graph(),
                             output,
                         )?
                         .context("index source")?,
@@ -1648,7 +1562,7 @@ fn twice(input: i32) -> i32 {
                     |w, cx| {
                         cx.new(|cx| {
                             let mut editor = Editor::new(w, cx);
-                            setup(&mut editor, cx).unwrap();
+                            if let Err(error) = setup(&mut editor, cx) { panic!("Debugger setup failed: {error:#}"); }
                             if std::env::var_os("RUST_BLUEPRINT_TEST_CALL_STACK").is_some() {
                                 editor.debug_pane =
                                     crate::gpui_editor::trace_view::DebugPane::CallStack;
@@ -1756,9 +1670,9 @@ fn twice(input: i32) -> i32 {
                                 let frame = saved.frames.iter().find(|f| f.id == saved.selected_frame_id)
                                     .context("missing recorded frame")?;
                                 editor.navigate_recorded_frame(saved.stop_sequence, saved.thread_id, frame);
-                                let pin = editor.session.graph.links.iter().filter(|link| link.to.node == node)
+                                let pin = editor.session.graph().links.iter().filter(|link| link.to.node == node)
                                     .map(|link| link.from).find(|pin|
-                                        crate::compiler::debug_pin_expression(&editor.session.graph, *pin)
+                                        crate::compiler::debug_pin_expression(editor.session.graph(), *pin)
                                             .ok().flatten().as_deref() == Some("total"))
                                     .with_context(|| format!("missing recorded total pin: stop {index} function {} selected {:?} status {} target {node:?} frame {frame:?}", editor.session.function, editor.selected, editor.status))?;
                                 let hint = editor.graph_pin_debug_value(pin, true)
@@ -1784,7 +1698,7 @@ fn twice(input: i32) -> i32 {
                             let breakpoint = editor.session.execution_preferences.breakpoints.all()[0].id;
                             let point = &editor.session.execution_preferences.breakpoints.all()[0];
                             editor.session.execution_preferences.graph_watches.push(breakpoints::GraphWatch {
-                                id: 45, path: point.path.clone(), target: point.graph_target.clone().unwrap(),
+                                id: 45, path: point.path.clone(), target: point.graph_target.clone().ok_or_else(|| anyhow::anyhow!("Missing debug target"))?,
                                 slot: 1, output: false, trace_node: None, trace_only: false,
                                 type_name: None, name: "Value".into(), expression: "item".into(),
                             });
@@ -1929,17 +1843,16 @@ fn twice(input: i32) -> i32 {
                                     .any(|(from, to)| from.slot == 2 && to.node == node),
                                 "expected second arm to {node:?}, got {:?} at {:?}",
                                 highlights.current,
-                                editor.session.graph.nodes.get(&node).map(|n| n.kind)
+                                editor.session.graph().nodes.get(&node).map(|n| n.kind)
                             );
                         }
-                        let pin = editor.session
-                            .graph
+                        let pin = editor.session.graph()
                             .links
                             .iter()
                             .filter(|link| link.to.node == node)
                             .map(|link| link.from)
                             .find(|pin| {
-                                crate::compiler::debug_pin_expression(&editor.session.graph, *pin)
+                                crate::compiler::debug_pin_expression(editor.session.graph(), *pin)
                                     .ok()
                                     .flatten()
                                     .as_deref()
@@ -1978,13 +1891,13 @@ fn twice(input: i32) -> i32 {
                         last = stop.stop_sequence;
                         let paused_node = stop.executed_node.as_ref().map(|(_, id)| *id);
                         if stops == 0 {
-                            let original = editor.session.graph.nodes[&node].position;
-                            editor.session.graph.nodes.get_mut(&node).unwrap().position[0] += 60.;
+                            let original = editor.session.graph().nodes[&node].position;
+                            editor.session.fixture_graph_mut().nodes.get_mut(&node).ok_or_else(|| anyhow::anyhow!("Missing debug target"))?.position[0] += 60.;
                             editor.changed();
                             ensure!(!editor.session.trace_map_stale && !trace_view::wire_highlights(editor).current.is_empty(),
                                 "moving a node invalidated the current branch");
                             editor.history(false);
-                            ensure!(!editor.session.trace_map_stale && editor.session.graph.nodes[&node].position == original,
+                            ensure!(!editor.session.trace_map_stale && editor.session.graph().nodes[&node].position == original,
                                 "undoing the layout edit invalidated the current branch");
                         }
                         editor.pan = [-9000., -9000.];
@@ -2025,7 +1938,7 @@ fn twice(input: i32) -> i32 {
         let path = directory.path().join("main.rs");
         let source = MATCH_SOURCE;
         std::fs::write(&path, source)?;
-        let document = Document::open(&path)?;
+        let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let graph = document.select_graph(0)?;
         let getters = graph
             .links
@@ -2100,7 +2013,7 @@ fn twice(input: i32) -> i32 {
         let source_path = directory.path().join("lib.rs");
         let source = "pub fn calculate(left: i64, right: i64) -> i64 {\n    left + right\n}\n";
         std::fs::write(&source_path, source)?;
-        let document = Document::open(&source_path)?;
+        let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &source_path)?;
         let mut map = project::tracing::TraceMap::new();
 
         add_document_to_trace_map(&mut map, "demo-package", &[], &document)?;

@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{Draft, Editor, TextInput, action};
 use crate::gpui_editor::{input::Commit, inspector::Properties, picker::CONST_TYPES};
 use crate::project::custom_types::{TypeDefinition, bounds, parameter_name};
@@ -232,7 +233,7 @@ impl Editor {
                         .flex()
                         .gap_1()
                         .items_center()
-                        .child(div().text_color(gpui::rgb(0xa6adb5)).child("const"))
+                        .child(div().text_color(gpui::rgb(theme::QUIET)).child("const"))
                         .child(div().flex_1().min_w_0().child(input.clone())),
                     div()
                         .flex()
@@ -364,8 +365,8 @@ impl Editor {
                 .map(|(name, _)| name.clone()),
         );
         for (number, row) in site.groups.iter().enumerate() {
-            if let Some(f) = filter {
-                if f != row.name
+            if let Some(f) = filter
+                && f != row.name
                     && (site
                         .generics
                         .params
@@ -379,7 +380,6 @@ impl Editor {
                 {
                     continue;
                 }
-            }
             let title = if row.predicate {
                 format!("where {}", row.name)
             } else {
@@ -501,7 +501,7 @@ impl Editor {
                                 e.property_result(result, cx);
                             },
                         );
-                        group.row(&format!("{}::{name}", segment.ident), control);
+                        group.row(format!("{}::{name}", segment.ident), control);
                     }
                 }
             }
@@ -818,7 +818,7 @@ fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) 
                         cx.new(|cx| {
                             let mut e = Editor::new(w, cx);
                             e.welcome = false;
-                            e.install_document(Document::open(&file).unwrap(), Some(1))
+                            e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &file).unwrap(), Some(1))
                                 .unwrap();
                             e.select_outline_type("Matrix2", cx).unwrap();
                             e
@@ -829,7 +829,7 @@ fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) 
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
                 cx.activate(true);
             });
-            let saved = Document::open(&path)?;
+            let saved = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
             ensure!(
                 saved.source.contains("Matrix2<T: Default + Clone>"),
                 "{}",
@@ -858,7 +858,7 @@ fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) 
             },
             move |cx, handle| {
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    let doc = Document::open(&path)?;
+                    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let index = doc
                         .functions
                         .items
@@ -883,7 +883,7 @@ fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) 
                     e.history(false);
                     assert!(std::fs::read_to_string(&path)?.contains("Matrix2<T: Default>"));
                     e.history(true);
-                    let reopened = Document::open(&path)?;
+                    let reopened = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     assert_eq!(reopened.source, saved);
                     assert_eq!(reopened.functions.bound_sites[0].groups[0].entries.len(), 2);
                     compile_bound_source(&saved)?;
@@ -939,16 +939,16 @@ fn use_bounds<T: Default + Clone, I, P: Produce<u8,Output=bool>>(v:T, i:I, p:P) 
         };
         target(&mut source, "pub fn before(&self)")?;
         std::fs::write(&path, &source)?;
-        let mut doc = Document::open(&path)?;
+        let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let mut graph = doc.select_graph(0)?;
         graph.nodes.values_mut().next().unwrap().position = [321., 654.];
-        doc.save_graph(0, &graph)?;
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
         source = doc.source.clone();
         let ty = &doc.functions.types[0];
         add_parameter(&mut source, ty, ParameterKind::Type)?;
         ty.sync_method_impls(&mut source)?;
         doc.save_type_parameters(&blueprint_infrastructure::storage::Disk,&source)?;
-        assert_eq!(Document::open(&path)?.select_graph(0)?, graph);
+        assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?, graph);
         // A second method is created after the type already has a parameter.
         target(&mut source, "pub fn after(&self)")?;
         let source = source.replace("Record<T> {}", "Record<T> { value: T }");

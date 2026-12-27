@@ -7,7 +7,6 @@ use crate::{
     extension::{Description, Field},
     graph::{Kind, NodeId},
 };
-use anyhow::Context as _;
 use gpui::{Entity, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,7 +51,7 @@ impl Editor {
         sheet: &mut Properties,
         cx: &mut Context<Self>,
     ) {
-        let Some(node) = self.session.graph.nodes.get(&id).cloned() else {
+        let Some(node) = self.session.graph().nodes.get(&id).cloned() else {
             return;
         };
         let Some(description) = self.extension_for(node.kind) else {
@@ -81,9 +80,7 @@ impl Editor {
                             options,
                             cx,
                             move |editor, kind, _, cx| {
-                                if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                                    node.kind = kind;
-                                }
+                                editor.session.set_extension_kind(id,kind);
                                 editor.panel.fields.clear();
                                 editor.panel.extension_fields.clear();
                                 editor.changed();
@@ -136,24 +133,14 @@ impl Editor {
         let subscription = cx.subscribe(&input, move |editor, input, _: &Change, cx| {
             let value = input.read(cx).value().to_owned();
             let Some(id) = editor.selected else { return };
-            match key {
-                ExtensionKey::Text => {
-                    if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                        node.value = value;
-                    }
-                }
-                ExtensionKey::Number => match value.parse::<u16>() {
-                    Ok(status @ 100..=599) => {
-                        if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                            node.http_status = Some(status);
-                        }
-                    }
-                    _ => {
-                        editor.set_status("HTTP status must be between 100 and 599".into());
-                        cx.notify();
-                        return;
-                    }
-                },
+            let field = match key {
+                ExtensionKey::Text => blueprint_application::properties::Field::Value,
+                ExtensionKey::Number => blueprint_application::properties::Field::Status,
+            };
+            if let Err(error) = editor.session.set_property(id,&field,value) {
+                editor.set_status(error.to_string());
+                cx.notify();
+                return;
             }
             editor.changed();
             cx.notify();
@@ -176,9 +163,7 @@ impl Editor {
                 |s| s.to_string_lossy().into_owned(),
             );
             let source = String::from_utf8(self.services.documents.read(&path)?)?;
-            let module = crate::rust_nodes::import(name, &source, self.session.graph.modules.len())?;
-            let count = module.functions.len();
-            self.session.graph.modules.push(module);
+            let count = self.session.import_module(name,&source)?;
             self.refresh_calls();
             self.changed();
             self.set_status(format!(
@@ -208,22 +193,10 @@ impl Editor {
 
     pub(super) fn load_plugin_sample(&mut self, index: usize, cx: &mut Context<Self>) {
         let result = (|| {
+            self.session.ensure_switch_allowed()?;
             anyhow::ensure!(self.leave_document(), "Discard changes first");
-            let graph = self.session
-                .plugins
-                .items
-                .get(index)
-                .context("Missing plugin")?
-                .sample()?;
-            self.session.project = None;
-            self.session.target = None;
-            self.libs = Default::default();
-            self.session.calls.clear();
-            self.session.handlers.clear();
-            self.session.document = None;
-            self.session.standalone = None;
-            self.set_graph(graph);
-            Ok(())
+            self.session.open_plugin_sample(self.services, index)?;
+            self.show_workspace(blueprint_application::workspace::OpenedWorkspace::Standalone, cx)
         })();
         self.report(result);
         cx.notify();

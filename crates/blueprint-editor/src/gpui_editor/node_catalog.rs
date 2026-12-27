@@ -17,7 +17,8 @@ const HTTP_ACTIONS: [HttpAction; 6] = [
 ];
 
 fn request_runtime_methods() -> Vec<RustFunction> {
-    let definitions: [(&str, &str, Option<(&str, &str)>, &str); 6] = [
+    type Definition<'a> = (&'a str, &'a str, Option<(&'a str, &'a str)>, &'a str);
+    let definitions: [Definition<'_>; 6] = [
         ("ApplicationState", "get", None, "&T"),
         ("ApplicationState", "shared", None, "std::sync::Arc<T>"),
         ("RequestState", "get", None, "&'request Request"),
@@ -284,7 +285,7 @@ fn blueprint_symbols(
 
 impl Editor {
     pub(super) fn node_catalog(&self) -> Result<Vec<NodeAction>> {
-        let mut nodes = blueprint_symbols(&self.session.graph, self.session.document.as_ref(), self.session.function)?;
+        let mut nodes = blueprint_symbols(self.session.graph(), self.session.document.as_ref(), self.session.function)?;
         nodes.extend(super::visual_macros::actions(self)?);
         for action in HTTP_ACTIONS {
             let kind = Kind::HttpAction(action);
@@ -363,8 +364,7 @@ impl Editor {
         let bounded = self.bound_calls();
         let project = self.session.calls.iter().map(|f| ("Project::Functions", f))
             .chain(bounded.iter().map(|f|("Project::Trait bounds",f)));
-        let imported = self.session
-            .graph
+        let imported = self.session.graph()
             .modules
             .iter()
             .flat_map(|m| &m.functions)
@@ -532,7 +532,7 @@ mod tests {
         }
         for function in request_runtime_methods() {
             assert!(function.method, "{}", function.path);
-            let (module, name) = function.path.rsplit_once("::").unwrap();
+            let Some((module, name)) = function.path.rsplit_once("::") else { panic!("Missing module in {}", function.path) };
             let module = module.strip_prefix("crate::").unwrap_or(module);
             let expected_category = if module.ends_with("::ApplicationState") {
                 "Project::State::Application"
@@ -574,7 +574,7 @@ fn main() { let mut ready: bool = true; let retries: i64 = COUNT; }
 fn other() {}
 "#,
         )?;
-        let mut doc = Document::open(&path)?;
+        let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let mut graph = doc.select_graph(0)?;
         let actions = blueprint_symbols(&graph, Some(&doc), 0)?;
         let find = |name| {
@@ -638,8 +638,8 @@ fn other() {}
         )?;
         connect(&mut graph, end, evaluate, 0)?;
         connect(&mut graph, constructor, evaluate, 1)?;
-        doc.save_graph(0, &graph)?;
-        assert_eq!(Document::open(&path)?.select_graph(0)?, graph);
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
+        assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?, graph);
         let output = Command::new("rustc")
             .arg("--edition=2024")
             .arg(&path)
@@ -674,7 +674,7 @@ fn other() {}
                 .parent()
                 .context("Missing project directory")?
                 .join("src");
-            let doc = Document::open(&src.join(file))?;
+            let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &src.join(file))?;
             assert!(
                 src.join(".rust-blueprint")
                     .join(format!("{file}.json"))

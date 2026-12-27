@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{
     Editor,
     input::{Change, TextInput},
@@ -316,15 +317,15 @@ pub(super) struct FieldPinTypes {
 
 impl Editor {
     fn field_pin_hint(&self, pin: Pin, inferred: &crate::graph::InferredPins) -> Option<String> {
-        let receiver = self.session.graph.links.iter().find(|link| link.to == pin)?.from;
+        let receiver = self.session.graph().links.iter().find(|link| link.to == pin)?.from;
         self.field_pin_type(pin, receiver, inferred)
     }
 
     pub(super) fn field_pin_type(&self, pin: Pin, receiver: Pin, inferred: &crate::graph::InferredPins) -> Option<String> {
         if pin.slot != 0 { return None; }
-        let syntax = self.session.graph.nodes.get(&pin.node)?.syntax.as_ref()?;
+        let syntax = self.session.graph().nodes.get(&pin.node)?.syntax.as_ref()?;
         let member = plain_field_name(syntax)?;
-        let receiver_node = self.session.graph.nodes.get(&receiver.node)?;
+        let receiver_node = self.session.graph().nodes.get(&receiver.node)?;
         let raw = inferred.label(receiver, true)
             .or_else(|| receiver_node.pin_declared_type(receiver.slot, true))?;
         let context = (self.palette_snapshot(), self.libs.pin_index_version(), self.session.standard.is_some());
@@ -363,10 +364,10 @@ impl Editor {
     fn action_choices(&self, from: Option<Pin>, to: Option<Pin>) -> anyhow::Result<Vec<Choice>> {
         let inferred = self.graph_pin_types();
         let collection_expected = to.and_then(|pin| {
-            self.session.graph.nodes.get(&pin.node)?.collection_shape()?;
+            self.session.graph().nodes.get(&pin.node)?.collection_shape()?;
             // Replacing a wire may remove the only evidence for its old type.
             // Always allow the prospective graph to infer from a replacement.
-            if self.session.graph.links.iter().any(|link| link.to == pin) { return None; }
+            if self.session.graph().links.iter().any(|link| link.to == pin) { return None; }
             inferred.label(pin, false).filter(|ty| super::semantic_pins::is_concrete(ty))
         });
         let field_hint = from.and_then(|pin| self.field_pin_hint(pin, &inferred));
@@ -377,7 +378,7 @@ impl Editor {
                     .filter(|ty| super::semantic_pins::is_concrete(ty))
                     .or(field_hint.as_deref())
                     .and_then(OutputType::resolved)
-                    .or_else(|| OutputType::from_node(self.session.graph.nodes.get(&p.node)?, p.slot))
+                    .or_else(|| OutputType::from_node(self.session.graph().nodes.get(&p.node)?, p.slot))
             })
             .map(|output| {
                 let ty = output.label;
@@ -434,7 +435,7 @@ impl Editor {
                     })
                     .flatten();
                 let output_slot = (!is_visual_macro)
-                    .then(|| to.and_then(|target| self.session.graph.output_slot_to_with_type(target, &action.node, collection_expected)))
+                    .then(|| to.and_then(|target| self.session.graph().output_slot_to_with_type(target, &action.node, collection_expected)))
                     .flatten();
                 let path = action.node.function.as_ref().map_or("", |f| &f.path);
                 Choice {
@@ -459,8 +460,7 @@ impl Editor {
             choices.extend(self.member_choices(from, output.as_ref(), None)?);
         }
         if let Some(target) = to
-            && let Some(ty) = self.session
-                .graph
+            && let Some(ty) = self.session.graph()
                 .nodes
                 .get(&target.node)
                 .and_then(|n| n.input_type(target.slot))
@@ -473,7 +473,7 @@ impl Editor {
                 caller.module_path(),
             )
             && let Some(node) = shape.make()
-            && let Some(slot) = self.session.graph.output_slot_to(target, &node)
+            && let Some(slot) = self.session.graph().output_slot_to(target, &node)
         {
             let title = format!("Make {}", shape.name);
             choices.push(Choice {
@@ -490,14 +490,14 @@ impl Editor {
             });
         }
         if let Some(target) = to {
-            for name in self.session.graph.pattern_bindings(target) {
+            for name in self.session.graph().pattern_bindings(target) {
                 let node = super::canvas::Symbol::Value {
                     name: name.clone(),
                     ty: None,
                     mutable: false,
                 }
                 .template(false)?;
-                if let Some(slot) = self.session.graph.output_slot_to(target, &node) {
+                if let Some(slot) = self.session.graph().output_slot_to(target, &node) {
                     choices.push(Choice {
                         info: Default::default(),
                         search: format!("get {name} match for binding переменная").to_lowercase(),
@@ -577,7 +577,7 @@ impl Editor {
             }
             if let (Some(to), Some(slot)) = (to, item.output_slot)
                 && let Some(output) = OutputType::from_node(&item.node, slot)
-                && let Some(node) = self.session.graph.nodes.get(&to.node)
+                && let Some(node) = self.session.graph().nodes.get(&to.node)
             {
                 item.info.unresolved = output.unresolved_on(node, to.slot);
             }
@@ -770,7 +770,7 @@ impl Editor {
                 });
             }
         };
-        for (&id, node) in &self.session.graph.nodes {
+        for (&id, node) in &self.session.graph().nodes {
             if node.kind == Kind::Start {
                 for (index, arg) in node.entry_inputs.iter().enumerate() {
                     add(
@@ -829,7 +829,7 @@ impl Editor {
         if let Some(input) = function.entry_inputs.first()
             && input.name == "self"
             && from.is_some_and(|pin| {
-                self.session.graph
+                self.session.graph()
                     .nodes
                     .get(&pin.node)
                     .is_some_and(|node| node.kind == Kind::Start && pin.slot == 1)
@@ -844,13 +844,13 @@ impl Editor {
             });
         }
         let pin = from?;
-        let node = self.session.graph.nodes.get(&pin.node)?;
+        let node = self.session.graph().nodes.get(&pin.node)?;
         let syntax = node.syntax.as_ref()?;
         let name = syntax
             .title
             .strip_prefix("Get · ")
             .filter(|_| node.kind == Kind::RustSyntax && syntax.fragments.is_empty())?;
-        let mutable = self.session.graph.nodes.values().any(|node| {
+        let mutable = self.session.graph().nodes.values().any(|node| {
             matches!(
                 &node.local_binding,
                 Some(crate::graph::LocalBinding::Named {
@@ -1114,10 +1114,10 @@ impl Editor {
                     .flex()
                     .justify_center()
                     .items_center()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .border_1()
-                    .border_color(rgb(0x636970))
-                    .bg(rgb(if m.sensitive { 0x3475a9 } else { 0x303235 }))
+                    .border_color(rgb(theme::EDGE))
+                    .bg(rgb(if m.sensitive { theme::STRONG_ACCENT } else { theme::SUBTLE }))
                     .child(if m.sensitive { "✓" } else { "" }),
             )
             .child("Context Sensitive")
@@ -1144,13 +1144,13 @@ impl Editor {
             .flex_col()
             .w(px(390.).min(viewport.width - px(12.)))
             .h(px(435.).min(viewport.height - px(12.)))
-            .rounded_md()
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .shadow_lg()
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(0x53565b))
-            .bg(rgb(0x202123))
-            .text_color(rgb(0xe5e6e8))
+            .border_color(rgb(theme::EDGE))
+            .bg(rgb(theme::CARD))
+            .text_color(rgb(theme::TEXT))
             .text_size(px(12.))
             .on_mouse_down_out(cx.listener(|e, _, w, cx| {
                 e.panel.menu = None;
@@ -1166,7 +1166,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .bg(rgb(0x2b2d30))
+                    .bg(rgb(theme::SUBTLE))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
                     .child(toggle),
             )
@@ -1183,12 +1183,12 @@ impl Editor {
                     .px_2()
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x354b60)))
+                    .hover(|s| s.bg(rgb(theme::ACCENT_HOVER)))
                     .child("Paste nodes here")
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(rgb(0xa2a8ae))
+                            .text_color(rgb(theme::QUIET))
                             .child("Ctrl+V"),
                     )
                     .on_click(cx.listener(move |e, _, w, cx| {
@@ -1208,7 +1208,7 @@ impl Editor {
                     .flex_shrink_0()
                     .text_size(px(11.))
                     .truncate()
-                    .text_color(rgb(if item.available { 0xb6c8d8 } else { 0xf3bd91 }))
+                    .text_color(rgb(if item.available { theme::BODY } else { theme::WARNING }))
                     .child(message.clone()),
             );
         }
@@ -1216,7 +1216,7 @@ impl Editor {
             popup = popup.child(
                 div()
                     .p_3()
-                    .text_color(rgb(0xaeb2b8))
+                    .text_color(rgb(theme::QUIET))
                     .child(if m.jobs.pending() {
                         "Searching…"
                     } else {
@@ -1248,7 +1248,7 @@ impl Editor {
                                             title.as_str(),
                                             if *open { "▾" } else { "▸" },
                                             *depth,
-                                            0xbac0c7,
+                                            theme::BODY,
                                         ),
                                         Row::Action(id, depth) => {
                                             let c = &m.choices[*id];
@@ -1278,8 +1278,8 @@ impl Editor {
                                         .cursor_pointer()
                                         .whitespace_nowrap()
                                         .overflow_hidden()
-                                        .when(i == m.active, |d| d.bg(rgb(0x324e67)))
-                                        .hover(|d| d.bg(rgb(0x38424b)))
+                                        .when(i == m.active, |d| d.bg(rgb(theme::ACCENT_BG)))
+                                        .hover(|d| d.bg(rgb(theme::HOVER)))
                                         .child(
                                             div()
                                                 .w(px(if matches!(row, Row::Action(..)) {
@@ -1313,9 +1313,9 @@ impl Editor {
                                                         .id(("star-action", i))
                                                         .min_w(px(16.))
                                                         .text_color(rgb(if c.info.favorite {
-                                                            0xffce69
+                                                            theme::WARNING
                                                         } else {
-                                                            0x8996a6
+                                                            theme::MUTED
                                                         }))
                                                         .child(if c.info.favorite {
                                                             "★"
@@ -1352,7 +1352,7 @@ impl Editor {
                                             div()
                                                 .max_w(px(150.))
                                                 .truncate()
-                                                .text_color(rgb(0xa2a8ae))
+                                                .text_color(rgb(theme::QUIET))
                                                 .text_size(px(10.))
                                                 .child(
                                                     m.choices[*id]
@@ -1479,7 +1479,7 @@ mod tests {
             },
             move |cx, handle| {
                 handle.update(cx,|e,_,_|->anyhow::Result<()>{
-                    e.install_document(super::super::document::Document::open(&path)?,Some(0))?;
+                    e.install_document(super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?,Some(0))?;
                     let mut from=Pin{node:NodeId(0),slot:1};
                     for (query,title) in [("values","Get Field · values"),(".iter()","Iterate by Reference")] {
                         let choices=e.action_choices(Some(from),None)?;
@@ -1488,16 +1488,16 @@ mod tests {
                             Row::Action(i,_) if choices[*i].title==title=>Some(&choices[*i]),
                             _=>None
                         }).with_context(||format!("missing {title}"))?;
-                        let node=e.session.graph.place(choice.node.clone(),[200.,100.])?;
-                        e.session.graph.connect(Link{from,to:Pin{node,slot:choice.slot.unwrap()}})?;
+                        let node=e.session.fixture_graph_mut().place(choice.node.clone(),[200.,100.])?;
+                        e.session.fixture_graph_mut().connect(Link{from,to:Pin{node,slot:choice.slot.ok_or_else(|| anyhow::anyhow!("Missing choice data"))?}})?;
                         from=Pin{node,slot:0};
                     }
-                    let ret=*e.session.graph.nodes.iter().find(|(_,n)|!n.return_type.is_empty()).context("Return")?.0;
-                    e.session.graph.connect(Link{from,to:Pin{node:ret,slot:1}})?;
-                    let (mut code,_)=e.session.document.as_ref().unwrap().render_function(0,&e.session.graph)?;
+                    let ret=*e.session.graph().nodes.iter().find(|(_,n)|!n.return_type.is_empty()).context("Return")?.0;
+                    e.session.fixture_graph_mut().connect(Link{from,to:Pin{node:ret,slot:1}})?;
+                    let (mut code,_)=e.session.document.as_ref().ok_or_else(|| anyhow::anyhow!("Missing choice data"))?.render_function(0,e.session.graph())?;
                     code.push_str("fn main(){let m=Matrix2{values:vec![1,2,3]}; assert_eq!(m.iter().copied().sum::<i32>(),6);}");
                     std::fs::write(&path,&code)?;
-                    super::super::document::Document::open(&path)?.select_graph(0)?;
+                    super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
                     let exe=dir.path().join("check.exe");
                     let result=std::process::Command::new("rustc").arg(&path).arg("-o").arg(&exe).output()?;
                     assert!(result.status.success(),"{code} {}",String::from_utf8_lossy(&result.stderr));
@@ -1532,7 +1532,7 @@ mod tests {
             },
             move |cx, handle| {
                 handle.update(cx, |e, _, _| -> anyhow::Result<()> {
-                    e.install_document(super::super::document::Document::open(&path)?, Some(0))?;
+                    e.install_document(super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                     let from = Pin {
                         node: crate::graph::NodeId(0),
                         slot: 1,
@@ -1552,15 +1552,15 @@ mod tests {
                                 .any(|v| v.title == format!("Set Field · {name}"))
                         );
                         assert_eq!(
-                            c.node.syntax.as_ref().unwrap().rust_type.as_deref(),
+                            c.node.syntax.as_ref().ok_or_else(|| anyhow::anyhow!("Missing choice data"))?.rust_type.as_deref(),
                             Some("usize")
                         );
-                        let node = e.session.graph.place(c.node.clone(), [220., 100.])?;
-                        e.session.graph.connect(Link {
+                        let node = e.session.fixture_graph_mut().place(c.node.clone(), [220., 100.])?;
+                        e.session.fixture_graph_mut().connect(Link {
                             from,
                             to: Pin {
                                 node,
-                                slot: c.slot.unwrap(),
+                                slot: c.slot.ok_or_else(|| anyhow::anyhow!("Missing choice data"))?,
                             },
                         })?;
                     }
@@ -1592,7 +1592,7 @@ mod tests {
             ),
             move |cx, handle| {
                 let (field, receiver) = handle.update(cx, |editor, _, _| -> anyhow::Result<_> {
-                    editor.install_document(super::super::document::Document::open(&source)?, Some(0))?;
+                    editor.install_document(super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?, Some(0))?;
                     editor.session.standard = Some(StandardLibrary {
                         functions: vec![],
                         types: BTreeMap::from([
@@ -1607,13 +1607,13 @@ mod tests {
                         ]),
                     });
                     let ptr = |(node, _): (&crate::graph::NodeId, &Node), slot| Pin { node: *node, slot };
-                    let field = editor.session.graph.nodes.iter()
+                    let field = editor.session.graph().nodes.iter()
                         .find(|(_, node)| node.syntax.as_ref().and_then(plain_field_name).as_deref() == Some("code"))
                         .map(|item| ptr(item, 0)).context("Field output")?;
-                    let target = editor.session.graph.nodes.iter().find(|(_, node)| !node.return_type.is_empty())
+                    let target = editor.session.graph().nodes.iter().find(|(_, node)| !node.return_type.is_empty())
                         .map(|item| ptr(item, 1)).context("typed Return input")?;
                     let receiver = Pin { node: field.node, slot: 0 };
-                    let inferred = editor.session.graph.inferred_pins()?;
+                    let inferred = editor.session.graph().inferred_pins()?;
                     let views = super::super::pin_display::PinViews::new(editor, &inferred);
                     for (pin, output) in [(field, true), (target, false)] {
                         let view = views.get(pin, output).context("pin view")?;
@@ -1623,7 +1623,7 @@ mod tests {
                     assert_eq!(editor.action_pin_label(Some(field), None).as_deref(), Some("crossterm::event::KeyCode"));
                     assert_eq!(views.get(receiver, false).context("Field receiver")?.type_text(), "crossterm::event::KeyEvent");
                     assert_eq!(editor.action_pin_label(None, Some(receiver)).as_deref(), Some("crossterm::event::KeyEvent"));
-                    let mut edited = editor.session.graph.clone();
+                    let mut edited = editor.session.graph().clone();
                     let syntax = edited.nodes.get_mut(&field.node).and_then(|n| n.syntax.as_mut()).context("Field syntax")?;
                     syntax.fragments = vec!["(".into(), ").code".into()];
                     let (code, _) = editor.session.document.as_ref().context("document")?.render_function(0, &edited)?;
@@ -1675,10 +1675,10 @@ mod tests {
             |cx|cx.open_window(WindowOptions {show:false,focus:false,..Default::default()},|w,cx| cx.new(|cx|Editor::new(w,cx))),
             move |cx,handle| {
                 handle.update(cx,|e,w,cx| -> anyhow::Result<()> {
-                    let doc=super::super::Document::open(&path)?;
+                    let doc=super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let i=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
                     e.install_document(doc,Some(i))?;
-                    let id=e.session.graph.nodes.iter().find(|(_,n)| n.name()=="Make Vec" && n.input_defaults.get(&0).is_some_and(|v|v=="209"))
+                    let id=e.session.graph().nodes.iter().find(|(_,n)| n.name()=="Make Vec" && n.input_defaults.get(&0).is_some_and(|v|v=="209"))
                         .map(|(&id,_)|id).context("saved body Vec")?;
                     let p=Pin{node:id,slot:0};
                     wait_for_collection_label(e,cx,p,"i64")?;
@@ -1699,8 +1699,8 @@ mod tests {
                     assert!(menu.choices.iter().any(|c|c.node.kind==Kind::Integer && c.output_slot.is_some()));
                     assert!(menu.choices.iter().any(|c|c.node.kind==Kind::Boolean && c.output_slot.is_none()));
                     assert_eq!(e.session.live_source()?.as_bytes(),std::fs::read(&path)?);
-                    assert_eq!(e.session.graph.nodes[&id].input_defaults[&0],"209");
-                    assert_eq!(e.session.graph.nodes[&id].input_defaults[&1],"210");
+                    assert_eq!(e.session.graph().nodes[&id].input_defaults[&0],"209");
+                    assert_eq!(e.session.graph().nodes[&id].input_defaults[&1],"210");
                     Ok(())
                 })??;
                 let window:AnyWindowHandle=handle.into();
@@ -1741,16 +1741,16 @@ mod tests {
             |cx|cx.open_window(WindowOptions {show:false,focus:false,..Default::default()},|w,cx|cx.new(|cx|Editor::new(w,cx))),
             move |cx,handle| {
                 let code=handle.update(cx,|e,w,cx| -> anyhow::Result<String> {
-                    let doc=super::super::Document::open(&path)?;
+                    let doc=super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let main=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
                     e.install_document(doc,Some(main))?;
-                    let old=e.session.graph.nodes.iter().find(|(_,n)|n.name()=="Make Vec").map(|(&id,_)|id).context("imported Vec")?;
-                    assert_eq!(e.session.graph.nodes[&old].pin_count(false),2);
+                    let old=e.session.graph().nodes.iter().find(|(_,n)|n.name()=="Make Vec").map(|(&id,_)|id).context("imported Vec")?;
+                    assert_eq!(e.session.graph().nodes[&old].pin_count(false),2);
                     wait_for_collection_label(e,cx,Pin{node:old,slot:1},"i64")?;
                     assert_eq!(e.session.live_source()?.as_bytes(),std::fs::read(&path)?);
-                    let initial=e.session.graph.links.iter().find(|l|l.from.node==old && l.from.slot==0)
+                    let initial=e.session.graph().links.iter().find(|l|l.from.node==old && l.from.slot==0)
                         .map(|l|l.to).context("body initializer link")?;
-                    assert_eq!(e.session.graph.nodes[&initial.node].input_type(initial.slot),Some("Body"));
+                    assert_eq!(e.session.graph().nodes[&initial.node].input_type(initial.slot),Some("Body"));
                     e.open_input_palette(point(px(55.),px(90.)),initial,w,cx);
                     let menu=e.panel.menu.as_mut().context("Value menu")?;
                     menu.filter="make vec".into(); menu.refresh();
@@ -1761,10 +1761,10 @@ mod tests {
                     assert_ne!(old,id);
                     wait_for_collection_label(e,cx,Pin{node:id,slot:0},"i64")?;
                     assert!(e.session.live_source().is_err());
-                    let vals=&mut e.session.graph.nodes.get_mut(&id).context("Vec")?.input_defaults;
+                    let vals=&mut e.session.fixture_graph_mut().nodes.get_mut(&id).context("Vec")?.input_defaults;
                     vals.insert(0,"209".into()); vals.insert(1,"210".into());
                     e.record_change("Fill vector",Vec::new());
-                    e.session.graph.edit_arguments(id,crate::graph::ArgumentEdit::Add)?;
+                    e.session.fixture_graph_mut().edit_arguments(id,crate::graph::ArgumentEdit::Add)?;
                     e.record_change("Add item",Vec::new());
                     let third=Pin{node:id,slot:2};
                     wait_for_collection_label(e,cx,third,"i64")?;
@@ -1775,13 +1775,13 @@ mod tests {
                         .context("Integer producer")?;
                     e.choose_action(row,w,cx);
                     let num=e.selected.context("Integer")?;
-                    e.session.graph.nodes.get_mut(&num).context("number")?.value="7".into();
+                    e.session.fixture_graph_mut().nodes.get_mut(&num).context("number")?.value="7".into();
                     e.record_change("Set value",Vec::new());
                     let code=e.session.live_source()?;
                     assert!(!code.contains("unreachable!()"));
-                    e.session.graph.edit_arguments(id,crate::graph::ArgumentEdit::Remove(2))?;
+                    e.session.fixture_graph_mut().edit_arguments(id,crate::graph::ArgumentEdit::Remove(2))?;
                     e.record_change("Remove item",Vec::new());
-                    assert!(e.session.graph.nodes[&id].pin(2,false).is_none());
+                    assert!(e.session.graph().nodes[&id].pin(2,false).is_none());
                     e.history(false);
                     wait_for_collection_label(e,cx,third,"i64")?;
                     assert_eq!(e.session.live_source()?,code);
@@ -1823,12 +1823,12 @@ mod tests {
                 |w,cx| cx.new(|cx|Editor::new(w,cx))),
             move |cx,handle| {
                 handle.update(cx, |e,w,cx| -> anyhow::Result<()> {
-                    e.install_document(super::super::document::Document::open(&source)?,Some(0))?;
-                    let set = e.session.graph.nodes.iter().find(|(_,n)| n.kind == Kind::VariableSet
+                    e.install_document(super::super::document::Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?,Some(0))?;
+                    let set = e.session.graph().nodes.iter().find(|(_,n)| n.kind == Kind::VariableSet
                         && n.syntax.as_ref().is_some_and(|s|s.title.ends_with("frame")))
                         .map(|(&id,_)|id).context("Set frame")?;
                     let to=Pin{node:set,slot:1};
-                    e.session.graph.links.retain(|l|l.to!=to);
+                    e.session.fixture_graph_mut().links.retain(|l|l.to!=to);
                     e.record_change("Disconnect test replacement",Vec::new());
                     e.open_input_palette(point(px(50.),px(75.)),to,w,cx);
                     let menu=e.panel.menu.as_mut().context("Value actions")?;
@@ -1839,12 +1839,12 @@ mod tests {
                     e.choose_action(row,w,cx);
                     assert!(e.panel.menu.is_none(),"action selected");
                     let id=e.selected.context("selected new node")?;
-                    let node=&e.session.graph.nodes[&id];
+                    let node=&e.session.graph().nodes[&id];
                     assert_eq!(node.name(),"Empty String");
                     assert_eq!(node.pin_count(false),0);
                     assert_eq!(node.pin_declared_type(0,true),Some("String"));
                     assert!(node.value.is_empty());
-                    assert!(e.session.graph.links.contains(&Link{from:Pin{node:id,slot:0},to}));
+                    assert!(e.session.graph().links.contains(&Link{from:Pin{node:id,slot:0},to}));
                     assert!(!e.session.node_issues.contains_key(&id));
                     let code=e.session.live_source()?;
                     assert!(code.contains("::std::string::String::new()"),"{code}");
@@ -1908,7 +1908,7 @@ mod tests {
             })?;
             let e = handle.read(cx)?;
             assert!(e.panel.menu.is_none());
-            let node = &e.session.graph.nodes[&e.selected.context("no node selected after Enter")?];
+            let node = &e.session.graph().nodes[&e.selected.context("no node selected after Enter")?];
             assert_eq!((node.kind, node.position), (Kind::Integer, expected));
             handle.update(cx, |e, w, cx| -> anyhow::Result<()> {
                 let integer = e.selected.context("missing integer")?;
@@ -1924,14 +1924,14 @@ mod tests {
                     node: print,
                     slot: 1,
                 };
-                assert_eq!(e.session.graph.links, [Link { from, to }]);
-                e.session.graph.links.clear();
+                assert_eq!(e.session.graph().links, [Link { from, to }]);
+                e.session.fixture_graph_mut().links.clear();
                 e.open_input_palette(click, to, w, cx);
                 choose(e, Kind::Integer, "integer", w, cx)?;
                 let other = e.selected.context("missing second integer")?;
                 assert_ne!(other, integer);
                 assert_eq!(
-                    e.session.graph.links,
+                    e.session.graph().links,
                     [Link {
                         from: Pin {
                             node: other,
@@ -2151,8 +2151,7 @@ mod tests {
                                     "`{query}` returned {rows} rows, expected {expected}"
                                 );
                                 Ok(())
-                            })?
-                            .map_err(anyhow::Error::from)?;
+                            })??;
                         gpui::AnyWindowHandle::from(handle)
                             .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
                         Ok(started.elapsed().as_secs_f64() * 1000.)

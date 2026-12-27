@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::Editor;
 use crate::NodeSpans;
 use crate::graph::NodeId;
@@ -219,12 +220,12 @@ impl Editor {
                         .as_ref()
                         .cloned()
                         .unwrap_or_else(|e| format!("{e:#}")),
-                    doc.source_spans(self.session.function, &self.session.graph)
+                    doc.source_spans(self.session.function, self.session.graph())
                         .unwrap_or_default(),
                     source.is_ok(),
                 )
             } else {
-                match self.session.plugins.compile_mapped(&self.session.graph) {
+                match self.session.plugins.compile_mapped(self.session.graph()) {
                     Ok(result) => (result.code, result.nodes, true),
                     Err(error) => (format!("{error:#}"), NodeSpans::default(), false),
                 }
@@ -257,7 +258,7 @@ impl Editor {
                     .saturating_sub(1)
             });
         }
-        self.selected = node.filter(|id| self.session.graph.nodes.contains_key(id));
+        self.selected = node.filter(|id| self.session.graph().nodes.contains_key(id));
         self.canvas_state.selection.clear();
         if let Some(node) = self.selected {
             self.canvas_state.selection.insert(node);
@@ -305,7 +306,7 @@ impl Editor {
                             .whitespace_nowrap()
                             .when(
                                 allow_breakpoints && editor.source_cursor_line == Some(i),
-                                |line| line.bg(rgb(0x202b35)),
+                                |line| line.bg(rgb(theme::ACCENT_BG)),
                             )
                             .child(
                                 div()
@@ -327,8 +328,8 @@ impl Editor {
                                                 marker.cursor_pointer()
                                             })
                                             .text_size(px(11.))
-                                            .text_color(rgb(0x4f5863))
-                                            .hover(|style| style.text_color(rgb(0xff7278)))
+                                            .text_color(rgb(theme::EDGE))
+                                            .hover(|style| style.text_color(rgb(theme::ERROR)))
                                             .when(breakpoint.is_none() && allow_breakpoints, |marker| marker.child("·"))
                                             .when_some(breakpoint, |marker, bp| {
                                                 let icon = super::canvas::breakpoint_marker(
@@ -372,7 +373,7 @@ impl Editor {
                                         div()
                                             .flex_1()
                                             .text_right()
-                                            .text_color(rgb(0x73808d))
+                                            .text_color(rgb(theme::MUTED))
                                             .child((i + 1).to_string()),
                                     ),
                             )
@@ -441,7 +442,7 @@ impl Editor {
                             div()
                                 .id("diagnostic-back")
                                 .cursor_pointer()
-                                .text_color(rgb(0x8ed4ff))
+                                .text_color(rgb(theme::ACCENT))
                                 .child("‹ Problems")
                                 .on_click(cx.listener(|e, _, _, cx| {
                                     e.problem.showing = false;

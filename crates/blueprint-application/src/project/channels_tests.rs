@@ -16,8 +16,8 @@ use crate::{
 };
 
 #[test]
-fn capacity_full_and_payload_recovery_are_explicit() {
-    let (sender, receiver) = bounded_channel(2).unwrap();
+fn capacity_full_and_payload_recovery_are_explicit() -> Result<()> {
+    let (sender, receiver) = bounded_channel(2)?;
     assert_eq!(capacity(&sender), 2);
     assert_eq!(try_receive(&receiver), Err(ChannelReceiveError::Empty));
     assert_eq!(try_send(&sender, 10), Ok(()));
@@ -29,15 +29,16 @@ fn capacity_full_and_payload_recovery_are_explicit() {
     assert_eq!(try_receive(&receiver), Ok(30));
 
     let borrowed = String::from("scoped message");
-    let (sender, receiver) = bounded_channel::<&str>(1).unwrap();
-    try_send(&sender, borrowed.as_str()).unwrap();
+    let (sender, receiver) = bounded_channel::<&str>(1)?;
+    assert!(try_send(&sender, borrowed.as_str()).is_ok());
     assert_eq!(try_receive(&receiver), Ok("scoped message"));
+    Ok(())
 }
 
 #[test]
-fn closing_drains_queued_messages_before_reporting_closed() {
-    let (sender, receiver) = bounded_channel(1).unwrap();
-    try_send(&sender, "queued").unwrap();
+fn closing_drains_queued_messages_before_reporting_closed() -> Result<()> {
+    let (sender, receiver) = bounded_channel(1)?;
+    assert!(try_send(&sender, "queued").is_ok());
     assert!(close_channel(&sender));
     assert!(!close_channel(&sender));
     assert_eq!(
@@ -46,11 +47,12 @@ fn closing_drains_queued_messages_before_reporting_closed() {
     );
     assert_eq!(try_receive(&receiver), Ok("queued"));
     assert_eq!(try_receive(&receiver), Err(ChannelReceiveError::Closed));
+    Ok(())
 }
 
 #[test]
-fn dropped_senders_and_disconnected_receivers_have_distinct_results() {
-    let (sender, receiver) = bounded_channel(1).unwrap();
+fn dropped_senders_and_disconnected_receivers_have_distinct_results() -> Result<()> {
+    let (sender, receiver) = bounded_channel(1)?;
     let clone = sender.clone();
     drop(sender);
     assert_eq!(try_send(&clone, 1), Ok(()));
@@ -61,8 +63,8 @@ fn dropped_senders_and_disconnected_receivers_have_distinct_results() {
         Err(ChannelReceiveError::Disconnected)
     );
 
-    let (sender, receiver) = bounded_channel(1).unwrap();
-    try_send(&sender, 2).unwrap();
+    let (sender, receiver) = bounded_channel(1)?;
+    assert!(try_send(&sender, 2).is_ok());
     assert!(disconnect_receiver(&receiver));
     assert!(!disconnect_receiver(&receiver));
     assert_eq!(try_send(&sender, 3), Err(ChannelSendError::Disconnected(3)));
@@ -70,10 +72,11 @@ fn dropped_senders_and_disconnected_receivers_have_distinct_results() {
         try_receive(&receiver),
         Err(ChannelReceiveError::Disconnected)
     );
+    Ok(())
 }
 
 #[test]
-fn zero_capacity_is_rejected_and_payload_drop_runs_outside_the_lock() {
+fn zero_capacity_is_rejected_and_payload_drop_runs_outside_the_lock() -> Result<()> {
     assert_eq!(
         bounded_channel::<i32>(0).err(),
         Some(ChannelCreateError::ZeroCapacity)
@@ -88,7 +91,7 @@ fn zero_capacity_is_rejected_and_payload_drop_runs_outside_the_lock() {
         }
     }
 
-    let (sender, receiver) = bounded_channel::<Reenter>(1).unwrap();
+    let (sender, receiver) = bounded_channel::<Reenter>(1)?;
     let reentrant_sender = sender.clone();
     assert!(
         try_send(
@@ -100,6 +103,7 @@ fn zero_capacity_is_rejected_and_payload_drop_runs_outside_the_lock() {
         .is_ok()
     );
     assert!(disconnect_receiver(&receiver));
+    Ok(())
 }
 
 #[test]

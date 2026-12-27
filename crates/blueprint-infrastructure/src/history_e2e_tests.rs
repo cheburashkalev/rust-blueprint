@@ -16,7 +16,7 @@ fn saved_graph_transaction_restores_first_layout_and_retries_after_conflict() ->
     let layout = dir.path().join(".rust-blueprint/lib.rs.json");
     let source = "fn value() -> i64 { 1 }\n";
     fs::write(&path, source)?;
-    let mut document = Document::open(&path)?;
+    let mut document = Document::open_with(&crate::storage::Disk, &path)?;
     let before = document.snapshot();
     let original = document.select_graph(0)?;
     let mut graph = original.clone();
@@ -35,7 +35,7 @@ fn saved_graph_transaction_restores_first_layout_and_retries_after_conflict() ->
         files: vec![],
         label: "Change literal".into(),
     });
-    document.save_graph(0, &graph)?;
+    document.save_graph_with(&crate::storage::Disk, 0, &graph)?;
     history.attach_save(document.edits_since(before)?);
     let after = fs::read_to_string(&path)?;
     let saved_layout = fs::read(&layout)?;
@@ -54,7 +54,7 @@ fn saved_graph_transaction_restores_first_layout_and_retries_after_conflict() ->
     history.apply(&crate::storage::Disk, true)?;
     assert_eq!(fs::read(&layout)?, saved_layout);
     assert_eq!(fs::read_to_string(&path)?, after);
-    assert_eq!(Document::open(&path)?.select_graph(0)?, graph);
+    assert_eq!(Document::open_with(&crate::storage::Disk, &path)?.select_graph(0)?, graph);
     Ok(())
 }
 
@@ -202,13 +202,13 @@ fn rapid_sequential_saves_keep_revision_monotonic() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("lib.rs");
     fs::write(&path, "fn main() {}\n")?;
-    let mut document = Document::open(&path)?;
+    let mut document = Document::open_with(&crate::storage::Disk, &path)?;
     let mut last = document.revision();
     // Simulate a burst of edits + saves, the way fast graph dragging produces
     // many transactions in quick succession.
     for value in ["a", "b", "c", "d", "e"] {
         let source = format!("fn main() {{ let _ = \"{value}\"; }}\n");
-        document.save_source(&source)?;
+        document.save_source_with(&crate::storage::Disk, &source)?;
         let current = document.revision();
         assert!(
             current > last,
@@ -223,7 +223,7 @@ fn rapid_sequential_saves_keep_revision_monotonic() -> Result<()> {
     let start_revision = Revision::default();
     assert!(start_revision.is_stale_against(document.revision()));
     // The last saved source is what a fresh open sees.
-    let reopened = Document::open(&path)?;
+    let reopened = Document::open_with(&crate::storage::Disk, &path)?;
     assert!(reopened.source.contains("\"e\""));
     Ok(())
 }
@@ -235,7 +235,7 @@ fn undo_redo_sequence_restores_and_compiles() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("lib.rs");
     fs::write(&path, "pub fn answer() -> u32 { 1 }\n")?;
-    let mut document = Document::open(&path)?;
+    let mut document = Document::open_with(&crate::storage::Disk, &path)?;
     let mut history = History::new();
     // Three successive edits, each recorded as a transaction.
     let steps = ["2", "3", "4"];
@@ -244,7 +244,7 @@ fn undo_redo_sequence_restores_and_compiles() -> Result<()> {
         let after = format!("pub fn answer() -> u32 {{ {value} }}\n");
         // `save_source` writes to disk itself and verifies the disk matched the
         // in-memory source first, so no separate `fs::write` is needed here.
-        document.save_source(&after)?;
+        document.save_source_with(&crate::storage::Disk, &after)?;
         history.record(EditTransaction {
             explorer: None,
             graph_before: None,

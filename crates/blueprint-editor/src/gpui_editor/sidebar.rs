@@ -1,5 +1,6 @@
 use super::{
     Editor,
+    graphite::{self, Icon},
     input::{Change, TextInput},
 };
 use gpui::{Context, Div, Entity, Stateful, Subscription, div, prelude::*, px, rgb};
@@ -19,7 +20,7 @@ pub(super) struct Sidebar {
     pub outline_menu: Option<super::outline::OutlineMenu>,
     pub confirm_delete_type: bool,
     pub outline_context: Option<super::outline::ContextTarget>,
-    pub hide_empty: bool,
+    pub show_empty: bool,
     pub file_filter: Filter,
     pub symbol_filter: Filter,
     pub event_graph: bool,
@@ -35,7 +36,7 @@ impl Filter {
                 let field = cx.new(|cx| {
                     TextInput::new("", cx)
                         .with_placeholder(hint)
-                        .compact_search()
+                        .graphite_search()
                 });
                 let sub = cx.subscribe(&field, |_, _, _: &Change, cx| cx.notify());
                 (field, sub)
@@ -128,6 +129,99 @@ pub(super) fn filename(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+pub(super) fn item(
+    id: impl Into<gpui::ElementId>,
+    mark: &'static str,
+    name: String,
+    depth: usize,
+    active: bool,
+    tint: u32,
+) -> Stateful<Div> {
+    let icon = match mark {
+        "ƒ" => Some(Icon::Function),
+        "▦" => Some(Icon::Collection),
+        _ => None,
+    };
+    row(id, depth, active)
+        .pl(px(8. + 14. * depth.min(12) as f32))
+        .child(
+            div().w(px(18.)).flex_shrink_0().flex().items_center().justify_center()
+                .when_some(icon, |slot, icon| {
+                    slot.child(graphite::glyph(icon, match mark {
+                        "ƒ" if active => graphite::ACCENT,
+                        "ƒ" => graphite::MUTED,
+                        _ => tint,
+                    }))
+                })
+                .when(icon.is_none(), |slot| {
+                    slot.font_family("Consolas")
+                        .text_size(px(12.))
+                        .text_color(rgb(tint))
+                        .child(mark)
+                }),
+        )
+        .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+        .tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(name.clone())).into())
+}
+
+pub(super) fn explorer_item(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    depth: usize,
+    folder: bool,
+    expanded: bool,
+    active: bool,
+) -> Stateful<Div> {
+    row(id, depth, active)
+        .pl(px(4. + 15. * depth.min(12) as f32))
+        .child(
+            div().w(px(18.)).flex_shrink_0().when(folder, |slot| {
+                slot.child(graphite::glyph(
+                    if expanded { Icon::Down } else { Icon::Right },
+                    graphite::QUIET,
+                ))
+            }),
+        )
+        .child(graphite::glyph(
+            if folder { Icon::Folder } else { Icon::File },
+            if active { graphite::ACCENT } else { graphite::QUIET },
+        ))
+        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+        .tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(name.clone())).into())
+}
+
+fn row(id: impl Into<gpui::ElementId>, depth: usize, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .focusable()
+        .tab_index(0)
+        .focus(|s| s.bg(rgb(graphite::ACCENT_BG)))
+        .relative()
+        .flex()
+        .items_center()
+        .w_full()
+        .min_w_0()
+        .h(px(28.))
+        .px_2()
+        .gap(px(7.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(14.))
+        .text_color(rgb(if active { graphite::TEXT } else { graphite::BODY }))
+        .when(active, |s| s.bg(rgb(graphite::ACCENT_BG)).font_weight(gpui::FontWeight::SEMIBOLD))
+        .hover(|s| s.bg(rgb(if active { graphite::ACCENT_BG } else { graphite::HOVER })))
+        .when(active, |s| {
+            s.child(
+                div().absolute().left_0().top(px(3.)).bottom(px(3.)).w(px(2.))
+                    .rounded(px(1.)).bg(rgb(graphite::ACCENT)),
+            )
+        })
+        .when(depth > 0, |s| {
+            s.child(div().absolute().left(px(8.)).top_0().bottom_0().w(px(1.))
+                .bg(rgb(graphite::SUBTLE)))
+        })
 }
 
 #[cfg(test)]
@@ -233,9 +327,9 @@ mod tests {
                     e.open_source(&other, None)?;
                     let doc = e.session.document.as_ref().context("health document")?;
                     assert_eq!(doc.functions.items[e.session.function].name, "health");
-                    let health = e.session.graph.clone();
+                    let health = e.session.graph().clone();
                     e.open_source(&main, Some(0))?;
-                    assert_ne!(health, e.session.graph);
+                    assert_ne!(&health, e.session.graph());
                     Ok(())
                 })??;
                 let (editor_focus, search_focus) = handle.update(cx, |e, _, cx| {
@@ -297,36 +391,4 @@ mod tests {
             },
         )
     }
-}
-
-pub(super) fn item(
-    id: impl Into<gpui::ElementId>,
-    mark: &'static str,
-    name: String,
-    depth: usize,
-    active: bool,
-    tint: u32,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .min_w_0()
-        .h(px(24.))
-        .pl(px(8. + 13. * depth as f32))
-        .pr_1()
-        .gap_1()
-        .cursor_pointer()
-        .bg(rgb(if active { 0x294b62 } else { 0x1b2026 }))
-        .hover(|s| s.bg(rgb(if active { 0x34566d } else { 0x29313a })))
-        .child(
-            div()
-                .w(px(22.))
-                .flex_shrink_0()
-                .font_family("Consolas")
-                .text_size(px(11.))
-                .text_color(rgb(tint))
-                .child(mark),
-        )
-        .child(div().truncate().child(name))
 }

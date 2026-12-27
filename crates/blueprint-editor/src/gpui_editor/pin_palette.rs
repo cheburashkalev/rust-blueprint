@@ -23,8 +23,8 @@ impl Tone {
     /// The same hue as the pin, lightened only for legibility against the card.
     pub(super) fn label_rgb(self, highlighted: bool) -> u32 {
         match (self.rgb, highlighted) {
-            (BOOLEAN, false) => 0xc27284,
-            (STRING, false) => 0xea43b9,
+            (BOOLEAN, false) => 0xc6788a,
+            (STRING, false) => 0xed50bf,
             (BOOLEAN, true) => 0xe4c1c9,
             (STRING, true) => 0xf7b6e4,
             (CHAR, true) => 0xd4c1f8,

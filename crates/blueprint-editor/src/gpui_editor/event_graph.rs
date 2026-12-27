@@ -13,7 +13,7 @@ impl Editor {
                     .session
                     .document
                     .as_ref()
-                    .map(|document| (document, self.session.function, &self.session.graph));
+                    .map(|document| (document, self.session.function, self.session.graph()));
                 build(self.services.documents, project, current)
             });
         self.sidebar.event_entries = entries;

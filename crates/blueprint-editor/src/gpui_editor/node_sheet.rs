@@ -332,7 +332,7 @@ fn bp03_reference_sheet() -> Result<()> {
         } else if ownership {
             problem = Some(super::super::local_usage::moved_problem(&path)?);
         }
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         graph = doc.select_graph(0)?;
         document = Some(doc);
         demo_dir = Some(dir);
@@ -548,7 +548,7 @@ fn send_invoice(total:i64) { println!("{}", total); }
 mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
 "#,
         )?;
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         graph = doc.select_graph(0)?;
         graph
             .notes
@@ -578,7 +578,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                 "fn main(){ let total:i64=true; println!(\"{}\", total); }\n"
             },
         )?;
-        let doc = super::super::Document::open(&path)?;
+        let doc = super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         graph = doc.select_graph(0)?;
         let project = crate::project::CargoProject::open(&manifest)?;
         let target = project.preferred_target(&manifest).context("target")?;
@@ -720,15 +720,13 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         e.session.problems = vec![problem];
                         e.refresh_node_issues();
                         e.canvas_state.selection.clear();
-                        e.selected = e.session
-                            .graph
+                        e.selected = e.session.graph()
                             .nodes
                             .iter()
                             .find(|(_, node)| node.local_binding.is_some())
                             .map(|(id, _)| *id);
                         if partial {
-                            e.selected = e.session
-                                .graph
+                            e.selected = e.session.graph()
                                 .nodes
                                 .iter()
                                 .find(|(_, n)| n.kind == Kind::BreakStruct)
@@ -744,7 +742,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         }
                         e.settings.right_width = 330.;
                         e.reveal_pane(super::super::dock::Pane::Details);
-                        (e.pan, e.zoom) = super::super::layout::fit(&e.session.graph, [730., 700.]);
+                        (e.pan, e.zoom) = super::super::layout::fit(e.session.graph(), [730., 700.]);
                     } else if promotion || fields {
                         e.selected = None;
                         e.canvas_state.selection.clear();
@@ -753,7 +751,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                     if fixing {
                         e.settings.right_width = 390.;
                         e.reveal_pane(super::super::dock::Pane::Details);
-                        (e.pan, e.zoom) = super::super::layout::fit(&e.session.graph, [660., 700.]);
+                        (e.pan, e.zoom) = super::super::layout::fit(e.session.graph(), [660., 700.]);
                         let result = e.select_outline_type("Entry", cx);
                         e.report(result);
                     }
@@ -763,7 +761,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         e.settings.right_width = if cases { 390. } else { 330. };
                         e.reveal_pane(super::super::dock::Pane::Details);
                         (e.pan, e.zoom) = super::super::layout::fit(
-                            &e.session.graph,
+                            e.session.graph(),
                             [if cases { 906. } else { 970. }, 700.],
                         );
                     }
@@ -797,7 +795,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         e.reveal_pane(super::super::dock::Pane::Blueprint);
                         if extracting {
                             let doc = e.session.document.as_ref().context("doc")?;
-                            let spans = doc.source_spans(0, &e.session.graph)?;
+                            let spans = doc.source_spans(0, e.session.graph())?;
                             e.selected = None;
                             e.canvas_state.selection = spans
                                 .entries()
@@ -809,7 +807,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                             e.field
                                 .update(cx, |f, cx| f.set_value("compute_totals", cx));
                             e.finish_form(cx)?;
-                            (e.pan, e.zoom) = super::super::layout::fit(&e.session.graph, [1040., 640.]);
+                            (e.pan, e.zoom) = super::super::layout::fit(e.session.graph(), [1040., 640.]);
                             return Ok(());
                         }
                         if diagnosing {
@@ -817,7 +815,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         }
                         e.execute(true, cx);
                         e.show_tab(super::super::Tab::Problems);
-                        (e.pan, e.zoom) = super::super::layout::fit(&e.session.graph, [1050., 450.]);
+                        (e.pan, e.zoom) = super::super::layout::fit(e.session.graph(), [1050., 450.]);
                         Ok(())
                     })??;
                 }
@@ -836,28 +834,28 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                             node: NodeId(1),
                             slot: 1,
                         };
-                        let start = e.session.graph.clone();
+                        let start = e.session.graph().clone();
                         let pointer = e.canvas_state.origin.get() + point(px(340.), px(420.));
                         let offer = |e: &mut Editor| -> Result<()> {
                             e.start_wire(src, true, false, false, pointer);
                             assert_eq!(e.wire_preview(dst, false)?.label, "Choose explicit conversion…");
                             e.complete_wire(dst, false);
                             assert!(e.canvas_state.wire_menu.is_some());
-                            assert_eq!(e.session.graph, start);
+                            assert_eq!(e.session.graph(), &start);
                             Ok(())
                         };
                         offer(e)?;
                         e.clear_wire();
-                        assert_eq!(e.session.graph, start);
+                        assert_eq!(e.session.graph(), &start);
                         offer(e)?;
                         e.apply_adapter()?;
-                        let changed = e.session.graph.clone();
+                        let changed = e.session.graph().clone();
                         assert_eq!(changed.nodes.len(), 4);
                         assert_eq!(changed.nodes[&NodeId(3)].default_at(1), Some("0"));
                         e.history(false);
-                        assert_eq!(e.session.graph, start);
+                        assert_eq!(e.session.graph(), &start);
                         e.history(true);
-                        assert_eq!(e.session.graph, changed);
+                        assert_eq!(e.session.graph(), &changed);
                         e.history(false);
                         e.selected = Some(NodeId(1));
                         offer(e)?;
@@ -870,8 +868,7 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                             node: NodeId(1),
                             slot: 1,
                         };
-                        let links = e.session
-                            .graph
+                        let links = e.session.graph()
                             .links
                             .iter()
                             .copied()
@@ -881,21 +878,21 @@ mod archive { pub fn send_invoice(total:i64) { println!("{}",total); } }
                         for wire in links {
                             e.disconnect_wire(wire);
                         }
-                        assert_eq!(e.session.graph.inferred_pins()?.label(result, true), None);
+                        assert_eq!(e.session.graph().inferred_pins()?.label(result, true), None);
                         e.history(false);
-                        assert_eq!(e.session.graph.inferred_pins()?.label(result, true), Some("i64"));
+                        assert_eq!(e.session.graph().inferred_pins()?.label(result, true), Some("i64"));
                         e.history(true);
-                        assert_eq!(e.session.graph.inferred_pins()?.label(result, true), None);
+                        assert_eq!(e.session.graph().inferred_pins()?.label(result, true), None);
                         e.history(false);
                         e.history(false);
                         e.selected = Some(result.node);
-                        assert_eq!(e.session.graph.links.len(), 5);
+                        assert_eq!(e.session.graph().links.len(), 5);
                         Ok(())
                     })??;
                 }
                 gpui::AnyWindowHandle::from(handle).update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
                 assert_eq!(
-                    handle.read(cx)?.session.graph.nodes.len(),
+                    handle.read(cx)?.session.graph().nodes.len(),
                     if fields
                         || conversions
                         || cases
@@ -952,7 +949,7 @@ fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Resul
         ),
         move |cx, handle| {
             handle.update(cx, |e, _, cx| -> Result<()> {
-                e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                e.install_document(super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                 let deadline = Instant::now() + Duration::from_secs(80);
                 for _ in 0..3 {
                     e.refresh_pin_analysis(cx);
@@ -969,7 +966,7 @@ fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Resul
                 let pins = PinViews::new(e, &inferred);
                 let expected = pin_palette::tone("i64", Default::default()).context("i64 tone")?;
                 let geometry = projected_wires(
-                    &e.session.graph, None, None, &folds::View::new(&e.session.graph, None), None, None, 0,
+                    e.session.graph(), None, None, &folds::View::new(e.session.graph(), None), None, None, 0,
                     &inferred, |pin| pins.get(pin, true)?.tone.map(|tone| tone.rgb),
                 );
                 for id in [NodeId(88), NodeId(100)] {
@@ -981,7 +978,7 @@ fn native_snake_for_item_applies_primitive_tone_to_label_pin_and_wire() -> Resul
                         ("&i64", Some(INTEGER)));
                     let iterable = pins.get(Pin {node: id, slot: 1}, false).context("Iterable")?;
                     assert!(style::collection_type(iterable.type_text()));
-                    let node = &e.session.graph.nodes[&id];
+                    let node = &e.session.graph().nodes[&id];
                     let point = pin_offset(node, 2, true);
                     let colors: Vec<_> = geometry.wires.iter().filter(|wire| wire.curve.0[0] == point)
                         .map(|wire| wire.stroke.tint).collect();
@@ -1075,7 +1072,7 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                 let project = crate::project::CargoProject::open_blueprint(&manifest)?;
                 e.session.target = project.preferred_target(&manifest);
                 e.session.project = Some(project);
-                let doc = Document::open(&source)?;
+                let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?;
                 let index = doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
                 e.install_document(doc, Some(index))?;
                 // Exercise the real Check/Run entry with compilable actual Rust.
@@ -1095,7 +1092,7 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                     }
                 }
                 assert_eq!(std::fs::read(&source)?,original);
-                let doc=Document::open(&source)?;
+                let doc=Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?;
                 let index=doc.functions.items.iter().position(|f|f.name=="modes").context("modes")?;
                 e.install_document(doc,Some(index))?;
                 let create = |graph: &mut Graph, path: &str, signature: &str, pos| -> Result<Pin> {
@@ -1105,15 +1102,15 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                     let slot = call.kind.inputs().len();
                     Ok(Pin{node:graph.place(call,pos)?,slot})
                 };
-                let mutable_call=create(&mut e.session.graph,"self::adjust","fn adjust(value: &mut i64,n: &i64, extra:i64)",[340.,50.])?;
-                let shared_receiver=create(&mut e.session.graph,"Counter::read","fn read(&self) -> i64",[340.,235.])?;
-                let mutable_receiver=create(&mut e.session.graph,"Counter::bump","fn bump(&mut self, by:i64)",[340.,420.])?;
+                let mutable_call=create(e.session.fixture_graph_mut(),"self::adjust","fn adjust(value: &mut i64,n: &i64, extra:i64)",[340.,50.])?;
+                let shared_receiver=create(e.session.fixture_graph_mut(),"Counter::read","fn read(&self) -> i64",[340.,235.])?;
+                let mutable_receiver=create(e.session.fixture_graph_mut(),"Counter::bump","fn bump(&mut self, by:i64)",[340.,420.])?;
                 for (pin, expected) in [(mutable_call,true),(shared_receiver,false),(mutable_receiver,true)] {
                     let inferred=e.graph_pin_types();
                     let view=PinViews::new(e,&inferred).get(pin,false).context("unwired call pin")?;
                     assert_eq!(view.mutable_borrow.is_some(),expected);
                 }
-                let (&start, node)=e.session.graph.nodes.iter().find(|(_,n)|n.kind==Kind::Start).context("start")?;
+                let (&start, node)=e.session.graph().nodes.iter().find(|(_,n)|n.kind==Kind::Start).context("start")?;
                 for (name, expected) in [
                     ("alias",Some(false)), ("shared_alias",None), ("list",Some(true)),
                     ("nested",None), ("pointer",None), ("borrowed",None),
@@ -1127,9 +1124,9 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                 let find=|name|node.entry_inputs.iter().position(|entry|entry.name==name).map(|i|Pin{node:start,slot:i+1}).context("connector");
                 let plain=find("plain")?;
                 let object=find("object")?;
-                e.session.graph.connect(Link{from:plain,to:mutable_call})?;
-                e.session.graph.connect(Link{from:object,to:shared_receiver})?;
-                e.session.graph.connect(Link{from:object,to:mutable_receiver})?;
+                e.session.fixture_graph_mut().connect(Link{from:plain,to:mutable_call})?;
+                e.session.fixture_graph_mut().connect(Link{from:object,to:shared_receiver})?;
+                e.session.fixture_graph_mut().connect(Link{from:object,to:mutable_receiver})?;
                 e.record_change("Test mutable borrow display",Vec::new());
                 e.pan=[36.,55.];
                 e.zoom=1.;
@@ -1149,7 +1146,7 @@ fn native_mutable_borrow_pins_keep_connections_and_editor_run() -> Result<()> {
                     let from=views.get(source_pin,true).context("mutable source")?;
                     assert_eq!(from.tone.map(|t|t.rgb),Some(crate::gpui_editor::pin_palette::INTEGER));
                     assert_eq!(inferred.label(source_pin,true).unwrap_or(from.type_text()).replace(' ', ""), "&muti64");
-                    assert!(e.session.graph.links.contains(&Link{from:source_pin,to:mutable_call}));
+                    assert!(e.session.graph().links.contains(&Link{from:source_pin,to:mutable_call}));
                     Ok(())
                 })??;
             }
@@ -1248,14 +1245,14 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                 let project=crate::project::CargoProject::open_blueprint(&manifest)?;
                 e.session.target=project.preferred_target(&manifest);
                 e.session.project=Some(project);
-                let doc=Document::open(&source)?;
+                let doc=Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?;
                 let index=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
                 e.install_document(doc,Some(index))?;
-                let (&get,_)=e.session.graph.nodes.iter().find(|(_,n)| style::variable_get_name(n)==Some("count"))
+                let (&get,_)=e.session.graph().nodes.iter().find(|(_,n)| style::variable_get_name(n)==Some("count"))
                     .context("source-imported Get count")?;
-                let link=*e.session.graph.links.iter().find(|l|l.from==(Pin{node:get,slot:0})).context("wired count")?;
-                let start=e.session.graph.nodes[&get].position;
-                let anchor=pin_offset(&e.session.graph.nodes[&get],0,true);
+                let link=*e.session.graph().links.iter().find(|l|l.from==(Pin{node:get,slot:0})).context("wired count")?;
+                let start=e.session.graph().nodes[&get].position;
+                let anchor=pin_offset(&e.session.graph().nodes[&get],0,true);
                 e.zoom=0.65;
                 e.selected=Some(get);
                 e.canvas_state.selection.clear();
@@ -1264,23 +1261,23 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                 e.begin_drag(Some(get),point(px(100.),px(100.)));
                 e.update_drag(point(px(132.5),px(113.)),true);
                 e.finish_canvas_drag();
-                let moved=e.session.graph.nodes[&get].position;
+                let moved=e.session.graph().nodes[&get].position;
                 assert!((moved[0]-start[0]-50.).abs()<0.01 && (moved[1]-start[1]-20.).abs()<0.01);
-                let moved_anchor=pin_offset(&e.session.graph.nodes[&get],0,true);
+                let moved_anchor=pin_offset(&e.session.graph().nodes[&get],0,true);
                 assert!((moved_anchor[0]-anchor[0]-50.).abs()<0.01);
-                assert_eq!(style::pin_at(&e.session.graph.nodes[&get],moved_anchor),Some((true,0)));
+                assert_eq!(style::pin_at(&e.session.graph().nodes[&get],moved_anchor),Some((true,0)));
                 e.arrange_canvas(crate::gpui_editor::layout::ArrangeMode::Connected);
-                let (pan, zoom)=crate::gpui_editor::layout::fit(&e.session.graph,[1100.,720.]);
+                let (pan, zoom)=crate::gpui_editor::layout::fit(e.session.graph(),[1100.,720.]);
                 assert!(pan.iter().all(|p|p.is_finite()) && zoom > 0.);
-                let position=e.session.graph.nodes[&get].position;
+                let position=e.session.graph().nodes[&get].position;
                 e.save()?;
-                let doc=Document::open(&source)?;
+                let doc=Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?;
                 e.install_document(doc,Some(index))?;
                 assert_eq!(std::fs::read(&source)?,initial);
-                assert_eq!(e.session.graph.nodes[&get].position,position);
-                assert!(e.session.graph.links.contains(&link));
-                assert_eq!(style::variable_get_name(&e.session.graph.nodes[&get]),Some("count"));
-                assert_eq!(style::pin_at(&e.session.graph.nodes[&get],pin_offset(&e.session.graph.nodes[&get],0,true)),Some((true,0)));
+                assert_eq!(e.session.graph().nodes[&get].position,position);
+                assert!(e.session.graph().links.contains(&link));
+                assert_eq!(style::variable_get_name(&e.session.graph().nodes[&get]),Some("count"));
+                assert_eq!(style::pin_at(&e.session.graph().nodes[&get],pin_offset(&e.session.graph().nodes[&get],0,true)),Some((true,0)));
                 for check in [true,false] {
                     e.execute(check,cx);
                     anyhow::ensure!(e.session.job.is_some(),"Cargo did not start: {}",e.status);
@@ -1305,8 +1302,8 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                     ("items","::std::vec::Vec<i64>",crate::gpui_editor::pin_palette::INTEGER,true,false),
                     ("borrowed_value","&mut i64",crate::gpui_editor::pin_palette::INTEGER,false,true),
                 ].into_iter().enumerate() {
-                    let id=e.session.graph.place(variable_get_test_node(name,ty)?,[35.,210.+46.*i as f32])?;
-                    assert_eq!(style::variable_get_name(&e.session.graph.nodes[&id]),Some(name));
+                    let id=e.session.fixture_graph_mut().place(variable_get_test_node(name,ty)?,[35.,210.+46.*i as f32])?;
+                    assert_eq!(style::variable_get_name(&e.session.graph().nodes[&id]),Some(name));
                     let inferred=e.graph_pin_types();
                     let view=PinViews::new(e,&inferred).get(Pin{node:id,slot:0},true).context("fixture Get")?;
                     assert_eq!(view.tone.map(|t|t.rgb),Some(expected));
@@ -1323,9 +1320,9 @@ fn native_compact_variable_get_uses_real_canvas_and_persists_drag() -> Result<()
                 handle.update(cx, |e,_,cx|{ e.zoom=zoom; cx.notify(); })?;
                 window.update(cx, |_,w,cx|w.draw(cx).clear(cx))?;
                 handle.update(cx, |e,_,_| {
-                    let wire=wire_geometry(&e.session.graph,None);
+                    let wire=wire_geometry(e.session.graph(),None);
                     assert!(wire.connected_pins.contains(&(true,link.from)));
-                    let anchor=pin_offset(&e.session.graph.nodes[&get],0,true);
+                    let anchor=pin_offset(&e.session.graph().nodes[&get],0,true);
                     assert!(wire.wires.iter().any(|w|w.curve.0[0]==anchor));
                 })?;
             }

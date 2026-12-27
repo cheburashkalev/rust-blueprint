@@ -61,11 +61,11 @@ fn concurrent_http_request_scopes_keep_events_local_and_share_only_application_s
         let second = scope.spawn(move || handle_request("/second", &second_application));
 
         assert_eq!(
-            first.join().expect("first request should finish"),
+            first.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             ["/first:first:/first", "/first:second:/first"]
         );
         assert_eq!(
-            second.join().expect("second request should finish"),
+            second.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             ["/second:first:/second", "/second:second:/second"]
         );
     });
@@ -116,7 +116,7 @@ fn request_dispatcher_removes_listeners_and_drops_borrowing_callbacks_with_the_s
     assert!(events.unbind(removed));
     assert!(!events.unbind(removed));
     assert_eq!(events.call(request.to_owned()), 1);
-    assert_eq!(*order.lock().unwrap(), ["first"]);
+    assert_eq!(*order.lock().unwrap_or_else(std::sync::PoisonError::into_inner), ["first"]);
     assert!(weak.upgrade().is_some());
     drop(captured);
     assert!(events.unbind(first));

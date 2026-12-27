@@ -21,13 +21,13 @@ fn explorer_history_reopens_the_active_file_and_restores_camera() -> Result<()> 
         .context("Missing root")?
         .join("src/main.rs")
         .canonicalize()?;
-    let mut parent = Document::open(&main)?;
+    let mut parent = Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?;
     let mut child = symbols::create_module(&blueprint_infrastructure::storage::Disk, &mut parent, &main.with_file_name("child.rs"), None)?;
-    child.save_source("pub fn total() -> i32 { 123 }\n")?;
+    child.save_source_with(&blueprint_infrastructure::storage::Disk, "pub fn total() -> i32 { 123 }\n")?;
     let child_path = child.path.clone();
     let renamed = main.with_file_name("changed.rs");
     let graph = child.select_graph(0)?;
-    child.save_view(0, &graph, ([23., 47.], 0.7, None))?;
+    child.save_view_with(&blueprint_infrastructure::storage::Disk, 0, &graph, ([23., 47.], 0.7, None))?;
     let layout = fs::read(sidecar(&child_path))?;
     run_window_test(
         move |cx| {
@@ -62,7 +62,7 @@ fn explorer_history_reopens_the_active_file_and_restores_camera() -> Result<()> 
                     delete(&blueprint_infrastructure::storage::Disk, e.session.project.as_ref().context("project")?, &renamed, |_| true)?
                         .context("remove")?;
                 e.finish_explorer_change(transaction, main.clone(), None)?;
-                assert_eq!(e.session.edit_history.undo_len(), 2);
+                assert_eq!(e.session.history().undo_len(), 2);
                 for (redo, path) in [
                     (false, &renamed),
                     (false, &child_path),
@@ -78,7 +78,7 @@ fn explorer_history_reopens_the_active_file_and_restores_camera() -> Result<()> 
                     );
                     assert!(e.session.tabs.iter().all(|p| p.exists()));
                     if path != &main {
-                        assert_eq!(e.session.graph, graph);
+                        assert_eq!(e.session.graph(), &graph);
                         assert_eq!((e.pan, e.zoom), ([23., 47.], 0.7));
                         assert_eq!(fs::read(sidecar(path))?, layout);
                     }

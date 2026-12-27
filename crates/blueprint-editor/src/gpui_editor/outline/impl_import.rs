@@ -208,13 +208,13 @@ mod tests {
 
     #[test]
     fn pcg_paste_into_existing_module() -> Result<()> {
-        let (tr, rest) = EXAMPLE.split_at(EXAMPLE.find("#[derive").unwrap());
+        let (tr, rest) = EXAMPLE.split_at(EXAMPLE.find("#[derive").ok_or_else(|| anyhow::anyhow!("Missing definition boundary"))?);
         let initial = format!("mod api {{ {tr} }}");
         let scope = ["api".into()];
         let (updated, key) = paste(&initial, &scope, rest)?;
         assert_eq!(key, "api::PCG32Fast");
         assert!(updated.contains(rest.trim()));
-        let (def, blocks) = rest.split_at(rest.find("impl RandomNumberEngine").unwrap());
+        let (def, blocks) = rest.split_at(rest.find("impl RandomNumberEngine").ok_or_else(|| anyhow::anyhow!("Missing definition boundary"))?);
         let existing = format!("mod api {{ {tr} {def} }}");
         assert!(paste(&existing, &scope, rest).is_err());
         let (updated, _) = paste(&existing, &scope, blocks)?;

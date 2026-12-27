@@ -48,9 +48,7 @@ pub fn usage(settings: &TypeSettings) -> Vec<LifetimeUsage> {
             let references = body_types
                 .iter()
                 .filter(|rust_type| {
-                    super::quick_fix::referenced_lifetimes(rust_type)
-                        .iter()
-                        .any(|used| *used == name)
+                    super::quick_fix::referenced_lifetimes(rust_type).contains(&name)
                 })
                 .count();
             LifetimeUsage {

@@ -76,7 +76,7 @@ fn native_saved_snake_uses_semantic_types_on_canvas_details_and_picker() -> Resu
         },
         move |cx, handle| {
             handle.update(cx, |e, _, cx| -> Result<()> {
-                e.install_document(super::super::Document::open(&path)?, Some(0))?;
+                e.install_document(super::super::Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                 let poll = Pin {
                     node: NodeId(4),
                     slot: 1,
@@ -94,8 +94,8 @@ fn native_saved_snake_uses_semantic_types_on_canvas_details_and_picker() -> Resu
                     from: poll,
                     to: receiver,
                 };
-                assert!(e.session.graph.links.contains(&wired));
-                assert!(e.session.graph.links.contains(&Link {
+                assert!(e.session.graph().links.contains(&wired));
+                assert!(e.session.graph().links.contains(&Link {
                     from: value,
                     to: condition
                 }));
@@ -103,7 +103,7 @@ fn native_saved_snake_uses_semantic_types_on_canvas_details_and_picker() -> Resu
                     .document
                     .as_ref()
                     .context("doc")?
-                    .live_snapshot(e.session.function, &e.session.graph)?;
+                    .live_snapshot(e.session.function, e.session.graph())?;
                 assert!(spans.entries().any(|(span, id)| {
                     id == value.node
                         && live
@@ -148,7 +148,7 @@ fn native_saved_snake_uses_semantic_types_on_canvas_details_and_picker() -> Resu
                 e.zoom = 1.;
                 e.pan = [-3200., -3180.];
 
-                e.session.graph.links.retain(|link| *link != wired);
+                e.session.fixture_graph_mut().links.retain(|link| *link != wired);
                 e.record_change("Disconnect receiver on scratch", Vec::new());
                 complete(e, cx)?;
                 assert_ne!(

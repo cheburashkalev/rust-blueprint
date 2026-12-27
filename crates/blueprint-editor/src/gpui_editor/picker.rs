@@ -1,4 +1,5 @@
 mod types;
+use crate::gpui_editor::graphite as theme;
 use super::{
     ClosePopup, Editor,
     input::{Change, TextInput},
@@ -86,6 +87,8 @@ pub(super) enum InputMode {
     Handler,
     Version,
     PanelOptions,
+    TitleMenu,
+    CargoToolbar,
 }
 
 impl InputMode {
@@ -102,11 +105,12 @@ impl InputMode {
     }
     fn allows(self, text: &str) -> bool {
         match self {
-            Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions => false,
+            Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions
+            | Self::TitleMenu | Self::CargoToolbar => false,
             Self::Type(..) => syn::parse_str::<syn::Type>(text).is_ok(),
             Self::Bound => syn::parse_str::<syn::TypeParamBound>(text).is_ok(),
             Self::Handler => syn::parse_str::<syn::Path>(text).is_ok(),
-            Self::AssociatedName => text.chars().next().is_some_and(char::is_uppercase) && syn::parse_str::<syn::Ident>(text).is_ok_and(|id|id.to_string()==text),
+            Self::AssociatedName => text.chars().next().is_some_and(char::is_uppercase) && syn::parse_str::<syn::Ident>(text).is_ok_and(|id|id==text),
             Self::Version => semver::VersionReq::parse(text).is_ok(),
         }
     }
@@ -140,12 +144,23 @@ impl Editor {
         cx: &mut Context<Self>,
         apply: impl Fn(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) -> Div {
+        self.select_option_mode(id, current, options, InputMode::Listed, cx, apply)
+    }
+    pub(super) fn select_option_mode<T: Clone + 'static>(
+        &self,
+        id: impl Into<ElementId>,
+        current: &str,
+        options: Vec<(String, T)>,
+        mode: InputMode,
+        cx: &mut Context<Self>,
+        apply: impl Fn(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Div {
         let labels = options.iter().map(|(title, _)| title.clone()).collect();
         self.picker(
             id,
             current,
             labels,
-            InputMode::Listed,
+            mode,
             cx,
             move |e, title, w, cx| {
                 if let Some((_, value)) = options.iter().find(|(s, _)| s == title) {
@@ -186,7 +201,12 @@ impl Editor {
         let state = self.panel.picker.as_ref().filter(|p| p.id == id);
         let initial_value = current.to_owned();
         let key = id.clone();
-        let height = if mode.is_type_picker() || matches!(mode, InputMode::PanelOptions) {
+        use super::graphite::Icon;
+        let title_menu = matches!(mode, InputMode::TitleMenu);
+        let cargo_toolbar = matches!(mode, InputMode::CargoToolbar);
+        let height = if cargo_toolbar || title_menu {
+            32.
+        } else if mode.is_type_picker() || matches!(mode, InputMode::PanelOptions) {
             22.
         } else {
             26.
@@ -204,13 +224,38 @@ impl Editor {
             .items_center()
             .gap_1()
             .px_2()
-            .bg(rgb(0x191c20))
+            .bg(rgb(theme::FIELD))
             .border_1()
-            .border_color(rgb(if state.is_some() { 0x6696b4 } else { 0x40454b }))
-            .focus(|s| s.border_color(rgb(0x83b1cd)))
-            .hover(|s| s.bg(rgb(0x2a3036)))
-            .rounded_sm()
+            .border_color(rgb(if state.is_some() { theme::ACCENT } else { theme::FIELD_BORDER }))
+            .focus(move |s| {
+                if title_menu {
+                    s.bg(rgb(theme::ACCENT_BG)).border_color(rgb(theme::ACCENT))
+                } else {
+                    s.border_color(rgb(theme::ACCENT))
+                }
+            })
+            .hover(move |s| {
+                if title_menu {
+                    s.bg(rgb(theme::HOVER)).text_color(rgb(theme::TEXT))
+                } else {
+                    s.bg(rgb(theme::HOVER))
+                }
+            })
+            .rounded(gpui::px(theme::CONTROL_RADIUS))
             .cursor_pointer()
+            .when(title_menu, |d| {
+                d.bg(rgb(if state.is_some() { theme::HOVER } else { theme::STRIP }))
+                    .border_color(rgb(theme::STRIP))
+                    .text_color(rgb(theme::QUIET))
+                    .child(div().flex_1().truncate().child(current.to_owned()))
+            })
+            .when(cargo_toolbar, |d| {
+                d.bg(rgb(theme::STRIP))
+                    .border_color(rgb(if state.is_some() { theme::ACCENT } else { theme::BORDER }))
+                    .child(theme::glyph(Icon::Target, theme::QUIET))
+                    .child(div().flex_1().truncate().child(current.to_owned()))
+                    .child(theme::glyph(Icon::Down, theme::QUIET))
+            })
             .when(mode.is_type_picker() && !current.is_empty(), |d| {
                 let rgb = match mode {
                     InputMode::Type(_, rgb) => rgb,
@@ -221,7 +266,7 @@ impl Editor {
             .when(matches!(mode, InputMode::PanelOptions), |d| {
                 d.px_0().justify_center().child("⚙")
             })
-            .when(!matches!(mode, InputMode::PanelOptions), |d| {
+            .when(!title_menu && !cargo_toolbar && !matches!(mode, InputMode::PanelOptions), |d| {
                 d.child(div().flex_1().truncate().child(if current.is_empty() {
                     mode.empty_label().into()
                 } else {
@@ -230,7 +275,7 @@ impl Editor {
                 .child(
                     div()
                         .text_size(px(10.))
-                        .text_color(rgb(0xa6adb5))
+                        .text_color(rgb(theme::QUIET))
                         .child(if state.is_some() { "▴" } else { "▾" }),
                 )
             })
@@ -316,9 +361,9 @@ impl Editor {
                 .h(px(if mode.is_type_picker() { 21. } else { 24. }))
                 .flex_shrink_0()
                 .px_2()
-                .rounded_sm()
-                .when(i == active, |s| s.bg(rgb(0x28577b)))
-                .hover(|s| s.bg(rgb(0x345f80)))
+                .rounded(gpui::px(theme::CONTROL_RADIUS))
+                .when(i == active, |s| s.bg(rgb(theme::ACCENT_BG)))
+                .hover(|s| s.bg(rgb(theme::ACCENT_HOVER)))
                 .cursor_pointer();
             match entry {
                 Row::Group(group) => {
@@ -386,7 +431,7 @@ impl Editor {
             }
         }
         if count == 0 {
-            list = list.child(div().p_2().text_color(rgb(0xaeb5bc)).child("No matches"));
+            list = list.child(div().p_2().text_color(rgb(theme::QUIET)).child("No matches"));
         }
         let popup = div()
             .id("choice-popup")
@@ -403,10 +448,10 @@ impl Editor {
             .flex()
             .flex_col()
             .gap_1()
-            .rounded_md()
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .border_1()
-            .border_color(rgb(0x4d5259))
-            .bg(rgb(0x24272b))
+            .border_color(rgb(theme::EDGE))
+            .bg(rgb(theme::CARD))
             .shadow_md()
             .when_some(p.arguments.last(), |popup, args| {
                 let step = &args.parameters[args.values.len()];
@@ -448,10 +493,10 @@ impl Editor {
                     d.child(
                         div()
                             .border_t_1()
-                            .border_color(rgb(0x40454b))
+                            .border_color(rgb(theme::FIELD_BORDER))
                             .px_2()
                             .py_1()
-                            .text_color(rgb(0xacb2ba))
+                            .text_color(rgb(theme::QUIET))
                             .text_size(px(10.))
                             .child(format!(
                                 "{total} {}",
@@ -686,6 +731,7 @@ impl Editor {
         )
     }
 
+    #[expect(clippy::too_many_arguments, reason = "Keep the view builder inputs explicit at the call site")]
     pub(super) fn rust_type_picker(
         &self,
         id: impl Into<ElementId>,
@@ -699,6 +745,7 @@ impl Editor {
         self.rust_type_picker_with(id, current, empty, scope, context, Default::default(), cx, apply)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "Picker configuration and GPUI window callbacks have distinct lifetimes")]
     fn rust_type_picker_with(
         &self,
         id: impl Into<ElementId>,
@@ -832,10 +879,10 @@ impl Editor {
                 .min_h(px(22.))
                 .h(px(22.))
                 .w(px(22.))
-                .rounded_sm()
-                .bg(rgb(0x141416))
+                .rounded(gpui::px(theme::CONTROL_RADIUS))
+                .bg(rgb(theme::FIELD))
                 .border_1()
-                .border_color(rgb(0x2b2b2e))
+                .border_color(rgb(theme::BORDER))
                 .cursor_not_allowed()
                 .tooltip(move |_, cx| {
                     cx.new(|_| {
@@ -884,9 +931,9 @@ impl gpui::Render for TypeHint {
         div()
             .px_2()
             .py_1()
-            .rounded_sm()
-            .bg(rgb(0x292d32))
-            .text_color(rgb(0xe4e7eb))
+            .rounded(gpui::px(theme::CONTROL_RADIUS))
+            .bg(rgb(theme::SUBTLE))
+            .text_color(rgb(theme::TEXT))
             .text_size(px(12.))
             .child(self.0.clone())
     }

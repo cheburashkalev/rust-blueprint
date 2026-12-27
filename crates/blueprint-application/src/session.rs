@@ -12,11 +12,11 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 pub struct EditorSession {
     pub semantic_pins: crate::semantic_pins::Analysis,
-    pub graph: Graph,
-    pub baseline: Graph,
-    pub previous: Graph,
-    pub edit_history: history::History,
-    pub graph_histories: history::GraphHistories,
+    pub(crate) graph: Graph,
+    pub(crate) baseline: Graph,
+    pub(crate) previous: Graph,
+    pub(crate) edit_history: history::History,
+    pub(crate) graph_histories: history::GraphHistories,
     pub project: Option<CargoProject>,
     pub target: Option<(usize, usize)>,
     pub document: Option<Document>,
@@ -104,7 +104,45 @@ impl EditorSession {
         }
     }
 
-    pub fn set_graph(&mut self, graph: Graph) {
+    /// Construct deliberately incomplete graphs in integration test fixtures.
+    #[cfg(feature = "test-support")]
+    pub fn fixture_graph_mut(&mut self) -> &mut Graph {
+        &mut self.graph
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+    pub fn history(&self) -> &history::History {
+        &self.edit_history
+    }
+    pub fn has_pending_edit(&self) -> bool {
+        self.graph != self.previous
+    }
+    pub fn at_baseline(&self) -> bool {
+        self.graph == self.baseline
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.document
+            .as_ref()
+            .and_then(Document::read_only_reason)
+            .is_some()
+    }
+
+    pub(crate) fn ensure_editable(&self) -> Result<()> {
+        if let Some(doc) = &self.document {
+            doc.ensure_writable()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn install_fixture_graph(&mut self, graph: Graph) {
+        self.set_graph(graph);
+    }
+
+    pub(crate) fn set_graph(&mut self, graph: Graph) {
         self.previous = graph.clone();
         self.baseline = graph.clone();
         self.graph = graph;
@@ -263,7 +301,10 @@ impl EditorSession {
             .context("Cannot locate the package for the JSON graph")?
             .1;
         if project::cargo_dependencies::ensure_json_library(owner, services.manifests)? {
-            self.project = Some(CargoProject::open_with(&owner.manifest_path, services.command_output)?);
+            self.project = Some(CargoProject::open_with(
+                &owner.manifest_path,
+                services.command_output,
+            )?);
         }
         Ok(())
     }

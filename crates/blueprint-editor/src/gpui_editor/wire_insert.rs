@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::*;
 
 pub(super) struct Insertion {
@@ -44,13 +45,13 @@ pub(super) fn pick_wire(
 
 impl Editor {
     pub(super) fn wire_hit(&self, skip: Option<NodeId>, p: [f32; 2]) -> Option<(Link, usize)> {
-        let graph = &self.session.graph;
+        let graph = self.session.graph();
         let view = folds::View::new(graph, self.canvas_state.scope);
         pick_wire(graph, &view, skip, p, self.zoom, false)
     }
 
     pub(super) fn hovered_wire_at(&self, p: [f32; 2], view: &folds::View) -> Option<Link> {
-        let graph = &self.session.graph;
+        let graph = self.session.graph();
         let covers = |(pos, size): ([f32; 2], [f32; 2])| {
             (0..2).all(|axis| (pos[axis]..=pos[axis] + size[axis]).contains(&p[axis]))
         };
@@ -75,8 +76,8 @@ impl Editor {
 
     pub(super) fn insertion_at(&self, id: NodeId, p: [f32; 2]) -> Option<Insertion> {
         let (wire, segment) = self.wire_hit(Some(id), p)?;
-        let choices = self.session.graph.insertion_options(wire, id);
-        let at = self.session.graph.nodes.get(&id)?.position;
+        let choices = self.session.graph().insertion_options(wire, id);
+        let at = self.session.graph().nodes.get(&id)?.position;
         (!choices.is_empty()).then_some(Insertion {
             id,
             wire,
@@ -90,14 +91,10 @@ impl Editor {
         let Some(plan) = self.canvas_state.insertion.take() else {
             return;
         };
-        match self.session
-            .graph
-            .insert_into_wire_at(plan.wire, plan.id, slots, plan.segment)
+        match self.session.insert_into_wire_at(plan.wire, plan.id, slots, plan.segment)
         {
             Ok(()) => {
-                if let Some(node) = self.session.graph.nodes.get_mut(&plan.id) {
-                    node.position = plan.at;
-                }
+                self.session.position_node(plan.id,plan.at);
                 self.record_change("Insert node into wire", Vec::new());
             }
             Err(error) => self.canvas_state.error = Some(error.to_string()),
@@ -108,7 +105,7 @@ impl Editor {
         let Some(plan) = &self.canvas_state.insertion else {
             return div();
         };
-        let Some(node) = self.session.graph.nodes.get(&plan.id) else {
+        let Some(node) = self.session.graph().nodes.get(&plan.id) else {
             return div();
         };
         let dragging = self.canvas_state.drag.is_some();
@@ -126,10 +123,10 @@ impl Editor {
                 .bottom_2()
                 .left_2()
                 .p_2()
-                .bg(rgb(0x204235))
+                .bg(rgb(theme::RUN_BG))
                 .child(message);
         }
-        let mut list = div().flex().flex_col().bg(rgb(0x262c34)).p_1().child(
+        let mut list = div().flex().flex_col().bg(rgb(theme::CARD)).p_1().child(
             div()
                 .p_1()
                 .child(format!("Insert {} · Esc to cancel", node.display_name())),

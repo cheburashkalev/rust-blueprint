@@ -208,13 +208,13 @@ impl super::Editor {
         let expression = if snapshot.locals.iter().any(|local| local.name == expression) {
             expression
         } else {
-            blueprint_application::session::EditorSession::hover_offset(&self.session.graph, pin, output, self.services.runner)
+            blueprint_application::session::EditorSession::hover_offset(self.session.graph(), pin, output, self.services.runner)
                 .unwrap_or(expression)
         };
         if !self.services.runner.safe_hover(&expression) {
             return None;
         }
-        let node = self.session.graph.nodes.get(&pin.node)?;
+        let node = self.session.graph().nodes.get(&pin.node)?;
         let (label, _) = node.pin(pin.slot, output)?;
         Some(GraphWatch {
             id: u64::MAX,
@@ -277,8 +277,7 @@ impl super::Editor {
         pin: crate::graph::Pin,
         output: bool,
     ) -> Result<()> {
-        let node = self.session
-            .graph
+        let node = self.session.graph()
             .nodes
             .get(&pin.node)
             .context("The watched pin no longer exists")?;
@@ -303,27 +302,26 @@ impl super::Editor {
             let watched_source = if output {
                 Some(pin)
             } else {
-                self.session.graph
+                self.session.graph()
                     .links
                     .iter()
                     .find(|link| link.to == pin)
                     .map(|link| link.from)
             };
             let source_node = watched_source.and_then(|source| {
-                self.session.graph
+                self.session.graph()
                     .nodes
                     .get(&source.node)
                     .map(|node| (source, node))
             });
-            let trace_only = source_node.is_some_and(|(_, source)| {
+            let trace_source = source_node.filter(|(_, source)| {
                 source.call_evaluation() == Some(crate::graph::CallEvaluation::PerUse)
             });
-            let trace_node = trace_only.then(|| source_node.expect("source exists").0.node);
+            let trace_node = trace_source.map(|(pin, _)| pin.node);
+            let trace_only = trace_node.is_some();
             let expression = self.session.watch_expression(pin, output)?
             .context("This pin cannot be watched without evaluating a function again")?;
-            let type_name = trace_only
-                .then(|| {
-                    let source = source_node.expect("source exists").1;
+            let type_name = trace_source.and_then(|(_, source)| {
                     if !source.return_type.trim().is_empty() {
                         Some(source.return_type.clone())
                     } else if let Some(ty) = source
@@ -352,8 +350,8 @@ impl super::Editor {
                         }
                         graph_call_return_type(&expression, &calls)
                     }
-                })
-                .flatten();
+                });
+            let name = format!("{} · {}", node.display_name(), name);
             let id = self.session.execution_preferences.allocate_watch_id();
             self.session.execution_preferences.graph_watches.push(GraphWatch {
                 id,
@@ -364,7 +362,7 @@ impl super::Editor {
                 trace_node,
                 trace_only,
                 type_name,
-                name: format!("{} · {}", node.display_name(), name),
+                name,
                 expression,
             });
         }
@@ -582,7 +580,7 @@ impl super::Editor {
             .cloned()
             .context("This pin is no longer watched")?;
         self.focus_saved_graph_target(&watch.path, &watch.target)?;
-        let (name, signal) = self.session.graph.nodes[&watch.target.node]
+        let (name, signal) = self.session.graph().nodes[&watch.target.node]
             .pin(watch.slot, watch.output)
             .context("The watched pin no longer exists")?;
         ensure!(
@@ -638,7 +636,7 @@ impl super::Editor {
             self.open_source(path, Some(document))?;
         }
         ensure!(
-            self.session.graph.nodes.contains_key(&target.node),
+            self.session.graph().nodes.contains_key(&target.node),
             "The graph node for this target no longer exists"
         );
         self.canvas_state.selection.clear();

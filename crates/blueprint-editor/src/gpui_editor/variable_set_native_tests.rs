@@ -58,18 +58,18 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                 let project=crate::project::CargoProject::open_blueprint(&manifest)?;
                 e.session.target=project.preferred_target(&manifest);
                 e.session.project=Some(project);
-                let doc=Document::open(&source)?;
+                let doc=Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?;
                 let index=doc.functions.items.iter().position(|f|f.name=="main").context("main")?;
                 e.install_document(doc,Some(index))?;
-                let find=|kind,name|e.session.graph.nodes.iter().find(|(_,node)|node.kind==kind
+                let find=|kind,name|e.session.graph().nodes.iter().find(|(_,node)|node.kind==kind
                     && style::variable_set_name(node)==Some(name)).map(|(&id,_)|id).context("variable card missing");
                 let caption=find(Kind::RustLet,"caption")?;
                 let count=find(Kind::RustLet,"count")?;
                 let reassignment=find(Kind::VariableSet,"count")?;
                 for id in [caption,count,reassignment] {
-                    let node=&e.session.graph.nodes[&id];
+                    let node=&e.session.graph().nodes[&id];
                     let data=Pin{node:id,slot:1};
-                    assert!(e.session.graph.links.iter().any(|link|link.to==data));
+                    assert!(e.session.graph().links.iter().any(|link|link.to==data));
                     assert!(!style::inline_field_visible(1.,false,true,false));
                     assert_eq!(node.pin_count(true),1);
                     assert_eq!(node.pin(0,true).context("Exec output")?.1,Signal::Flow);
@@ -78,20 +78,20 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                     }
                 }
                 e.zoom=0.65;
-                let at=e.session.graph.nodes[&reassignment].position;
+                let at=e.session.graph().nodes[&reassignment].position;
                 e.selected=Some(reassignment);
                 e.canvas_state.selection.clear();
                 e.begin_drag(Some(reassignment),point(px(140.),px(100.)));
                 e.update_drag(point(px(166.),px(113.)),true);
                 e.finish_canvas_drag();
-                let end=e.session.graph.nodes[&reassignment].position;
+                let end=e.session.graph().nodes[&reassignment].position;
                 assert!((end[0]-at[0]-40.).abs()<0.01 && (end[1]-at[1]-20.).abs()<0.01);
                 e.arrange_canvas(crate::gpui_editor::layout::ArrangeMode::Connected);
-                let position=e.session.graph.nodes[&reassignment].position;
+                let position=e.session.graph().nodes[&reassignment].position;
                 e.save()?;
-                e.install_document(Document::open(&source)?,Some(index))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?,Some(index))?;
                 assert_eq!(std::fs::read(&source)?,original);
-                assert_eq!(e.session.graph.nodes[&reassignment].position,position);
+                assert_eq!(e.session.graph().nodes[&reassignment].position,position);
                 native_set_cargo(e,cx,"start:2:before")?;
                 Ok((index,caption,count,reassignment))
             })??;
@@ -101,7 +101,7 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                 e.zoom=1.;
                 for (id,value) in [(caption,text),(count,"42")] {
                     let pin=Pin{node:id,slot:1};
-                    let wired=e.session.graph.links.iter().find(|link|link.to==pin).copied().context("initial wire")?;
+                    let wired=e.session.graph().links.iter().find(|link|link.to==pin).copied().context("initial wire")?;
                     e.open_literal(pin,w,cx);
                     assert!(e.canvas_state.literal.is_none(), "connected value must not expose an inline editor");
                     e.disconnect_wire(wired);
@@ -113,17 +113,17 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                     assert_eq!(edit.kind.is_text(),id==caption);
                     edit.input.update(cx, |input,cx| input.set_value(value,cx));
                     e.apply_literal(true,cx);
-                    let encoded=e.session.graph.nodes[&id].default_at(1).context("typed default")?;
+                    let encoded=e.session.graph().nodes[&id].default_at(1).context("typed default")?;
                     let kind=e.literal_kind(pin).context("type after editing")?;
                     assert_eq!(kind.stored_text(encoded).as_deref(),Some(value));
                 }
-                assert!(e.session.graph.links.iter().any(|link|link.to==(Pin{node:reassignment,slot:1})));
+                assert!(e.session.graph().links.iter().any(|link|link.to==(Pin{node:reassignment,slot:1})));
                 e.save()?;
-                e.install_document(Document::open(&source)?,Some(index))?;
-                assert_eq!(style::variable_set_name(&e.session.graph.nodes[&caption]),Some("caption"));
-                let string=e.session.graph.nodes[&caption].default_at(1).context("saved string")?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &source)?,Some(index))?;
+                assert_eq!(style::variable_set_name(&e.session.graph().nodes[&caption]),Some("caption"));
+                let string=e.session.graph().nodes[&caption].default_at(1).context("saved string")?;
                 assert_eq!(string_literal_value(string,true).as_deref(),Some(text));
-                assert_eq!(e.session.graph.nodes[&count].default_at(1),Some("42"));
+                assert_eq!(e.session.graph().nodes[&count].default_at(1),Some("42"));
                 native_set_cargo(e,cx,&format!("start:42:{text}"))?;
                 Ok(())
             })??;
@@ -137,7 +137,7 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                 ] {
                     handle.update(cx, |e, _, cx| {
                         e.zoom = zoom;
-                        let node = &e.session.graph.nodes[&reassignment];
+                        let node = &e.session.graph().nodes[&reassignment];
                         e.pan = [70. - node.position[0] * zoom, 50. - node.position[1] * zoom];
                         e.canvas_state.selection.clear();
                         e.selected = selected.then_some(reassignment);
@@ -156,7 +156,7 @@ fn native_compact_variable_set_wires_inline_fields_and_save_roundtrip() -> Resul
                         }
                         let at = pin_offset(node, 1, false);
                         assert_eq!(style::pin_at(node, [at[0] + 40., at[1]]), None);
-                        assert!(wire_geometry(&e.session.graph, hover).wires.iter().any(|wire| wire.curve.0[3] == at));
+                        assert!(wire_geometry(e.session.graph(), hover).wires.iter().any(|wire| wire.curve.0[3] == at));
                         cx.notify();
                     })?;
                     window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;

@@ -118,9 +118,8 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
                     let project = crate::project::CargoProject::open_blueprint(&manifest)?;
                     e.session.target = project.preferred_target(&manifest);
                     e.session.project = Some(project);
-                    e.install_document(Document::open(&path)?, Some(0))?;
-                    let (&id, node) = e.session
-                        .graph
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                    let (&id, node) = e.session.graph()
                         .nodes
                         .iter()
                         .find(|(_, node)| {
@@ -201,7 +200,7 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
             handle.update(cx, |host, _, cx| host.0.update(cx, |e, cx| -> Result<()> {
                 assert_eq!(field(e, from)?.read(cx).value(), "x");
                 assert_eq!(
-                    e.session.graph.nodes[&from.node].default_at(from.slot),
+                    e.session.graph().nodes[&from.node].default_at(from.slot),
                     Some(original_from.as_str())
                 );
                 Ok(())
@@ -209,13 +208,13 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
             key(cx, "enter")?;
             handle.update(cx, |host, _, cx| host.0.update(cx, |e, cx| -> Result<()> {
                 assert_eq!(
-                    e.session.graph.nodes[&from.node].default_at(from.slot),
+                    e.session.graph().nodes[&from.node].default_at(from.slot),
                     Some(r#""x""#), "status={}, draft={:?}", e.status, field(e, from)?.read(cx).value()
                 );
                 e.history(false);
                 settle(e, cx)?;
                 assert_eq!(
-                    e.session.graph.nodes[&from.node].default_at(from.slot),
+                    e.session.graph().nodes[&from.node].default_at(from.slot),
                     Some(original_from.as_str())
                 );
                 Ok(())
@@ -229,7 +228,7 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
             handle.update(cx, |host, _, cx| host.0.update(cx, |e, cx| -> Result<()> {
                 assert_eq!(field(e, to)?.read(cx).value(), "\n");
                 assert_eq!(
-                    e.session.graph.nodes[&to.node].default_at(to.slot),
+                    e.session.graph().nodes[&to.node].default_at(to.slot),
                     Some(original_to.as_str())
                 );
                 Ok(())
@@ -237,15 +236,15 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
             handle.update(cx, |host, w, cx| host.0.update(cx, |e, cx| draft_text(e, to, "", w, cx)))??;
             key(cx, "enter")?;
             handle.update(cx, |host, _, cx| host.0.update(cx, |e, cx| -> Result<()> {
-                assert_eq!(e.session.graph.nodes[&to.node].default_at(to.slot), Some(r#""""#));
+                assert_eq!(e.session.graph().nodes[&to.node].default_at(to.slot), Some(r#""""#));
                 e.clear_argument(to, cx)?;
-                assert_eq!(e.session.graph.nodes[&to.node].default_at(to.slot), None);
+                assert_eq!(e.session.graph().nodes[&to.node].default_at(to.slot), None);
                 e.history(false);
-                assert_eq!(e.session.graph.nodes[&to.node].default_at(to.slot), Some(r#""""#));
+                assert_eq!(e.session.graph().nodes[&to.node].default_at(to.slot), Some(r#""""#));
                 e.history(false);
                 settle(e, cx)?;
                 assert_eq!(
-                    e.session.graph.nodes[&to.node].default_at(to.slot),
+                    e.session.graph().nodes[&to.node].default_at(to.slot),
                     Some(original_to.as_str())
                 );
                 Ok(())
@@ -255,7 +254,7 @@ fn native_details_replace_has_direct_fields_with_safe_commit_and_run() -> Result
             handle.update(cx, |host, w, cx| host.0.update(cx, |e, cx| draft_text(e, to, text, w, cx)))??;
             key(cx, "ctrl-s")?;
             handle.update(cx, |host, _, cx| host.0.update(cx, |e, cx| -> Result<()> {
-                let doc = Document::open(&path)?;
+                let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 assert_eq!(
                     doc.select_graph(0)?.nodes[&to.node].default_at(to.slot),
                     Some(expected.as_str())

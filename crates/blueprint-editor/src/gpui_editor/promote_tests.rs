@@ -18,7 +18,7 @@ fn bp072_promote_both_sides_and_restore_routes() -> Result<()> {
     let plan = Plan::build(&graph, out, true)?;
     assert_eq!((&*plan.name, &*plan.ty), ("sum", "i64"));
     assert_eq!(plan.seats, vec![p(NodeId(0), 0)]);
-    let (changed, id) = plan.apply(&graph, plan.seats[0], "sum", "i64", false)?;
+    let (changed, id) = plan.apply(node_size,&graph, plan.seats[0], "sum", "i64", false)?;
     assert!(changed.links.contains(&Link {
         from: out,
         to: p(id, 1)
@@ -34,17 +34,17 @@ fn bp072_promote_both_sides_and_restore_routes() -> Result<()> {
     assert!(generated.matches("sum").count() >= 2, "{generated}");
     let plan = Plan::build(&graph, input, false)?;
     assert_eq!(plan.source, Some(out));
-    let (changed, _) = plan.apply(&graph, plan.seats[0], "total", "i64", true)?;
+    let (changed, _) = plan.apply(node_size,&graph, plan.seats[0], "total", "i64", true)?;
     assert!(crate::compiler::generate(&changed)?.contains("let mut total: i64"));
     assert!(
-        plan.apply(&graph, plan.seats[0], "return", "i64", false)
+        plan.apply(node_size,&graph, plan.seats[0], "return", "i64", false)
             .is_err()
     );
     assert!(
-        plan.apply(&graph, plan.seats[0], "count", "bool", false)
+        plan.apply(node_size,&graph, plan.seats[0], "count", "bool", false)
             .is_err()
     );
-    assert!(plan.apply(&graph, out, "count", "i64", false).is_err());
+    assert!(plan.apply(node_size,&graph, out, "count", "i64", false).is_err());
     assert!(graph.links.contains(&link));
     assert_eq!(graph.route_points(link), points);
     Ok(())
@@ -88,11 +88,11 @@ fn bp072_shared_branch_and_unreachable_consumer() -> Result<()> {
     })?;
     let plan = Plan::build(&graph, out, true)?;
     assert_eq!(plan.seats, vec![start]);
-    let (shared, _) = plan.apply(&graph, start, "shared", "i64", false)?;
+    let (shared, _) = plan.apply(node_size,&graph, start, "shared", "i64", false)?;
     let source = crate::compiler::generate(&shared)?;
     assert_eq!(source.matches("let shared").count(), 1, "{source}");
     let one = Plan::build(&graph, p(b, 1), false)?;
-    let (single, _) = one.apply(&graph, p(branch, 1), "one", "i64", false)?;
+    let (single, _) = one.apply(node_size,&graph, p(branch, 1), "one", "i64", false)?;
     assert!(single.links.contains(&Link {
         from: out,
         to: p(a, 1)
@@ -136,7 +136,7 @@ fn bp072_promote_native_undo_and_run() -> Result<()> {
             )?;
             let start = p(NodeId(0), 0);
             let (call, original) = handle.update(cx, |e, w, cx| -> Result<_> {
-                let document = Document::open(&path)?;
+                let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 let mut graph = document.select_graph(0)?;
                 e.session.function = 0;
                 e.session.document = Some(document);
@@ -188,30 +188,31 @@ fn bp072_promote_native_undo_and_run() -> Result<()> {
             })?;
             handle.update(cx, |e, w, cx| -> Result<()> {
                 assert!(e.canvas_state.wire_menu.is_none());
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
                 e.open_pin_menu(p(call, 1), false, w.mouse_position());
                 e.preview_promotion(p(call, 1), false, w, cx)?;
                 e.commit_promotion(start, w, cx)?;
-                let input_graph = e.session.graph.clone();
+                let input_graph = e.session.graph().clone();
                 e.history(false);
-                assert_eq!(e.session.graph, original);
-                assert_eq!(e.session.graph.nodes[&call].default_at(1), Some("37"));
+                assert_eq!(e.session.graph(), &original);
+                assert_eq!(e.session.graph().nodes[&call].default_at(1), Some("37"));
                 e.history(true);
-                assert_eq!(e.session.graph, input_graph);
+                assert_eq!(e.session.graph(), &input_graph);
                 e.open_pin_menu(p(call, 1), true, w.mouse_position());
                 e.preview_promotion(p(call, 1), true, w, cx)?;
                 e.commit_promotion(p(call, 0), w, cx)?;
-                let final_graph = e.session.graph.clone();
+                let final_graph = e.session.graph().clone();
                 e.history(false);
-                assert_eq!(e.session.graph, input_graph);
+                assert_eq!(e.session.graph(), &input_graph);
                 e.history(true);
-                assert_eq!(e.session.graph, final_graph);
+                assert_eq!(e.session.graph(), &final_graph);
+                let graph = e.session.graph().clone();
                 e.session.document
                     .as_mut()
                     .context("document")?
-                    .save_graph(0, &e.session.graph)?;
-                let saved = Document::open(&path)?.select_graph(0)?;
-                assert_eq!(saved.links, e.session.graph.links);
+                    .save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
+                let saved = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
+                assert_eq!(saved.links, e.session.graph().links);
                 Ok(())
             })??;
             let code = std::fs::read_to_string(&path)?;
@@ -245,15 +246,15 @@ fn bp072_promote_native_undo_and_run() -> Result<()> {
 fn bp072_follows_local_declarations_and_avoids_name_collisions() -> Result<()> {
     let graph = Graph::demo();
     let plan = Plan::build(&graph, p(NodeId(3), 0), true)?;
-    let (changed, id) = plan.apply(&graph, plan.seats[0], "value", "i64", false)?;
+    let (changed, id) = plan.apply(node_size,&graph, plan.seats[0], "value", "i64", false)?;
     let next = Plan::build(&changed, p(NodeId(4), 1), false)?;
     assert_eq!(next.seats, vec![p(id, 0)]);
     assert_eq!(next.name, "value_1");
     assert!(
-        next.apply(&changed, next.seats[0], "value", "i64", false)
+        next.apply(node_size,&changed, next.seats[0], "value", "i64", false)
             .is_err()
     );
-    let (result, _) = next.apply(&changed, next.seats[0], &next.name, &next.ty, false)?;
+    let (result, _) = next.apply(node_size,&changed, next.seats[0], &next.name, &next.ty, false)?;
     let source = crate::compiler::generate(&result)?;
     assert!(
         source.find("let value:").context("first declaration")?

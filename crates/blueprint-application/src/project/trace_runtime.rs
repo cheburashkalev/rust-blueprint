@@ -993,8 +993,8 @@ impl PartialEq for DebugObjectIdentity {
 impl Eq for DebugObjectIdentity {}
 
 impl PartialOrd for DebugObjectIdentity {
-    fn partial_cmp(&self, _: &Self) -> Option<std::cmp::Ordering> {
-        Some(std::cmp::Ordering::Equal)
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -1098,7 +1098,7 @@ pub fn enter_debug_object<T: ?Sized>(object: &T) -> DebugObjectGuard {
             key: None,
         });
     let previous =
-        ACTIVE_DEBUG_OBJECT.with(|active| std::mem::replace(&mut *active.borrow_mut(), Some(info)));
+        ACTIVE_DEBUG_OBJECT.with(|active| (*active.borrow_mut()).replace(info));
     DebugObjectGuard { previous }
 }
 
@@ -1120,7 +1120,7 @@ pub fn enter_debug_object_with_id<T: ?Sized>(id: u64, _object: &T) -> DebugObjec
             key: None,
         });
     let previous =
-        ACTIVE_DEBUG_OBJECT.with(|active| std::mem::replace(&mut *active.borrow_mut(), Some(info)));
+        ACTIVE_DEBUG_OBJECT.with(|active| (*active.borrow_mut()).replace(info));
     DebugObjectGuard { previous }
 }
 
@@ -1143,7 +1143,7 @@ pub fn enter_debug_object_keyed(
         key,
     };
     let previous =
-        ACTIVE_DEBUG_OBJECT.with(|active| std::mem::replace(&mut *active.borrow_mut(), Some(info)));
+        ACTIVE_DEBUG_OBJECT.with(|active| (*active.borrow_mut()).replace(info));
     DebugObjectGuard { previous }
 }
 
@@ -1187,9 +1187,8 @@ impl<F: Future> Future for TraceFuture<F> {
         let _object_scope = DebugObjectScope::enter(current_context_debug_object(task_id));
         let is_outer_poll = TRACE_POLL_DEPTH.with(|depth| depth.get() == 0);
         let _poll_scope = TracePollScope::enter();
-        if this.suspended
-            && is_outer_poll
-            && let Some((function_id, call_id)) = current_context(task_id)
+        if let Some((function_id, call_id)) = (this.suspended && is_outer_poll)
+            .then(|| current_context(task_id)).flatten()
         {
             emit(&function_id, None, call_id, task_id, "await_resume", None);
         }
@@ -1437,6 +1436,7 @@ fn runtime_graph_breakpoint(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keeps the generated breakpoint call signature stable")]
 fn runtime_graph_breakpoint_scoped(
     breakpoint_path: &std::path::Path,
     resume_path: &std::path::Path,
@@ -1459,6 +1459,7 @@ fn runtime_graph_breakpoint_scoped(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keeps the generated breakpoint call signature stable")]
 fn runtime_graph_breakpoint_inner(
     breakpoint_path: &std::path::Path,
     resume_path: &std::path::Path,
@@ -1840,7 +1841,7 @@ impl<T> InspectField for &&ReceiverSnapshot<'_, Vec<T>> {
         match path {
             [] => Some(TraceValueSnapshot::leaf(
                 std::any::type_name::<Vec<T>>(),
-                &format!("{} items", self.0.len()),
+                format!("{} items", self.0.len()),
             )),
             [index] => {
                 let index = index
@@ -1983,15 +1984,11 @@ fn emit_event(
     duration_micros: Option<u64>,
     debug_object_snapshot: Option<&str>,
 ) -> Option<u64> {
-    let Some(path) = std::env::var_os("RUST_BLUEPRINT_TRACE_EVENTS") else {
-        return None;
-    };
+    let path = std::env::var_os("RUST_BLUEPRINT_TRACE_EVENTS")?;
     let path = std::path::PathBuf::from(path);
     let debug_object =
         active_debug_object().or_else(|| context_debug_object_for_call(task_id, call_id));
-    let Some(_lock) = trace_lock(&path) else {
-        return None;
-    };
+    let _lock = trace_lock(&path)?;
     let sequence = increment_counter(&path.with_extension("sequence"));
     let kind = match kind {
         "branch" => format!(
@@ -2031,10 +2028,9 @@ fn emit_event(
         json_string(BUILD_ID),
         json_string(function_id),
     );
-    if fs::metadata(&path).is_ok_and(|metadata| metadata.len() >= MAX_EVENT_FILE_BYTES)
-        && let Ok(file) = OpenOptions::new().write(true).truncate(true).open(&path)
-    {
-        let _ = file.sync_data();
+    if fs::metadata(&path).is_ok_and(|metadata| metadata.len() >= MAX_EVENT_FILE_BYTES) {
+        let _ = OpenOptions::new().write(true).truncate(true).open(&path)
+            .and_then(|file| file.sync_data());
     }
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
         return None;
@@ -2350,19 +2346,19 @@ mod watch_tests {
     use super::*;
 
     #[test]
-    fn selected_paths_skip_unrelated_elements_and_preserve_snapshot_values() {
+    fn selected_paths_skip_unrelated_elements_and_preserve_snapshot_values() -> anyhow::Result<()> {
         let mut rows = [0_i32; 320];
         rows[300] = 71;
-        let selected = rows.trace_selected(&["[300]"]).unwrap();
+        let selected = rows.trace_selected(&["[300]"]).ok_or_else(|| anyhow::anyhow!("Missing selected trace value"))?;
         rows[300] = 89;
         assert_eq!(selected.display, "71");
         let slice: &[i32] = &rows;
         let borrowed = std::borrow::Cow::Borrowed(slice);
         let queue = std::collections::VecDeque::from(rows);
-        let values = std::sync::Arc::new((Box::new(borrowed), std::rc::Rc::new(queue)));
+        let values = std::rc::Rc::new((Box::new(borrowed), std::sync::Arc::new(queue)));
         for field in ["0", "1"] {
             assert_eq!(
-                values.trace_selected(&[field, "[300]"]).unwrap().display,
+                values.trace_selected(&[field, "[300]"]).ok_or_else(|| anyhow::anyhow!("Missing selected trace value"))?.display,
                 "89"
             );
             assert!(values.trace_selected(&[field, "[320]"]).is_none());
@@ -2370,6 +2366,7 @@ mod watch_tests {
         // Numeric map keys are not positional indices.
         let map = std::collections::BTreeMap::from([(5_i32, 90_i32)]);
         assert!(map.trace_selected(&["[0]"]).is_none());
+        Ok(())
     }
 
     #[test]
@@ -2385,13 +2382,14 @@ mod watch_tests {
     }
 
     #[test]
-    fn receiver_instrumentation_keeps_the_enclosing_debug_object_identity() {
+    fn receiver_instrumentation_keeps_the_enclosing_debug_object_identity() -> anyhow::Result<()> {
         let _object = enter_debug_object_keyed(1_u64 << 63 | 7, "Worker", Some("worker-7".into()));
         let _receiver = enter_debug_object_with_id(42, &"behavior");
-        let object = active_debug_object().expect("active debug object scope");
+        let object = active_debug_object().ok_or_else(|| anyhow::anyhow!("Missing debug object scope"))?;
         assert_eq!(object.id, 1_u64 << 63 | 7);
         assert_eq!(object.name, "Worker");
         assert_eq!(object.key.as_deref(), Some("worker-7"));
+        Ok(())
     }
 
     #[test]
@@ -2487,11 +2485,11 @@ mod watch_tests {
         let inner = start_node_timer(task);
         std::thread::spawn(move || record_graph_wait(task, ms(300)))
             .join()
-            .unwrap();
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
         assert_eq!(finish_node_timer(task, inner, ms(325)), ms(25));
         assert_eq!(finish_node_timer(task, outer, ms(750)), ms(50));
         assert_eq!(finish_node_timer(other, parallel, ms(750)), ms(750));
-        assert!(!NODE_TIMINGS.lock().unwrap().contains_key(&task));
+        assert!(!NODE_TIMINGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&task));
     }
 
     #[test]
@@ -2504,12 +2502,12 @@ mod watch_tests {
         let first_sender = released_sender.clone();
         let first = std::thread::spawn(move || {
             wait_for_runtime_graph_resume(&first_path, 4);
-            first_sender.send(4).unwrap();
+            assert!(first_sender.send(4).is_ok());
         });
         let second_path = path.clone();
         let second = std::thread::spawn(move || {
             wait_for_runtime_graph_resume(&second_path, 5);
-            released_sender.send(5).unwrap();
+            assert!(released_sender.send(5).is_ok());
         });
 
         std::thread::sleep(Duration::from_millis(20));
@@ -2536,7 +2534,7 @@ mod watch_tests {
         use std::fmt::Write as _;
 
         let mut output = WatchBuffer::default();
-        output.write_str(&"я".repeat(400)).unwrap();
+        assert!(output.write_str(&"я".repeat(400)).is_ok());
         let value = output.finish();
         assert_eq!(value.chars().count(), 160);
         assert!(value.ends_with('…'));

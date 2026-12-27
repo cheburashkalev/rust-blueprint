@@ -138,7 +138,7 @@ fn bp07_native_pin_editing() -> Result<()> {
                 "fn demo() {}\nenum Mode { Fast, Slow, Data(i32) }\nfn sink(flag:bool,count:u8,title:&str,mode:Mode,owner: String) {}\nmod custom { pub struct String; pub fn shadow(value: String) {} }\n",
             )?;
             let id = handle.update(cx, |e, _, _| -> Result<_> {
-                let document = Document::open(&path)?;
+                let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 let mut graph = document.select_graph(0)?;
                 e.session.function = 0;
                 e.session.document = Some(document);
@@ -198,22 +198,22 @@ fn bp07_native_pin_editing() -> Result<()> {
             edit(cx, "42")?;
             key(cx, "enter")?;
             handle.update(cx, |e, _, _| {
-                assert_eq!(e.session.graph.nodes[&id].default_at(2), Some("42"))
+                assert_eq!(e.session.graph().nodes[&id].default_at(2), Some("42"))
             })?;
             edit(cx, "88")?;
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| {
-                assert_eq!(e.session.graph.nodes[&id].default_at(2), Some("42"))
+                assert_eq!(e.session.graph().nodes[&id].default_at(2), Some("42"))
             })?;
             edit(cx, "77")?;
             window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
             handle.update(cx, |e, w, cx| w.focus(&e.focus, cx))?;
             window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
             handle.update(cx, |e, w, cx| -> Result<()> {
-                assert_eq!(e.session.graph.nodes[&id].default_at(2), Some("77"));
+                assert_eq!(e.session.graph().nodes[&id].default_at(2), Some("77"));
                 assert!(e.change_literal(pin(2), Some("256")).is_err());
                 e.history(false);
-                assert_eq!(e.session.graph.nodes[&id].default_at(2), Some("42"));
+                assert_eq!(e.session.graph().nodes[&id].default_at(2), Some("42"));
                 e.history(true);
                 e.change_literal(pin(3), Some("first\nsecond\n"))?;
                 e.open_literal(pin(3), w, cx);
@@ -224,18 +224,18 @@ fn bp07_native_pin_editing() -> Result<()> {
             })??;
             key(cx, "ctrl-enter")?;
             handle.update(cx, |e, w, cx| -> Result<()> {
-                assert_eq!(Literal::Text(false).stored_text(e.session.graph.nodes[&id].default_at(3).context("saved text")?).as_deref(), Some("new\nlines\n"));
+                assert_eq!(Literal::Text(false).stored_text(e.session.graph().nodes[&id].default_at(3).context("saved text")?).as_deref(), Some("new\nlines\n"));
                 e.open_literal(pin(1), w, cx);
                 e.change_literal(pin(3), Some("hi \"Rust\""))?;
                 assert!(e.change_literal(pin(4), Some("Data")).is_err());
                 e.change_literal(pin(4), Some("Slow"))?;
                 settle_pin_types(e, cx)?;
                 e.change_literal(pin(5), Some(""))?;
-                assert_eq!(e.session.graph.nodes[&id].default_at(5), Some(r#"::std::string::String::from("")"#));
+                assert_eq!(e.session.graph().nodes[&id].default_at(5), Some(r#"::std::string::String::from("")"#));
                 settle_pin_types(e, cx)?;
                 e.change_literal(pin(5), Some("owned"))?;
-                assert_eq!(e.session.graph.nodes[&id].default_at(5), Some(r#"::std::string::String::from("owned")"#));
-                let source = e.session.graph.add(Kind::Boolean, [10., 100.])?;
+                assert_eq!(e.session.graph().nodes[&id].default_at(5), Some(r#"::std::string::String::from("owned")"#));
+                let source = e.session.fixture_graph_mut().add(Kind::Boolean, [10., 100.])?;
                 let link = Link {
                     from: Pin {
                         node: source,
@@ -243,23 +243,24 @@ fn bp07_native_pin_editing() -> Result<()> {
                     },
                     to: pin(1),
                 };
-                e.session.graph.connect(link)?;
+                e.session.fixture_graph_mut().connect(link)?;
                 e.record_change("Wire", Vec::new());
                 assert!(e.change_literal(pin(1), Some("false")).is_err());
                 e.disconnect_wire(link);
-                assert_eq!(e.session.graph.nodes[&id].default_at(1), Some("true"));
+                assert_eq!(e.session.graph().nodes[&id].default_at(1), Some("true"));
                 e.history(false);
-                assert!(e.session.graph.links.contains(&link));
+                assert!(e.session.graph().links.contains(&link));
                 e.history(true);
+                let graph = e.session.graph().clone();
                 e.session.document
                     .as_mut()
                     .context("missing document")?
-                    .save_graph(0, &e.session.graph)?;
-                let restored = Document::open(&path)?.select_graph(0)?;
+                    .save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
+                let restored = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
                 for i in 1..=5 {
                     assert_eq!(
                         restored.nodes[&id].default_at(i),
-                        e.session.graph.nodes[&id].default_at(i)
+                        e.session.graph().nodes[&id].default_at(i)
                     );
                 }
                 Ok(())
@@ -370,8 +371,8 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
                 let project = crate::project::CargoProject::open_blueprint(&manifest)?;
                 e.session.target = project.preferred_target(&manifest);
                 e.session.project = Some(project);
-                e.install_document(Document::open(&path)?, Some(0))?;
-                let (&id, node) = e.session.graph.nodes.iter().find(|(_, node)| node.function.as_ref()
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                let (&id, node) = e.session.graph().nodes.iter().find(|(_, node)| node.function.as_ref()
                     .is_some_and(|f| f.path == "str::replace")).context("saved str::replace")?;
                 let first = node.kind.inputs().len();
                 let from = Pin { node: id, slot: first + 1 };
@@ -388,25 +389,25 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
                 e.open_literal(to, w, cx);
                 assert_eq!(e.canvas_state.literal.as_ref().context("newline field")?.input.read(cx).value(), "\n");
                 e.apply_literal(true, cx);
-                assert_eq!(e.session.graph.nodes[&id].default_at(to.slot), Some(raw_to.as_str()));
+                assert_eq!(e.session.graph().nodes[&id].default_at(to.slot), Some(raw_to.as_str()));
 
                 // Another Rust type in the generic pin must not acquire a string editor.
-                e.session.graph.nodes.get_mut(&id).context("replace")?.set_default(from.slot, Some("'|'".into()))?;
+                e.session.fixture_graph_mut().nodes.get_mut(&id).context("replace")?.set_default(from.slot, Some("'|'".into()))?;
                 e.record_change("Change Rust pattern on test copy", Vec::new());
                 settle_pin_types(e, cx)?;
                 assert_eq!(e.graph_pin_types().label(from, false), Some("char"));
                 assert_eq!(e.literal_kind(from), Some(Literal::Char));
                 assert!(e.change_literal(from, Some("not a char")).is_err());
-                assert_eq!(e.session.graph.nodes[&id].default_at(from.slot), Some("'|'"));
+                assert_eq!(e.session.graph().nodes[&id].default_at(from.slot), Some("'|'"));
                 e.history(false);
                 settle_pin_types(e, cx)?;
                 assert_eq!(e.literal_kind(from), Some(Literal::Text(false)));
 
                 let mut character = Node::new(Kind::Literal);
                 character.value = "'|'".into();
-                let char_node = e.session.graph.place(character, [0., 0.])?;
+                let char_node = e.session.fixture_graph_mut().place(character, [0., 0.])?;
                 let wire = Link { from: Pin { node: char_node, slot: 0 }, to: from };
-                e.session.graph.connect(wire)?;
+                e.session.fixture_graph_mut().connect(wire)?;
                 e.record_change("Wire a char pattern on test copy", Vec::new());
                 settle_pin_types(e, cx)?;
                 assert_eq!(e.graph_pin_types().label(from, false), Some("char"));
@@ -416,12 +417,12 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
                 e.history(false);
                 settle_pin_types(e, cx)?;
                 assert_eq!(e.literal_kind(from), Some(Literal::Text(false)));
-                assert_eq!(e.session.graph.nodes[&id].default_at(from.slot), Some(r#""|""#));
+                assert_eq!(e.session.graph().nodes[&id].default_at(from.slot), Some(r#""|""#));
 
                 // A legacy expression is imported as-is. Opening the safe
                 // replacement field must not load the code into an editor.
                 let expression = r#"concat!("safe", "\n")"#;
-                e.session.graph.nodes.get_mut(&id).context("replace")?.set_default(to.slot, Some(expression.into()))?;
+                e.session.fixture_graph_mut().nodes.get_mut(&id).context("replace")?.set_default(to.slot, Some(expression.into()))?;
                 e.record_change("Load a legacy inline expression on the test copy", Vec::new());
                 e.open_literal(to, w, cx);
                 let edit = e.canvas_state.literal.as_ref().context("replacement field")?;
@@ -429,22 +430,22 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
                 assert!(edit.input.read(cx).value().is_empty());
                 e.finish_literal(cx);
                 assert!(e.change_literal(to, None).is_err());
-                assert_eq!(e.session.graph.nodes[&id].default_at(to.slot), Some(expression));
+                assert_eq!(e.session.graph().nodes[&id].default_at(to.slot), Some(expression));
                 e.change_literal(to, Some(expression))?;
-                assert_eq!(string_literal_value(e.session.graph.nodes[&id].default_at(to.slot).context("literal")?, false)
+                assert_eq!(string_literal_value(e.session.graph().nodes[&id].default_at(to.slot).context("literal")?, false)
                     .as_deref(), Some(expression));
                 e.history(false);
-                assert_eq!(e.session.graph.nodes[&id].default_at(to.slot), Some(expression));
+                assert_eq!(e.session.graph().nodes[&id].default_at(to.slot), Some(expression));
                 e.history(false);
                 let raw = r##"r#"\n"#"##;
-                e.session.graph.nodes.get_mut(&id).context("replace")?.set_default(to.slot, Some(raw.into()))?;
+                e.session.fixture_graph_mut().nodes.get_mut(&id).context("replace")?.set_default(to.slot, Some(raw.into()))?;
                 e.record_change("Test previously saved raw literal", Vec::new());
                 e.open_literal(to, w, cx);
                 let edit = e.canvas_state.literal.as_ref().context("raw value field")?;
                 assert_eq!(edit.kind, Literal::Text(false));
                 assert_eq!(edit.input.read(cx).value(), r"\n");
                 e.apply_literal(true, cx);
-                assert_eq!(e.session.graph.nodes[&id].default_at(to.slot), Some(raw));
+                assert_eq!(e.session.graph().nodes[&id].default_at(to.slot), Some(raw));
                 e.history(false);
                 settle_pin_types(e, cx)?;
                 e.open_literal(from, w, cx);
@@ -461,7 +462,7 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
             key(cx, "escape")?;
             let replacement = "🦀 quote:\" slash:\\\n";
             handle.update(cx, |e, w, cx| -> Result<()> {
-                assert_eq!(e.session.graph.nodes[&from.node].default_at(from.slot), Some(r#""|""#));
+                assert_eq!(e.session.graph().nodes[&from.node].default_at(from.slot), Some(r#""|""#));
                 e.open_literal(to, w, cx);
                 e.canvas_state.literal.as_ref().context("replacement editor")?.input
                     .update(cx, |field, cx| field.set_value(replacement, cx));
@@ -469,7 +470,7 @@ fn native_snake_replace_preserves_text_and_run_sees_exact_value() -> Result<()> 
             })??;
             key(cx, "ctrl-s")?;
             handle.update(cx, |e, _, cx| -> Result<()> {
-                let saved = Document::open(&path)?;
+                let saved = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 let graph = saved.select_graph(0)?;
                 let raw = graph.nodes[&to.node].default_at(to.slot).context("saved text")?;
                 assert_eq!(string_literal_value(raw, false).as_deref(), Some(replacement));

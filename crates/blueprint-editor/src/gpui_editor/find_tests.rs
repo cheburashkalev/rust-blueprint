@@ -50,13 +50,13 @@ fn bp102_module_identity_disk_layout_live_overlay_and_partial_failures() -> Resu
         &path,
         "mod east {pub fn calculate(a:i64){let subtotal = a; crate::west::calculate(subtotal);}}\nmod west {pub struct Invoice; pub fn calculate(b:i64){println!(\"{}\",b);}}",
     )?;
-    let mut doc = Document::open(&path)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let mut active = doc.select_graph(0)?;
     active.notes.insert(NodeId(0), "obsolete".into());
-    doc.save_graph(0, &active)?;
+    doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &active)?;
     let mut other = doc.select_graph(1)?;
     other.notes.insert(NodeId(0), "saved note".into());
-    doc.save_graph(1, &other)?;
+    doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 1, &other)?;
     active.notes.insert(NodeId(0), "fresh note".into());
     let invalid = root.join("broken.rs");
     fs::write(&invalid, "fn fail( {")?;
@@ -131,7 +131,7 @@ fn bp102_native_search_refresh_jump_and_stale_rejection() -> Result<()> {
     let source =
         "pub struct Invoice {pub total:i64}\npub fn send(amount:i64){println!(\"{}\", amount);}\n";
     fs::write(&child, source)?;
-    let mut doc = Document::open(&child)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &child)?;
     let mut g = doc.select_graph(0)?;
     let id = *g
         .nodes
@@ -141,7 +141,7 @@ fn bp102_native_search_refresh_jump_and_stale_rejection() -> Result<()> {
         .0;
     g.nodes.get_mut(&id).context("node")?.position = [3890., -1760.];
     g.notes.insert(id, "check invoice".into());
-    doc.save_graph(0, &g)?;
+    doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &g)?;
     let project = CargoProject::open(&manifest)?;
     run_window_test(
         move |cx| {
@@ -163,7 +163,7 @@ fn bp102_native_search_refresh_jump_and_stale_rejection() -> Result<()> {
         },
         move |cx, h| {
             h.update(cx, |e, w, cx| -> Result<()> {
-                e.install_document(Document::open(&main)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                 e.open_find(false, w, cx);
                 assert!(!e.find.busy());
                 assert!(
@@ -218,12 +218,12 @@ fn bp102_native_search_refresh_jump_and_stale_rejection() -> Result<()> {
                 assert_eq!(e.selected, Some(id));
                 assert_eq!(
                     (e.pan, e.zoom),
-                    layout::fit_nodes(std::iter::once(&e.session.graph.nodes[&id]), e.bounds)
+                    layout::fit_nodes(std::iter::once(&e.session.graph().nodes[&id]), e.bounds)
                         .context("camera")?
                 );
                 e.jump_find(&ty, cx)?;
                 assert!(e.panel.outline.is_some());
-                e.session.graph.notes.insert(id, "draft only".into());
+                e.session.fixture_graph_mut().notes.insert(id, "draft only".into());
                 e.changed();
                 e.open_find(true, w, cx);
                 let session = e.find.session.as_ref().context("live")?;

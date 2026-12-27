@@ -506,7 +506,7 @@ pub fn sites(file: &syn::File, offset: usize) -> Vec<Site> {
         fn visit_item_struct(&mut self, t: &'ast syn::ItemStruct) {
             let end = match &t.fields {
                 syn::Fields::Named(f) => f.brace_token.span.open().byte_range().start,
-                _ => t.semi_token.unwrap().span.byte_range().start,
+                _ => t.semi_token.map_or_else(|| t.span().byte_range().end, |semi|semi.span.byte_range().start),
             };
             self.add(t.span(), t.ident.to_string(), &t.generics, end, None)
         }

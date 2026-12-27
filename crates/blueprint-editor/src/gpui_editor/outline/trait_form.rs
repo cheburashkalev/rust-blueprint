@@ -75,7 +75,7 @@ fn ident(text: &str) -> Result<String> {
     ensure!(!name.is_empty(), "Enter a name");
     let parsed = syn::parse_str::<syn::Ident>(name)
         .context("Enter a name, without Rust keywords or punctuation")?;
-    ensure!(parsed.to_string() == name, "Enter just the name");
+    ensure!(parsed == name, "Enter just the name");
     Ok(name.to_owned())
 }
 fn ty(value: &str) -> Result<&str> {
@@ -97,7 +97,7 @@ fn assemble(kind: Field, parts: &[String]) -> Result<String> {
                 params.push(parts[1].clone());
             }
             let mut seen = HashSet::new();
-            for pair in parts[3..].chunks_exact(2) {
+            for pair in parts[3..].as_chunks::<2>().0 {
                 let param = ident(&pair[0]).context("Invalid parameter name")?;
                 ensure!(
                     seen.insert(param.trim_start_matches("r#").to_owned()),
@@ -360,16 +360,19 @@ impl Editor {
         if let Some(pos) = remove {
             inputs.drain(pos..pos + 2);
         } else {
-            let name = (1..)
-                .map(|n| format!("arg_{n}"))
-                .find(|n| {
+            let mut index = 1;
+            let name = loop {
+                let candidate = format!("arg_{index}");
+                if
                     inputs
                         .iter()
                         .skip(3)
                         .step_by(2)
-                        .all(|i| i.read(cx).value() != n)
-                })
-                .unwrap();
+                        .all(|i| i.read(cx).value() != candidate) {
+                    break candidate;
+                }
+                index += 1;
+            };
             inputs.push(property(name, Self::apply_outline, cx));
             inputs.push(property("usize", Self::apply_outline, cx));
         }
@@ -433,7 +436,7 @@ impl Editor {
                         .traits
                         .iter()
                         .filter(|t| t.name != key && super::super::symbol_scope(&t.name) == scope)
-                        .map(|t| t.name.rsplit("::").next().unwrap().to_owned()),
+                        .map(|t| t.name.rsplit("::").next().unwrap_or(&t.name).to_owned()),
                 );
             }
             options.retain(|s| s != owner);

@@ -6,6 +6,11 @@ use crate::project::ProjectKind;
 use gpui::{AnyElement, Div, ElementId, IntoElement, Stateful, div, rgb};
 
 use super::canvas::Hint as TooltipHint;
+use super::graphite::{self as ui, Icon};
+
+#[path = "graphite_toolbar.rs"]
+mod graphite_toolbar;
+use graphite_toolbar::{Tone, chrome_button};
 
 #[derive(Clone)]
 pub(super) enum Command {
@@ -32,6 +37,7 @@ pub(super) enum Command {
     Source(PathBuf, Option<usize>),
     CloseTab(PathBuf),
     Back,
+    GraphFocus,
     Palette,
     Find,
     Zoom(f32),
@@ -69,7 +75,7 @@ pub(super) enum Command {
 fn label(text: impl Into<gpui::SharedString>) -> Div {
     div()
         .text_size(px(11.))
-        .text_color(rgb(0xa2adb8))
+        .text_color(rgb(ui::QUIET))
         .child(text.into())
 }
 
@@ -88,14 +94,16 @@ fn tool(
         .flex_shrink_0()
         .px_2()
         .py_1()
-        .rounded_sm()
+        .rounded(gpui::px(ui::CONTROL_RADIUS))
         .cursor_pointer()
-        .bg(rgb(if active { 0x28475c } else { 0x252b33 }))
-        .hover(|s| s.bg(rgb(0x354353)))
+        .text_color(rgb(if active { ui::ACCENT_TEXT } else { ui::BODY }))
+        .bg(rgb(if active { ui::ACCENT_BG } else { ui::SUBTLE }))
+        .hover(move |s| s.bg(rgb(if active { ui::ACCENT_HOVER } else { ui::HOVER })))
         .child(name.into())
         .on_click(cx.listener(move |e, _, w, cx| e.dispatch(cmd.clone(), w, cx)))
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep the view builder inputs explicit at the call site")]
 fn debug_toolbar_tool(
     cx: &mut Context<Editor>,
     id: &'static str,
@@ -111,14 +119,15 @@ fn debug_toolbar_tool(
         .flex_shrink_0()
         .px_2()
         .py_1()
-        .rounded_sm()
-        .cursor_pointer()
+        .rounded(gpui::px(ui::CONTROL_RADIUS))
+        .when(enabled, |d| d.cursor_pointer())
+        .when(!enabled, |d| d.cursor_not_allowed())
         .flex()
         .items_center()
         .gap_1()
-        .text_color(rgb(if enabled { 0xf0f1f3 } else { 0x73808d }))
-        .bg(rgb(if enabled { 0x303b48 } else { 0x252b33 }))
-        .hover(|style| style.bg(rgb(0x354353)))
+        .text_color(rgb(if enabled { ui::TEXT } else { ui::MUTED }))
+        .bg(rgb(ui::SUBTLE))
+        .when(enabled, |d| d.hover(|style| style.bg(rgb(ui::HOVER))))
         .tooltip(move |_, cx| {
             cx.new(|_| TooltipHint(format!("{hint} · {shortcut}")))
                 .into()
@@ -139,19 +148,19 @@ fn debug_toolbar_stop(cx: &mut Context<Editor>) -> Stateful<Div> {
         .flex_shrink_0()
         .px_2()
         .py_1()
-        .rounded_sm()
+        .rounded(gpui::px(ui::CONTROL_RADIUS))
         .cursor_pointer()
         .flex()
         .items_center()
         .gap_1()
-        .text_color(rgb(0xffb4a9))
-        .bg(rgb(0x493239))
-        .hover(|style| style.bg(rgb(0x5a3d43)))
+        .text_color(rgb(ui::ERROR_TEXT))
+        .bg(rgb(ui::ERROR_BG))
+        .hover(|style| style.bg(rgb(ui::ERROR_HOVER)))
         .tooltip(move |_, cx| {
             cx.new(|_| TooltipHint(format!("Stop debugging · {}", shortcuts::DEBUG_STOP)))
                 .into()
         })
-        .child(div().w(px(9.)).h(px(9.)).bg(rgb(0xff9297)))
+        .child(div().w(px(9.)).h(px(9.)).bg(rgb(ui::ERROR)))
         .child("Stop")
         .on_click(cx.listener(|editor, _, _, cx| {
             editor.stop_debug_session();
@@ -261,20 +270,15 @@ impl Editor {
                     window.focus(&self.focus, cx);
                 }
                 Command::CloseTab(p) => {
-                    if self.session.document.as_ref().is_some_and(|d| d.path == p) {
-                        if !self.leave_document() {
-                            return Ok(());
-                        }
-                        if let Some(other) =
-                            self.session.tabs.iter().rev().find(|item| **item != p).cloned()
-                        {
-                            self.install_document(Document::open_with(self.services.documents, &other)?, None)?;
-                        } else {
-                            self.session.document = None;
-                            self.set_graph(Graph::empty());
-                        }
+                    let active = self.session.document.as_ref().is_some_and(|d| d.path == p);
+                    if active && !self.leave_document() {
+                        return Ok(());
                     }
-                    self.session.tabs.retain(|path| path != &p);
+                    if let Some(opened) = self.session.close_tab(self.services.documents, &p)? {
+                        self.show_installed_document(opened);
+                    } else if active {
+                        self.reset_graph_view();
+                    }
                 }
                 Command::Find => self.open_find(false, window, cx),
                 Command::Palette => {
@@ -295,6 +299,7 @@ impl Editor {
                 Command::Arrange(mode) => self.arrange_canvas(mode),
                 Command::Undo(redo) => self.history(redo),
                 Command::Back => self.back(),
+                Command::GraphFocus => window.focus(&self.focus, cx),
                 Command::Problem(i) => self.open_problem(i)?,
                 Command::TestFailure(i, function) => self.open_test_failure(i, function)?,
                 Command::RerunFailedTest(i) => self.rerun_failed_test(i, cx)?,
@@ -323,21 +328,11 @@ impl Editor {
                     }
                 }
                 Command::Target(p, t) => {
-                    let path = self.session.project.as_ref().context("Open a project")?.packages[p].targets
-                        [t]
-                        .src_path
-                        .clone();
-                    self.open_source(&path, None)?;
-                    if self.session
-                        .document
-                        .as_ref()
-                        .is_none_or(|d| d.path != self.services.documents.canonicalize(&path).unwrap_or(path.clone()))
-                    {
+                    if !self.leave_document() {
                         return Ok(());
                     }
-                    self.session.target = Some((p, t));
-                    self.session.active_cargo_configuration = None;
-                    self.refresh_calls();
+                    let opened = self.session.open_target(self.services.documents, (p, t))?;
+                    self.show_installed_document(opened);
                     self.refresh_libraries(cx);
                     self.view_menu = false;
                 }
@@ -346,10 +341,10 @@ impl Editor {
                         .set_title("Choose export destination")
                         .pick_folder()
                     {
-                        if self.session.graph != self.session.baseline && self.session.document.is_some() {
+                        if !self.session.at_baseline() && self.session.document.is_some() {
                             self.save_current();
                             anyhow::ensure!(
-                                self.session.graph == self.session.baseline,
+                                self.session.at_baseline(),
                                 "Save the graph before exporting"
                             );
                         }
@@ -357,9 +352,9 @@ impl Editor {
                             self.services.project_artifacts.export_workspace(&project.workspace_root, &parent)?
                         } else {
                             project::export_using(
-                                &self.session.plugins.compile(&self.session.graph)?,
+                                &self.session.plugins.compile(self.session.graph())?,
                                 &parent,
-                                &self.session.plugins.setup(&self.session.graph)?,
+                                &self.session.plugins.setup(self.session.graph())?,
                                 self.services.project_artifacts,
                             )?
                         };
@@ -457,14 +452,14 @@ impl Editor {
             .as_ref()
             .context("Open a project and select a node")?;
         let id = self.selected.context("Select a function or value node")?;
-        let spans = doc.source_spans(self.session.function, &self.session.graph)?;
+        let spans = doc.source_spans(self.session.function, self.session.graph())?;
         let (range, _) = spans
             .entries()
             .filter(|(_, node)| *node == id)
             .min_by_key(|(r, _)| r.len())
             .context("The node has no source location")?;
         let source = self.session.live_source()?;
-        let node = &self.session.graph.nodes[&id];
+        let node = &self.session.graph().nodes[&id];
         let token = node
             .call_name()
             .unwrap_or(&node.value)
@@ -550,8 +545,8 @@ impl Editor {
             .id("debug-focus-current-stop")
             .when(debug_paused, |item| {
                 item.cursor_pointer()
-                    .rounded_sm()
-                    .hover(|style| style.bg(rgb(0x354353)))
+                    .rounded(gpui::px(ui::CONTROL_RADIUS))
+                    .hover(|style| style.bg(rgb(ui::HOVER)))
                     .tooltip(|_, cx| {
                         cx.new(|_| {
                             TooltipHint(
@@ -576,186 +571,24 @@ impl Editor {
                     .w(px(8.))
                     .h(px(8.))
                     .rounded_full()
-                    .bg(rgb(if debug_paused { 0xffce83 } else { 0x8ddbaf })),
+                    .bg(rgb(if debug_paused { ui::WARNING } else { ui::RUN })),
             )
             .child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(if debug_paused { 0xffce83 } else { 0x8ddbaf }))
+                    .text_color(rgb(if debug_paused { ui::WARNING } else { ui::RUN }))
                     .child(if debug_paused { "Paused" } else { "Running" }),
             )
             .when_some(current_location, |row, location| {
                 row.child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(0x91baf1))
+                        .text_color(rgb(ui::ACCENT))
                         .child(location),
                 )
             })
     }
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let debug_session = self.session.job.as_ref().is_some_and(|job| job.is_debug_session());
-        let debug_paused = self.session.debug_snapshot.is_some();
-        let can_step = self.session
-            .debug_snapshot
-            .as_ref()
-            .is_some_and(|stop| stop.can_step());
-        let debug_action = if debug_session {
-            Command::DebugControl(if debug_paused {
-                project::DebugCommand::Continue
-            } else {
-                project::DebugCommand::Pause
-            })
-        } else if self.session.job.is_some() {
-            Command::Run(false)
-        } else {
-            Command::Debug
-        };
-        let debug_label = if debug_session {
-            if debug_paused {
-                format!("Continue · {}", shortcuts::DEBUG_RUN)
-            } else {
-                format!("Pause · {}", shortcuts::DEBUG_PAUSE)
-            }
-        } else if self.session.job.is_some() {
-            "Stop".into()
-        } else {
-            format!("Debug · {}", shortcuts::DEBUG_RUN)
-        };
-        let mut bar = row()
-            .h(px(43.))
-            .px_3()
-            .bg(rgb(0x21262d))
-            .border_b_1()
-            .border_color(rgb(0x3b444d))
-            .child(
-                div()
-                    .pr_3()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Rust Blueprint"),
-            )
-            .child(tool(
-                cx,
-                "new",
-                "New",
-                Command::Form(Form::Project(ProjectKind::HttpApi)),
-                false,
-            ))
-            .child(tool(cx, "open", "Open…", Command::Browse, false))
-            .child(tool(
-                cx,
-                "recent",
-                "Recent",
-                Command::Recent,
-                self.recent_open,
-            ))
-            .child(tool(
-                cx,
-                "save",
-                format!("Save · {}", shortcuts::SAVE),
-                Command::Save,
-                false,
-            ))
-            .when(!debug_session, |bar| {
-                bar.child(tool(
-                    cx,
-                    "run",
-                    format!(
-                        "{} · {}",
-                        if self.session.job.is_some() {
-                            "Stop"
-                        } else if self.session.active_cargo_configuration.as_ref().is_some_and(
-                            |configuration| { configuration.action == project::CargoAction::Test }
-                        ) {
-                            "Test"
-                        } else {
-                            "Run"
-                        },
-                        shortcuts::RUN
-                    ),
-                    Command::Run(false),
-                    true,
-                ))
-            })
-            .when(!debug_session && self.session.job.is_none() && self.session.active_cargo_configuration.as_ref()
-                .is_some_and(|c| c.action == project::CargoAction::Test), |bar| {
-                bar.child(tool(cx, "run-default", "Run application", Command::RunDefault, false))
-            })
-            .child(tool(cx, "debug", debug_label, debug_action, debug_session))
-            .when(!debug_session, |bar| {
-                bar.child(tool(cx, "trace", "Trace", Command::Trace, false))
-            });
-        if debug_session {
-            bar = bar
-                .child(self.debug_status(cx))
-                .child(debug_toolbar_tool(
-                    cx,
-                    "debug-toolbar-step-into",
-                    "↓",
-                    "Step Into",
-                    "Step into the next call",
-                    shortcuts::DEBUG_INTO,
-                    project::DebugCommand::StepInto,
-                    can_step,
-                ))
-                .child(debug_toolbar_tool(
-                    cx,
-                    "debug-toolbar-step-over",
-                    "→",
-                    "Step Over",
-                    "Step over the next statement",
-                    shortcuts::DEBUG_OVER,
-                    project::DebugCommand::StepOver,
-                    can_step,
-                ))
-                .child(debug_toolbar_tool(
-                    cx,
-                    "debug-toolbar-step-out",
-                    "↑",
-                    "Step Out",
-                    "Step out of the current function",
-                    shortcuts::DEBUG_OUT,
-                    project::DebugCommand::StepOut,
-                    can_step,
-                ))
-                .child(debug_toolbar_stop(cx));
-        }
-        if self.session.project.is_some() && !debug_session {
-            bar = bar
-                .child(tool(
-                    cx,
-                    "check",
-                    format!("Check · {}", shortcuts::CHECK),
-                    Command::Run(true),
-                    false,
-                ))
-                .child(tool(
-                    cx,
-                    "libraries",
-                    "Libraries",
-                    Command::Switch(Tab::Libraries),
-                    false,
-                ));
-        }
-        bar.when(!self.welcome_active(), |bar| {
-            bar.child(tool(
-                cx,
-                "find-graph",
-                "Find · Ctrl+F",
-                Command::Find,
-                self.find.visible(),
-            ))
-        })
-        .child(div().flex_1())
-        .child(tool(
-            cx,
-            "settings",
-            "Workspace",
-            Command::View,
-            self.view_menu,
-        ))
-    }
-    fn check_summary(&self) -> Div {
+    pub(super) fn check_summary(&self) -> Div {
         let mut line = row().flex_shrink_0();
         for (name, state) in self.check_labels() {
             line = line.child(
@@ -803,7 +636,7 @@ impl Editor {
                         ))
                         .child(
                             div()
-                                .text_color(rgb(0xaeb9c6))
+                                .text_color(rgb(ui::BODY))
                                 .child("Click here to send keys to the running program"),
                         )
                 } else {
@@ -847,7 +680,7 @@ impl Editor {
                 list = list.child(actions);
                 if let Some(p) = self.problem.index.and_then(|i| self.session.problems.get(i)) {
                     list =
-                        list.child(label(self.problem.caption.clone()).text_color(rgb(0x94cdef)));
+                        list.child(label(self.problem.caption.clone()).text_color(rgb(ui::ACCENT)));
                     if !self.problem.excerpt.is_empty() {
                         list = list.child(
                             div()
@@ -872,13 +705,13 @@ impl Editor {
                             .child(
                                 div()
                                     .font_family("Consolas")
-                                    .text_color(rgb(0xffafa7))
+                                    .text_color(rgb(ui::ERROR_TEXT))
                                     .child(format!("− {}", fix.before)),
                             )
                             .child(
                                 div()
                                     .font_family("Consolas")
-                                    .text_color(rgb(0x99e4ba))
+                                    .text_color(rgb(ui::RUN))
                                     .child(format!("+ {}", fix.after)),
                             );
                         if fix.applicable && self.session.job.is_none() {
@@ -896,7 +729,7 @@ impl Editor {
                         }
                     }
                 }
-                let local = self.session.graph.http_issues(&self.session.handlers);
+                let local = self.session.graph().http_issues(&self.session.handlers);
                 if self.session.document.is_some() {
                     list = list.child(label(format!("rust-analyzer · {}", self.session.analyzer.status())));
                 }
@@ -904,7 +737,7 @@ impl Editor {
                     && !local.iter().any(|(_, issue)| issue == message)
                 {
                     list =
-                        list.child(label(format!("Graph · {message}")).text_color(rgb(0xff9595)));
+                        list.child(label(format!("Graph · {message}")).text_color(rgb(ui::ERROR)));
                 }
                 if self.session.checks.local_error.is_none()
                     && self.session.problems.is_empty()
@@ -1039,78 +872,15 @@ impl Editor {
             area.track(&self.problem.scroll).into_any_element()
         } else if pane == Pane::Blueprint {
             area.track(&self.sidebar.outline_scroll)
-                .bg(rgb(0x191a1c))
+                .bg(rgb(ui::FIELD))
                 .into_any_element()
         } else {
             area.into_any_element()
         }
     }
-    fn zone(&mut self, zone: Zone, cx: &mut Context<Self>) -> AnyElement {
-        let mut panes = self.settings.dock.panes(zone);
-        panes.retain(|p| !self.floating.contains_key(p));
-        let mut area = self
-            .dock_target(zone, cx)
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .bg(rgb(0x1b2026));
-        area = match zone {
-            Zone::Left => area.w(px(self.settings.left_width)),
-            Zone::Right => area.w(px(self.settings.right_width)),
-            Zone::Bottom => area.h(px(self.settings.bottom_height)),
-        };
-        let stack = zone == Zone::Left
-            && panes.len() == 2
-            && panes.contains(&Pane::Explorer)
-            && panes.contains(&Pane::Blueprint);
-        if stack {
-            for pane in panes {
-                let control = self.dock_tab(pane, cx).into_any_element();
-                let content = self.pane(pane, cx);
-                area = area
-                    .child(row().h(px(30.)).bg(rgb(0x262c33)).child(control))
-                    .child(
-                        div()
-                            .min_h_0()
-                            .when(pane == Pane::Explorer, |s| {
-                                s.h(px(self.settings.explorer_height))
-                                    .max_h(gpui::relative(0.7))
-                            })
-                            .when(pane == Pane::Blueprint, |s| s.flex_1())
-                            .overflow_hidden()
-                            .child(content),
-                    );
-                if pane == Pane::Explorer {
-                    area = area.child(self.splitter(super::dock::ResizeArea::Explorer, cx));
-                }
-            }
-        } else {
-            let mut strip = row().bg(rgb(0x262c33)).min_h(px(30.));
-            for p in &panes {
-                strip = strip.child(self.dock_tab(*p, cx).into_any_element());
-            }
-            area = area.child(
-                ScrollArea::new(("dock-tabs", zone.index()), strip)
-                    .axis(gpui::Axis::Horizontal)
-                    .flex_shrink_0(),
-            );
-            let active = self.active_panes[zone.index()];
-            if let Some(pane) = panes.iter().find(|p| **p == active).or(panes.first()) {
-                area = area.child(
-                    div()
-                        .min_h_0()
-                        .flex_1()
-                        .overflow_hidden()
-                        .child(self.pane(*pane, cx)),
-                );
-            }
-        }
-        area.into_any_element()
-    }
-    fn graph_area(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut tabs = row().h(px(30.)).bg(rgb(0x1a1f25));
+    pub(super) fn graph_area(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut tabs = row().h(px(43.)).px_3()
+            .bg(rgb(ui::STRIP)).border_b_1().border_color(rgb(ui::SUBTLE));
         for (i, path) in self.session.tabs.iter().enumerate() {
             let active = self.session.document.as_ref().is_some_and(|d| d.path == *path);
             let open = Command::Source(path.clone(), None);
@@ -1119,12 +889,16 @@ impl Editor {
                 row()
                     .id(("tab", i))
                     .flex_shrink_0()
-                    .h(px(28.))
-                    .pl_2()
-                    .pr_1()
-                    .rounded_sm()
-                    .bg(rgb(if active { 0x28475c } else { 0x252b33 }))
-                    .when(!active, |s| s.hover(|s| s.bg(rgb(0x354353))))
+                    .h(px(36.))
+                    .px_2()
+                    .gap_2()
+                    .rounded(px(ui::CONTROL_RADIUS))
+                    .border_b_2()
+                    .border_color(rgb(if active { ui::ACCENT } else { ui::STRIP }))
+                    .bg(rgb(if active { ui::HOVER } else { ui::STRIP }))
+                    .text_color(rgb(if active { ui::TEXT } else { ui::QUIET }))
+                    .when(!active, |s| s.hover(|s| s.bg(rgb(ui::SUBTLE))))
+                    .child(ui::glyph(Icon::File, if active { ui::ACCENT } else { ui::MUTED }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |e, _, w, cx| e.dispatch(open.clone(), w, cx)))
                     .child(
@@ -1140,9 +914,9 @@ impl Editor {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_sm()
+                            .rounded(gpui::px(ui::CONTROL_RADIUS))
                             .hover(|s| s.bg(gpui::rgba(0xffffff22)))
-                            .child("×")
+                            .child(ui::glyph(Icon::Close, ui::QUIET))
                             .on_click(cx.listener(move |e, _, w, cx| {
                                 cx.stop_propagation();
                                 e.dispatch(close.clone(), w, cx);
@@ -1210,9 +984,24 @@ impl Editor {
             .as_ref()
             .and_then(|d| d.functions.items.get(self.session.function))
             .map_or("Graph", |f| f.name.as_str());
-        let mut header = row().px_2().h(px(36.)).bg(rgb(0x20252c));
+        let compact = self.bounds[0] < 700.;
+        let control_label = |label: &'static str| if compact { "" } else { label };
+        let mut header = row().px_3().h(px(ui::GRAPH_TOOLS_HEIGHT)).bg(rgb(ui::BAR))
+            .border_b_1().border_color(rgb(ui::BORDER));
+        if !compact && let Some(document) = &self.session.document {
+            if let Some(folder) = document.path.parent().and_then(Path::file_name) {
+                header = header.child(ui::glyph(Icon::Folder, ui::QUIET))
+                    .child(div().text_color(rgb(ui::QUIET)).child(folder.to_string_lossy().into_owned()))
+                    .child(ui::glyph(Icon::Right, ui::MUTED));
+            }
+            if let Some(file) = document.path.file_name() {
+                header = header.child(div().text_color(rgb(ui::QUIET)).child(file.to_string_lossy().into_owned()))
+                    .child(ui::glyph(Icon::Right, ui::MUTED));
+            }
+        }
+        let mut breadcrumb = row().flex_shrink_0();
         if !self.session.navigation.is_empty() {
-            header = header.child(tool(cx, "back", "Back", Command::Back, false));
+            breadcrumb = breadcrumb.child(tool(cx, "back", "Back", Command::Back, false));
         }
         let read_only = self.session
             .document
@@ -1220,7 +1009,7 @@ impl Editor {
             .is_some_and(|doc| doc.read_only_reason().is_some());
         let path = self.fold_path();
         if !path.is_empty() {
-            header = header.child(tool(
+            breadcrumb = breadcrumb.child(tool(
                 cx,
                 "group-root",
                 name.to_owned(),
@@ -1228,7 +1017,7 @@ impl Editor {
                 false,
             ));
             for (key, title) in &path {
-                header = header.child(label("›")).child(tool(
+                breadcrumb = breadcrumb.child(label("›")).child(tool(
                     cx,
                     ("group-path", *key as usize),
                     title.clone(),
@@ -1237,12 +1026,26 @@ impl Editor {
                 ));
             }
         }
-        let name = if path.is_empty() { name } else { "" };
+        if path.is_empty() {
+            breadcrumb = breadcrumb.child(ui::glyph(Icon::Function, ui::ACCENT))
+                .child(div().max_w(px(if compact { 110. } else { 180. })).truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(name.to_owned()));
+        }
+        let mut breadcrumb = Some(breadcrumb);
+        if !compact && let Some(path) = breadcrumb.take() {
+            header = header.child(path);
+        }
+        header = header.child(chrome_button(cx, "show-graph", Icon::Graph, control_label("Graph"),
+            "Focus graph", Command::GraphFocus, Tone::Active))
+            .when(self.session.document.is_some(), |header| header.child(
+                chrome_button(cx, "show-source", Icon::File, control_label("Source"), "Show source",
+                    Command::Switch(Tab::Source), Tone::Quiet)
+            ));
+        let mut secondary = row().flex_shrink_0();
         let mut selection = self.canvas_state.selection.clone();
         selection.extend(self.selected);
         if !read_only {
             if self.session.document.is_some() && !selection.is_empty() {
-                header = header.child(tool(
+                secondary = secondary.child(tool(
                     cx,
                     "extract-function",
                     "Extract Function",
@@ -1257,7 +1060,7 @@ impl Editor {
                     .and_then(|document| document.functions.items.get(self.session.function))
                     .is_some_and(|function| function.has_body())
             {
-                header = header.child(tool(
+                secondary = secondary.child(tool(
                     cx,
                     "create-test",
                     "Create test",
@@ -1266,7 +1069,7 @@ impl Editor {
                 ));
             }
             if let Some(key) = self.selected_fold().or_else(|| path.last().map(|p| p.0)) {
-                header = header.child(tool(
+                secondary = secondary.child(tool(
                     cx,
                     "expand-group",
                     format!("Expand · {}", shortcuts::EXPAND),
@@ -1275,7 +1078,7 @@ impl Editor {
                 ));
             }
             if selection.len() >= 2 && self.selected_fold().is_none() {
-                header = header.child(tool(
+                secondary = secondary.child(tool(
                     cx,
                     "collapse-group",
                     "Collapse",
@@ -1284,52 +1087,46 @@ impl Editor {
                 ));
             }
         }
+        secondary = secondary
+            .when(read_only, |d| d.child(label("Read only")))
+            .when(!read_only && !self.session.at_baseline(), |d| d.child(label("Unsaved")));
+        let mut secondary = Some(secondary);
+        if !compact && let Some(actions) = secondary.take() {
+            header = header.child(actions).child(div().flex_1().min_w_0());
+        }
         header = header
-            .child(div().flex_1().overflow_hidden().child(format!(
-                "{}{}",
-                name,
-                if read_only {
-                    "  · Read only"
-                } else if self.session.graph != self.session.baseline {
-                    "  *"
-                } else {
-                    ""
-                }
-            )))
             .when(!read_only, |header| {
                 header
-                    .child(tool(
-                        cx,
-                        "add",
-                        "+ Node",
-                        Command::Palette,
-                        self.panel.menu.is_some(),
-                    ))
-                    .child(
-                        tool(cx, "arrange", "Arrange", Command::Arrange(layout::ArrangeMode::Connected), false)
-                            .tooltip(|_, cx| {
-                                cx.new(|_| TooltipHint(format!(
-                                    "Format connected nodes ({}) or the whole visible graph without a selection. {} formats only selected nodes, or downstream from one node.",
-                                    shortcuts::ARRANGE, shortcuts::ARRANGE_SELECTED,
-                                ))).into()
-                            }),
-                    )
+                    .child(chrome_button(cx, "add", Icon::Plus, control_label("Node"), "Add a node",
+                        Command::Palette, if self.panel.menu.is_some() { Tone::Active } else { Tone::Filled }))
+                    .child(chrome_button(cx, "arrange", Icon::Arrange, control_label("Arrange"),
+                        format!("Format connected nodes ({}) or the whole visible graph without a selection. {} formats selected nodes.",
+                            shortcuts::ARRANGE, shortcuts::ARRANGE_SELECTED),
+                        Command::Arrange(layout::ArrangeMode::Connected), Tone::Quiet))
             })
-            .child(tool(cx, "zoom-out", "−", Command::Zoom(-0.05), false))
-            .child(tool(
-                cx,
-                "fit",
-                format!("Fit · {:.0}% · {}", self.zoom * 100., shortcuts::FIT),
-                Command::Fit,
-                false,
-            ))
-            .child(tool(cx, "zoom-in", "+", Command::Zoom(0.05), false));
+            .child(chrome_button(cx, "header-fit", Icon::Fit, "", format!("Fit graph · {}", shortcuts::FIT),
+                Command::Fit, Tone::Quiet))
+            .when_some(breadcrumb, |d, path| d.child(path))
+            .when_some(secondary, |d, actions| d.child(actions));
+        let canvas_navigation = row().id("graphite-navigation")
+            .absolute().bottom(px(15.)).right(px(16.))
+            .h(px(36.)).px_1()
+            .bg(rgb(ui::CARD)).border_1().border_color(rgb(ui::BORDER)).rounded(px(ui::PANEL_RADIUS))
+            .child(chrome_button(cx, "fit", Icon::Fit, "", format!("Fit graph · {}", shortcuts::FIT),
+                Command::Fit, Tone::Quiet))
+            .child(chrome_button(cx, "zoom-out", Icon::Minus, "", "Zoom out",
+                Command::Zoom(-0.05), Tone::Quiet))
+            .child(div().min_w(px(48.)).text_center().font_family("Consolas")
+                .child(format!("{:.0}%", self.zoom * 100.)))
+            .child(chrome_button(cx, "zoom-in", Icon::Plus, "", "Zoom in",
+                Command::Zoom(0.05), Tone::Quiet));
         let graph = div()
             .flex_1()
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .child(self.canvas(cx).into_any_element());
+            .child(self.canvas(cx).into_any_element())
+            .child(canvas_navigation);
         div()
             .flex_1()
             .min_w_0()
@@ -1343,10 +1140,10 @@ impl Editor {
                     let actions = row()
                         .h(px(34.))
                         .px_2()
-                        .bg(rgb(0x423824))
+                        .bg(rgb(ui::WARNING_BG))
                         .child(
                             div()
-                                .text_color(rgb(0xffda96))
+                                .text_color(rgb(ui::WARNING))
                                 .child("File changed on disk"),
                         )
                         .child(tool(
@@ -1386,11 +1183,13 @@ impl Editor {
             .into_any_element()
     }
     fn overlay(&mut self, height: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let workspace = self.form.is_none() && self.view_menu && !self.recent_open;
+        let top = px(super::graphite::HEADER_HEIGHT + 6.);
         let mut menu = div()
-            .bg(rgb(0x262c34))
+            .bg(rgb(ui::CARD))
             .border_1()
-            .border_color(rgb(0x46515d))
-            .rounded_md()
+            .border_color(rgb(ui::EDGE))
+            .rounded(gpui::px(ui::PANEL_RADIUS))
             .shadow_lg()
             .p_3()
             .flex()
@@ -1527,8 +1326,8 @@ impl Editor {
                     "Saved graph fragments expand inline. Reconnect their boundary inputs and outputs after placement.",
                 )).child(label("Generic parameters · optional")).child(self.macro_type_parameters.clone());
             }
-            if form == Form::InstantiateVisualMacro {
-                if let Some((definition, _, _)) = &self.pending_visual_macro {
+            if form == Form::InstantiateVisualMacro
+                && let Some((definition, _, _)) = &self.pending_visual_macro {
                     let parameters = definition
                         .type_parameters
                         .iter()
@@ -1546,7 +1345,6 @@ impl Editor {
                         "Bind each parameter to a Rust type, for example T = i64",
                     ));
                 }
-            }
             if form == Form::Extract {
                 if self.extract.busy() {
                     menu = menu.child(label("Analyzing the selection with rust-analyzer…"));
@@ -1555,15 +1353,15 @@ impl Editor {
                     self.extract.current(self.field.read(cx).value())
                 {
                     for (title, code, color) in [
-                        ("Selection", before, 0xffb3aa),
-                        ("Replacement", after, 0x9de6bc),
-                        ("New function", definition, 0xb4dfff),
+                        ("Selection", before, ui::ERROR_TEXT),
+                        ("Replacement", after, ui::RUN),
+                        ("New function", definition, ui::ACCENT_TEXT),
                     ] {
                         menu = menu.child(label(title)).child(
                             div()
                                 .p_2()
-                                .rounded_sm()
-                                .bg(rgb(0x191f25))
+                                .rounded(gpui::px(ui::CONTROL_RADIUS))
+                                .bg(rgb(ui::FIELD))
                                 .font_family("Consolas")
                                 .text_size(px(13.))
                                 .text_color(rgb(color))
@@ -1585,7 +1383,7 @@ impl Editor {
                     }
                 }
                 if let Some(error) = &self.extract.error {
-                    menu = menu.child(label(error.clone()).text_color(rgb(0xff9990)));
+                    menu = menu.child(label(error.clone()).text_color(rgb(ui::ERROR)));
                 }
             }
             if let Form::Project(kind) = form {
@@ -1665,7 +1463,7 @@ impl Editor {
             for (i, (zone, n)) in [
                 (Zone::Left, "Left panels"),
                 (Zone::Right, "Right panels"),
-                (Zone::Bottom, "Bottom panels"),
+                (Zone::Bottom, "Content Drawer"),
             ]
             .into_iter()
             .enumerate()
@@ -1880,12 +1678,13 @@ impl Editor {
         Some(
             ScrollArea::new(
                 "workspace-menu",
-                div().max_h((height - px(50.)).max(px(24.))).child(menu),
+                div().max_h((height - top - px(12.)).max(px(24.))).child(menu),
             )
             .axis(gpui::Axis::Vertical)
             .absolute()
-            .top(px(44.))
-            .left(px(12.))
+            .top(top)
+            .when(workspace, |menu| menu.right(px(12.)))
+            .when(!workspace, |menu| menu.left(px(12.)))
             .w(px(
                 if matches!(
                     self.form,
@@ -1907,56 +1706,11 @@ impl Render for Editor {
         self.prepare_local_usage();
         self.restore_detached(cx);
         let size = w.viewport_size();
-        self.bounds = [
-            (f32::from(size.width)
-                - if self.settings.left {
-                    self.settings.left_width + 4.
-                } else {
-                    0.
-                }
-                - if self.settings.right {
-                    self.settings.right_width + 4.
-                } else {
-                    0.
-                })
-            .max(1.),
-            (f32::from(size.height)
-                - 136.
-                - if self.settings.bottom {
-                    self.settings.bottom_height + 4.
-                } else {
-                    0.
-                })
-            .max(1.),
-        ];
+        self.bounds = self.workbench_bounds(size);
         let work = if self.welcome_active() {
             self.welcome(cx)
         } else {
-            let mut center = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(self.graph_area(cx));
-            if self.settings.bottom {
-                center = center
-                    .child(self.splitter(Zone::Bottom, cx).into_any_element())
-                    .child(self.zone(Zone::Bottom, cx));
-            }
-            let mut work = div().flex().flex_row().flex_1().min_h_0();
-            if self.settings.left {
-                work = work
-                    .child(self.zone(Zone::Left, cx))
-                    .child(self.splitter(Zone::Left, cx).into_any_element());
-            }
-            work = work.child(center);
-            if self.settings.right {
-                work = work
-                    .child(self.splitter(Zone::Right, cx).into_any_element())
-                    .child(self.zone(Zone::Right, cx));
-            }
-            work.into_any_element()
+            self.workbench(size, cx)
         };
         let mut root = div()
             .id("editor")
@@ -1968,8 +1722,8 @@ impl Render for Editor {
             .key_context("Blueprint")
             .font_family("Segoe UI")
             .text_size(px(13.))
-            .text_color(rgb(0xdfe6ed))
-            .bg(rgb(0x171c21))
+            .text_color(rgb(super::graphite::BODY))
+            .bg(rgb(super::graphite::BG))
             .on_action(cx.listener(|e, _: &OpenProject, _, cx| {
                 e.browse(cx);
                 cx.notify();
@@ -2046,6 +1800,11 @@ impl Render for Editor {
             .on_action(cx.listener(|e, _: &NextDiagnostic, w, cx| {
                 if !e.find.visible() && e.form.is_none() {
                     e.dispatch(Command::NextProblem, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|e, _: &ToggleDrawer, w, cx| {
+                if !e.welcome_active() {
+                    e.dispatch(Command::Show(Zone::Bottom), w, cx);
                 }
             }))
             .on_action(cx.listener(|e, _: &Check, _, cx| {
@@ -2156,27 +1915,12 @@ impl Render for Editor {
             .on_action(cx.listener(|e, _: &HoverInfo, w, cx| e.dispatch(Command::Info, w, cx)))
             .on_action(cx.listener(|e, _: &ClosePopup, w, cx| e.dispatch(Command::Cancel, w, cx)))
             .child(
-                ScrollArea::new("toolbar", self.toolbar(cx))
+                ScrollArea::new("toolbar", self.toolbar(size.width, cx))
                     .axis(gpui::Axis::Horizontal)
                     .flex_shrink_0(),
             )
             .child(work)
-            .child(
-                row()
-                    .h(px(23.))
-                    .px_2()
-                    .bg(rgb(0x222a32))
-                    .child(label(self.status.clone()).flex_1().min_w_0().truncate())
-                    .child(
-                        self.check_summary()
-                            .id("check-summary")
-                            .cursor_pointer()
-                            .on_click(cx.listener(|e, _, _, cx| {
-                                e.show_tab(Tab::Problems);
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .child(self.workbench_footer(cx));
         if let Some(menu) = self.action_popup(w, cx) {
             root = root.child(menu);
         }

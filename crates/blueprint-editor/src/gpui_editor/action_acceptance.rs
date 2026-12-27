@@ -61,7 +61,7 @@ fn validate_choices(editor: &Editor, from: Option<Pin>, to: Option<Pin>) -> Resu
     let choices = editor.action_choices(from, to)?;
     let mut checked = 0;
     for item in choices.iter().filter(|item| item.available) {
-        let mut graph = editor.session.graph.clone();
+        let mut graph = editor.session.graph().clone();
         let id = graph.place(item.node.clone(), [0., 0.])?;
         let link = if let Some(from) = from {
             Link {
@@ -151,7 +151,7 @@ fn exercise(
 ) -> Result<()> {
     let prefs_file = path.with_file_name("gpui.json");
     e.settings.action_test_path = Some(prefs_file.clone());
-    let document = Document::open(path)?;
+    let document = Document::open_with(&blueprint_infrastructure::storage::Disk, path)?;
     e.set_graph(document.select_graph(0)?);
     e.session.function = 0;
     e.session.document = Some(document);
@@ -188,7 +188,7 @@ fn exercise(
         .iter()
         .find(|c| c.title == "consume")
         .context("missing consume")?;
-    let id = e.session.graph.place(target.node.clone(), [400., 200.])?;
+    let id = e.session.fixture_graph_mut().place(target.node.clone(), [400., 200.])?;
     let to = Some(Pin { node: id, slot: 1 });
     let values = validate_choices(e, None, to)?;
     assert!(has(&values, "lookup_order"));
@@ -205,9 +205,9 @@ fn exercise(
         .iter()
         .position(|r| matches!(r,Row::Action(i,_) if m.choices[*i].title=="reset"))
         .context("missing blocked action")?;
-    let baseline = e.session.graph.clone();
+    let baseline = e.session.graph().clone();
     e.choose_action(blocked, w, cx);
-    assert_eq!(e.session.graph, baseline);
+    assert_eq!(e.session.graph(), &baseline);
     assert!(e.panel.menu.is_some());
     e.open_palette(pos, None, w, cx);
     let m = e.panel.menu.as_mut().context("missing menu")?;

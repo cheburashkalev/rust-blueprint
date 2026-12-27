@@ -1,5 +1,6 @@
 //! Shared scrolling surface for panes, popups, tab strips and virtual lists.
 //! The viewport and its scrollbar gutters occupy disjoint parts of the frame.
+use crate::gpui_editor::graphite as theme;
 use gpui::{
     Along, App, Axis, Bounds, CursorStyle, Div, ElementId, HitboxBehavior, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, ScrollHandle,
@@ -12,7 +13,7 @@ use gestures::{Gesture, GestureState};
 
 enum Viewport {
     Content(Div, Option<ScrollHandle>),
-    List(UniformList, Option<UniformListScrollHandle>),
+    List(Box<UniformList>, Option<UniformListScrollHandle>),
 }
 
 #[derive(IntoElement)]
@@ -46,7 +47,7 @@ impl ScrollArea {
         Self {
             id: id.into(),
             frame: div(),
-            viewport: Viewport::List(list, track),
+            viewport: Viewport::List(Box::new(list), track),
             axis: None,
         }
     }
@@ -178,14 +179,14 @@ impl RenderOnce for ScrollArea {
                 };
                 cursor.paint(active_cursor, w);
                 for (bar, hit, thumb_hit) in bars {
-                    w.paint_quad(fill(bar.track, rgb(0x22262c)));
+                    w.paint_quad(fill(bar.track, rgb(theme::STRIP)));
                     let active = drag.get().is_some_and(|(axis, _)| axis == bar.axis);
                     w.set_cursor_style(CursorStyle::Arrow, &hit);
                     w.set_cursor_style(CursorStyle::PointingHand, &thumb_hit);
                     let color = if active || hit.is_hovered(w) {
-                        0x95a4b7
+                        theme::QUIET
                     } else {
-                        0x626e7d
+                        theme::SCROLL_THUMB
                     };
                     let mut thumb = fill(bar.thumb.inset(px(1.5)), rgb(color));
                     thumb.corner_radii = px(3.).into();

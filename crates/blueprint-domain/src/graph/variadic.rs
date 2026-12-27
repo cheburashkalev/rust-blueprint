@@ -264,9 +264,9 @@ impl Graph {
         for _ in count..2 {
             self.edit_arguments(id, ArgumentEdit::Add)?;
         }
-        let syntax = self.nodes.get_mut(&id).unwrap().syntax.as_mut().unwrap();
+        let syntax = self.nodes.get_mut(&id).and_then(|n| n.syntax.as_mut()).context("Missing vec! syntax")?;
         if repeat {
-            let args = syntax.variadic.as_ref().unwrap();
+            let args = syntax.variadic.as_ref().context("Missing vec! list metadata")?;
             ensure!(args.valid(syntax), "Invalid vec! list");
             let comma = args.separators[1].context("Missing list separator")?;
             syntax.fragments[1].replace_range(comma..comma + 1, ";");

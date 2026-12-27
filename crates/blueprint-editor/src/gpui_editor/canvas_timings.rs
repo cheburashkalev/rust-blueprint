@@ -134,8 +134,7 @@ fn large_graph_window_timings() -> Result<()> {
                 editor.zoom = 1.;
                 editor.canvas_state.extent.set(canvas);
                 let viewport = editor.canvas_state.extent.get();
-                let visible = editor.session
-                    .graph
+                let visible = editor.session.graph()
                     .nodes
                     .values()
                     .filter(|node| {
@@ -171,9 +170,9 @@ fn large_graph_window_timings() -> Result<()> {
                     editor.pan = [0., 0.];
                     editor.zoom = 1.;
                     editor.canvas_state.extent.set(canvas);
-                    let before = editor.session.graph.clone();
+                    let before = editor.session.graph().clone();
                     let selection: std::collections::BTreeSet<_> =
-                        editor.session.graph.nodes.keys().copied().collect();
+                        editor.session.graph().nodes.keys().copied().collect();
                     let first = *selection.first().context("empty 5000-node graph")?;
                     let mut samples = Vec::with_capacity(3);
                     for iteration in 0..3 {
@@ -183,23 +182,23 @@ fn large_graph_window_timings() -> Result<()> {
                         editor.begin_drag(Some(first), point(px(100.), px(100.)));
                         editor.update_drag(point(px(110. + iteration as f32), px(110.)), false);
                         editor.finish_canvas_drag();
-                        let after_position = editor.session.graph.nodes[&first].position;
+                        let after_position = editor.session.graph().nodes[&first].position;
                         anyhow::ensure!(
                             after_position != before.nodes[&first].position,
                             "drag did not move the selected node"
                         );
-                        anyhow::ensure!(editor.session.edit_history.can_undo(), "drag was not undoable");
+                        anyhow::ensure!(editor.session.history().can_undo(), "drag was not undoable");
                         editor.history(false);
                         let elapsed = start.elapsed().as_secs_f64() * 1000.;
-                        anyhow::ensure!(editor.session.graph == before, "undo did not restore the graph");
-                        anyhow::ensure!(editor.session.edit_history.can_redo(), "drag was not redoable");
+                        anyhow::ensure!(editor.session.graph() == &before, "undo did not restore the graph");
+                        anyhow::ensure!(editor.session.history().can_redo(), "drag was not redoable");
                         editor.history(true);
                         anyhow::ensure!(
-                            editor.session.graph.nodes[&first].position == after_position,
+                            editor.session.graph().nodes[&first].position == after_position,
                             "redo did not restore the moved position"
                         );
                         editor.history(false);
-                        anyhow::ensure!(editor.session.graph == before, "undo did not restore the graph");
+                        anyhow::ensure!(editor.session.graph() == &before, "undo did not restore the graph");
                         samples.push(elapsed);
                     }
                     Ok(samples.into_iter().fold(0., f64::max))
@@ -212,7 +211,7 @@ fn large_graph_window_timings() -> Result<()> {
                 source_path,
                 format!("fn alpha() {{\n{body}}}\nfn beta() {{\n{body}}}\nfn step() {{}}\n"),
             )?;
-            let document = crate::gpui_editor::document::Document::open(source_path)?;
+            let document = crate::gpui_editor::document::Document::open_with(&blueprint_infrastructure::storage::Disk, source_path)?;
             handle.update(cx, |editor, _, _| {
                 editor.bounds = canvas;
                 editor.install_document(document, Some(0))?;
@@ -223,7 +222,7 @@ fn large_graph_window_timings() -> Result<()> {
             window.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
             let mut function = 1;
             measure("function switch + draw", count, || {
-                let document = crate::gpui_editor::document::Document::open(source_path)?;
+                let document = crate::gpui_editor::document::Document::open_with(&blueprint_infrastructure::storage::Disk, source_path)?;
                 handle.update(cx, |editor, _, _| {
                     editor.bounds = canvas;
                     editor.install_document(document, Some(function))?;

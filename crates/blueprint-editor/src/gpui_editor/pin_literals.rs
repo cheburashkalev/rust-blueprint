@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::*;
 #[cfg(test)]
 #[path = "pin_literal_tests.rs"]
@@ -48,7 +49,7 @@ impl Editor {
     }
 
     pub(in crate::gpui_editor) fn literal_kind_with_type(&self, pin: Pin, inferred: Option<&str>) -> Option<Literal> {
-        let node = self.session.graph.nodes.get(&pin.node)?;
+        let node = self.session.graph().nodes.get(&pin.node)?;
         let (_, signal) = node.pin(pin.slot, false)?;
         if signal == Signal::Flow {
             return None;
@@ -59,13 +60,13 @@ impl Editor {
         }
         if standard_replace_pattern(node).is_some_and(|(receiver, slot)| {
             slot == pin.slot && node.default_at(slot).is_none()
-                && !self.session.graph.links.iter().any(|link| link.to == pin)
-                && self.session.graph.links.iter().find(|link| link.to == Pin { node: pin.node, slot: receiver })
+                && !self.session.graph().links.iter().any(|link| link.to == pin)
+                && self.session.graph().links.iter().find(|link| link.to == Pin { node: pin.node, slot: receiver })
                     .is_some_and(|link| {
                         let types = self.graph_pin_types();
                         let source = link.from;
                         types.label(source, true)
-                            .or_else(|| self.session.graph.nodes.get(&source.node)?.pin_declared_type(source.slot, true))
+                            .or_else(|| self.session.graph().nodes.get(&source.node)?.pin_declared_type(source.slot, true))
                             .and_then(|ty| string_kind(ty, self.pin_nominal(source, true)))
                             .is_some()
                     })
@@ -139,10 +140,10 @@ impl Editor {
         let Some(kind) = self.literal_kind(pin) else {
             return;
         };
-        if self.session.graph.links.iter().any(|link| link.to == pin) {
+        if self.session.graph().links.iter().any(|link| link.to == pin) {
             return;
         }
-        let stored = self.session.graph.nodes[&pin.node].default_at(pin.slot).map(str::to_owned);
+        let stored = self.session.graph().nodes[&pin.node].default_at(pin.slot).map(str::to_owned);
         let old = stored.as_deref().unwrap_or("");
         if kind == Literal::Boolean {
             let next = if old == "true" { "false" } else { "true" };
@@ -216,7 +217,7 @@ impl Editor {
                 return;
             }
             if self.literal_kind(edit.pin).as_ref() != Some(&edit.kind)
-                || self.session.graph.nodes.get(&edit.pin.node).and_then(|node| node.default_at(edit.pin.slot))
+                || self.session.graph().nodes.get(&edit.pin.node).and_then(|node| node.default_at(edit.pin.slot))
                     != edit.original_source.as_deref()
             {
                 self.canvas_state.error = Some("Input changed; reopen its field before editing".into());
@@ -265,7 +266,7 @@ impl Editor {
                     cx.notify();
                 }));
         }
-        let raw = self.session.graph.nodes[&pin.node].default_at(pin.slot);
+        let raw = self.session.graph().nodes[&pin.node].default_at(pin.slot);
         let stored = raw.and_then(|value| kind.stored_text(value));
         let legacy = raw.filter(|_| stored.is_none()).map(str::to_owned);
         let label = if legacy.is_some() && kind == Literal::Boolean {
@@ -284,13 +285,13 @@ impl Editor {
             .rounded_sm()
             .px(px(inset))
             .border_1()
-            .border_color(rgb(0x56616b))
-            .bg(rgb(0x101317))
-            .text_color(rgb(0xdceaf8))
+            .border_color(rgb(theme::EDGE))
+            .bg(rgb(theme::FIELD))
+            .text_color(rgb(theme::TEXT))
             .line_height(px(height - 4.))
             .text_size(px(font))
             .cursor(if edits_inline { CursorStyle::IBeam } else { CursorStyle::PointingHand })
-            .hover(|d| d.bg(rgb(0x202c37)).border_color(rgb(0x91baf1)))
+            .hover(|d| d.bg(rgb(theme::ACCENT_BG)).border_color(rgb(theme::ACCENT)))
             .when_some(legacy.clone(), |field, source| field.tooltip(move |_, cx| {
                 cx.new(|_| style::Hint(format!("Saved expression (read-only): {source}"))).into()
             }))
@@ -324,7 +325,7 @@ impl Editor {
             return div();
         };
         let pin = edit.pin;
-        let Some(node) = self.session.graph.nodes.get(&pin.node) else {
+        let Some(node) = self.session.graph().nodes.get(&pin.node) else {
             return div();
         };
         let p = pin_offset(node, pin.slot, false);
@@ -348,7 +349,7 @@ impl Editor {
                 .w(px(width))
                 .rounded_md()
                 .shadow_lg()
-                .bg(rgb(0x242b35))
+                .bg(rgb(theme::CARD))
                 .p_1()
                 .left(px((p[0] * self.zoom + self.pan[0] + 12.)
                     .clamp(0., (self.bounds[0] - width).max(0.))))
@@ -392,7 +393,7 @@ impl Editor {
                         .h(px(25.))
                         .flex_shrink_0()
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(0x40556b)))
+                        .hover(|d| d.bg(rgb(theme::EDGE)))
                         .child(option.clone())
                         .on_mouse_down(
                             MouseButton::Left,
@@ -414,13 +415,13 @@ impl Editor {
             );
         }
         if edit.kind.is_text() {
-            popup = popup.child(div().text_size(px(11.)).text_color(rgb(0xb3c3d5))
+            popup = popup.child(div().text_size(px(11.)).text_color(rgb(theme::BODY))
                 .child("Plain text (no quotes needed)"));
         }
         popup.child(
             div()
                 .text_size(px(11.))
-                .text_color(rgb(0xb3c3d5))
+                .text_color(rgb(theme::BODY))
                 .child(if multiline { "Ctrl+Enter to apply · Esc to cancel" } else { "Enter to apply · Esc to cancel" }),
         )
     }

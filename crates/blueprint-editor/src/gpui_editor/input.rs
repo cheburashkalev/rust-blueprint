@@ -1,4 +1,5 @@
 // Native input adapted from the Apache-2.0 GPUI 0.2.2 input example.
+use crate::gpui_editor::graphite as theme;
 use std::ops::Range;
 
 use gpui::{
@@ -42,6 +43,7 @@ pub(super) struct TextInput {
     content: SharedString,
     placeholder: SharedString,
     compact_search: bool,
+    graphite_search: bool,
     multiline: bool,
     property: bool,
     canvas_scale: Option<f32>,
@@ -80,6 +82,7 @@ impl TextInput {
             content: value.into(),
             placeholder: "".into(),
             compact_search: false,
+            graphite_search: false,
             multiline: false,
             property: false,
             canvas_scale: None,
@@ -215,6 +218,11 @@ impl TextInput {
 
     pub(super) fn compact_search(mut self) -> Self {
         self.compact_search = true;
+        self
+    }
+
+    pub(super) fn graphite_search(mut self) -> Self {
+        self.graphite_search = true;
         self
     }
 
@@ -829,7 +837,7 @@ impl Element for TextElement {
                                 top(row + 1),
                             ),
                         ),
-                        rgba(0x3311ff30),
+                        rgba(theme::SELECTION),
                     ))
                 })
                 .collect()
@@ -935,7 +943,7 @@ impl Render for TextInput {
             })
             .track_focus(&self.focus_handle(cx))
             .tab_index(0)
-            .focus(|style| style.border_color(rgb(0x91baf1)))
+            .focus(|style| style.border_color(rgb(theme::ACCENT)))
             .cursor(CursorStyle::IBeam)
             .when(self.commit_edit, |d| {
                 d.on_mouse_down_out(cx.listener(|input, _, _, cx| {
@@ -998,16 +1006,16 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(rgb(0x191b20))
-            .text_color(rgb(0xe3e4e8))
+            .bg(rgb(theme::FIELD))
+            .text_color(rgb(theme::TEXT))
             .border_1()
-            .border_color(rgb(0x3a3d45))
-            .rounded_sm()
+            .border_color(rgb(theme::FIELD_BORDER))
+            .rounded(gpui::px(theme::CONTROL_RADIUS))
             .overflow_hidden()
             .line_height(px(22.))
             .text_size(px(13.))
             .when(self.property, |s| {
-                s.line_height(px(20.)).text_size(px(12.)).bg(rgb(0x141416))
+                s.line_height(px(20.)).text_size(px(12.))
             })
             .when_some(canvas_size, |field, (height, font, _)| {
                 field.w_full().items_center().h(px(height)).line_height(px(height - 4.)).text_size(px(font))
@@ -1016,7 +1024,7 @@ impl Render for TextInput {
                 field
                     .items_center()
                     .rounded_full()
-                    .bg(rgb(0x151618))
+                    .bg(rgb(theme::FIELD))
                     .pl(px(7.))
                     .line_height(px(18.))
                     .text_size(px(12.))
@@ -1035,7 +1043,7 @@ impl Render for TextInput {
                                     .h(px(8.))
                                     .rounded_full()
                                     .border_1()
-                                    .border_color(rgb(0x93989e)),
+                                    .border_color(rgb(theme::QUIET)),
                             )
                             .child(
                                 div()
@@ -1044,17 +1052,30 @@ impl Render for TextInput {
                                     .left(px(7.))
                                     .w(px(3.))
                                     .h(px(2.))
-                                    .bg(rgb(0x93989e)),
+                                    .bg(rgb(theme::QUIET)),
                             ),
                     )
+            })
+            .when(self.graphite_search, |field| {
+                use super::graphite::{self, Icon};
+                field
+                    .items_center()
+                    .rounded(px(4.))
+                    .bg(rgb(graphite::FIELD))
+                    .border_color(rgb(graphite::BORDER))
+                    .pl(px(8.))
+                    .gap(px(4.))
+                    .line_height(px(22.))
+                    .text_size(px(14.))
+                    .child(graphite::glyph(Icon::Search, graphite::QUIET))
             })
             .child(
                 div()
                     .h(px(30.))
                     .w_full()
                     .p(px(4.))
-                    .bg(rgb(0x191b20))
-                    .when(self.property, |s| s.h(px(20.)).py(px(1.)).bg(rgb(0x141416)))
+                    .bg(rgb(theme::FIELD))
+                    .when(self.property, |s| s.h(px(20.)).py(px(1.)))
                     .when_some(canvas_size, |input, (height, _, inset)| {
                         input.min_w_0().h(px(height - 2.)).px(px(inset)).py(px(1.))
                     })
@@ -1074,7 +1095,10 @@ impl Render for TextInput {
                             .min_w_0()
                             .h(px(21.))
                             .py(px(1.))
-                            .bg(rgb(0x151618))
+                            .bg(rgb(theme::FIELD))
+                    })
+                    .when(self.graphite_search, |input| {
+                        input.flex_1().min_w_0().bg(rgb(super::graphite::FIELD))
                     })
                     .when(!compact_argument, |d| d.child(TextElement { input: cx.entity() }))
                     .when_some(preview, |d, preview| d.child(div().min_w_0().truncate().child(preview))),

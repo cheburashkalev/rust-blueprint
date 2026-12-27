@@ -224,7 +224,7 @@ fn apply_use_lifetime(settings: &TypeSettings, name: &str) -> Result<TypeSetting
     // Ensure the target lifetime is declared.
     let present = parameters.iter().any(|param| match param {
         syn::GenericParam::Lifetime(lifetime) => {
-            lifetime.lifetime.ident.to_string() == name.trim_start_matches('\'')
+            lifetime.lifetime.ident == name.trim_start_matches('\'')
         }
         _ => false,
     });
@@ -272,7 +272,7 @@ fn apply_create_lifetime(settings: &TypeSettings, name: &str) -> Result<TypeSett
             .context("Enter parameters such as T or K, V")?;
     let bare = name.trim_start_matches('\'');
     let present = parameters.iter().any(|param| match param {
-        syn::GenericParam::Lifetime(lifetime) => lifetime.lifetime.ident.to_string() == bare,
+        syn::GenericParam::Lifetime(lifetime) => lifetime.lifetime.ident == bare,
         _ => false,
     });
     if !present {
@@ -333,7 +333,7 @@ fn apply_remove_unused_lifetime(settings: &TypeSettings, name: &str) -> Result<T
     let retained: Punctuated<syn::GenericParam, Token![,]> = parameters
         .into_iter()
         .filter(|param| match param {
-            syn::GenericParam::Lifetime(lifetime) => lifetime.lifetime.ident.to_string() != bare,
+            syn::GenericParam::Lifetime(lifetime) => lifetime.lifetime.ident != bare,
             _ => true,
         })
         .collect();

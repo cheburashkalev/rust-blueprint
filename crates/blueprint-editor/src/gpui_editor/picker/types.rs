@@ -269,7 +269,7 @@ pub(super) fn catalog(
         }
     };
     if matches!(context, TypeScope::Body) {
-        for (_, name, target) in crate::gpui_editor::outline::local_alias::aliases(&editor.session.graph) {
+        for (_, name, target) in crate::gpui_editor::outline::local_alias::aliases(editor.session.graph()) {
             add(&name, Some("Local types"), &target, vec![]);
         }
     }
@@ -376,7 +376,7 @@ pub(super) fn catalog(
         "Growable array of owned strings",
         vec![],
     );
-    if editor.session.graph.uses_json_values()
+    if editor.session.graph().uses_json_values()
         || editor.session.project.as_ref().is_some_and(|project| {
             project.packages.iter().any(|pkg| {
                 pkg.dependencies

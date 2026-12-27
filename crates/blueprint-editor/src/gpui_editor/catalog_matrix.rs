@@ -66,7 +66,7 @@ fn bp091_document_round_trip_preserves_edited_control_flow() -> Result<()> {
     let path = dir.path().join("main.rs");
     let source = "fn main() {\n 'scan: for n in [0,1,2] { match n { 0 => {continue 'scan;}, _ => {break 'scan;} } }\n while false { return; }\n if true { return; }\n}\n";
     fs::write(&path, source)?;
-    let mut doc = Document::open(&path)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let mut graph = doc.select_graph(0)?;
     let m = *graph
         .nodes
@@ -90,8 +90,8 @@ fn bp091_document_round_trip_preserves_edited_control_flow() -> Result<()> {
     }
     let before = graph.clone();
     for _ in 0..2 {
-        doc.save_graph(0, &graph)?;
-        doc = Document::open(&path)?;
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &graph)?;
+        doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         graph = doc.select_graph(0)?;
         assert_eq!(graph, before);
         assert!(doc.source.contains("v if v == 1"));
@@ -116,7 +116,7 @@ fn bp092_document_keeps_sequence_and_select() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("main.rs");
     fs::write(&path, "fn main() {}\n")?;
-    let mut doc = Document::open(&path)?;
+    let mut doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let mut g = doc.select_graph(0)?;
     let start = *g
         .nodes
@@ -145,8 +145,8 @@ fn bp092_document_keeps_sequence_and_select() -> Result<()> {
         })?;
     }
     for _ in 0..2 {
-        doc.save_graph(0, &g)?;
-        doc = Document::open(&path)?;
+        doc.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &g)?;
+        doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         assert_eq!(doc.select_graph(0)?, g);
     }
     Ok(())

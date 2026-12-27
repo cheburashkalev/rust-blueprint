@@ -94,7 +94,7 @@ fn bp115_unsupported_recursive_edit_reports_its_location() -> Result<()> {
         after,
         vec![(start..start + "left".len(), "right".into())],
     )
-    .unwrap_err()
+    .err().ok_or_else(|| anyhow::anyhow!("Expected the edit to fail"))?
     .to_string();
     assert!(error.contains("main.rs:1:"), "{error}");
     assert!(error.contains("Recursive call"), "{error}");
@@ -146,9 +146,9 @@ fn bp115_reorder_parameters_updates_callers_in_one_transaction() -> Result<()> {
     fs::write(&main, original)?;
     fs::write(&caller, caller_original)?;
     fs::write(&closed_caller, closed_caller_original)?;
-    let mut caller_document = Document::open(&caller)?;
+    let mut caller_document = Document::open_with(&blueprint_infrastructure::storage::Disk, &caller)?;
     let caller_graph = caller_document.select_graph(0)?;
-    caller_document.save_graph(0, &caller_graph)?;
+    caller_document.save_graph_with(&blueprint_infrastructure::storage::Disk, 0, &caller_graph)?;
     let caller_layout = caller
         .parent()
         .context("source directory")?
@@ -178,8 +178,8 @@ fn bp115_reorder_parameters_updates_callers_in_one_transaction() -> Result<()> {
         },
         move |cx, handle| {
             handle.update(cx, |e, _w, cx| -> Result<()> {
-                e.install_document(Document::open(&caller)?, Some(0))?;
-                e.install_document(Document::open(&main)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &caller)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                 assert!(e.session.tabs.contains(&caller), "caller stays open in a tab");
                 assert!(
                     !e.session.tabs.contains(&closed_caller),
@@ -208,12 +208,12 @@ fn bp115_reorder_parameters_updates_callers_in_one_transaction() -> Result<()> {
                 );
                 let caller_layout_after = fs::read_to_string(&caller_layout)?;
                 compile_run(&main)?;
-                e.install_document(Document::open(&caller)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &caller)?, Some(0))?;
                 assert_eq!(
                     e.session.document.as_ref().context("open caller tab")?.source,
                     caller_updated
                 );
-                e.install_document(Document::open(&main)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                 e.history(false);
                 assert_eq!(fs::read_to_string(&main)?, original);
                 assert_eq!(fs::read_to_string(&caller)?, caller_original);
@@ -270,7 +270,7 @@ fn bp115_reorder_method_parameters_preserves_receiver_and_call() -> Result<()> {
         },
         move |cx, handle| {
             handle.update(cx, |editor, _, cx| -> Result<()> {
-                let document = Document::open(&main)?;
+                let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?;
                 let method = document
                     .functions
                     .items
@@ -343,7 +343,7 @@ fn bp115_incompatible_caller_blocks_save() -> Result<()> {
         },
         move |cx, handle| {
             handle.update(cx, |e, _w, cx| -> Result<()> {
-                e.install_document(Document::open(&main)?, Some(0))?;
+                e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                 e.signature(cx);
                 e.panel
                     .signature
@@ -351,7 +351,7 @@ fn bp115_incompatible_caller_blocks_save() -> Result<()> {
                     .context("signature")?
                     .inputs
                     .push(Parameter::new("extra: i64", cx));
-                let err = e.save_signature(cx).unwrap_err().to_string();
+                let err = e.save_signature(cx).err().ok_or_else(|| anyhow::anyhow!("Expected the edit to fail"))?.to_string();
                 assert!(err.contains("Cannot update"), "{err}");
                 assert!(err.contains("signature inspector"), "{err}");
                 let conflicts = &e

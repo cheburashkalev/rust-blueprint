@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command, sync::Arc};
 
 fn sample(path: &Path, source: &str) -> Result<(Document, Graph, SourceView)> {
     fs::write(path, source)?;
-    let doc = Document::open(path)?;
+    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, path)?;
     let graph = doc.select_graph(0)?;
     let view = SourceView::new(doc.source.clone(), doc.source_spans(0, &graph)?);
     Ok((doc, graph, view))
@@ -147,8 +147,7 @@ fn bp074_selection_and_undo_refresh_mapping() -> Result<()> {
                 e.set_graph(graph);
                 e.session.problems = vec![problem];
                 e.refresh_node_issues();
-                let id = *e.session
-                    .graph
+                let id = *e.session.graph()
                     .nodes
                     .iter()
                     .find(|(_, n)| n.local_binding.is_some())
@@ -171,7 +170,7 @@ fn bp074_selection_and_undo_refresh_mapping() -> Result<()> {
                 let target = e.selected_rename_target();
                 use crate::gpui_editor::outline::RenameTarget;
                 assert!(matches!(target,Some(RenameTarget::Local(id)) if id==declaration));
-                e.session.graph
+                e.session.fixture_graph_mut()
                     .nodes
                     .get_mut(&declaration)
                     .context("declaration")?
@@ -204,11 +203,11 @@ fn check_shadow_edits(e: &mut Editor, cx: &mut Context<Editor>, path: &Path) -> 
     let second = read(1)?;
     e.session.document = Some(doc);
     e.set_graph(graph);
-    let previous = e.session.graph.nodes[&first].clone();
+    let previous = e.session.graph().nodes[&first].clone();
     e.outline_local_type(*refs[1].0, "i64", cx)?;
-    assert_eq!(e.session.graph.nodes[&first], previous);
+    assert_eq!(e.session.graph().nodes[&first], previous);
     assert_eq!(
-        e.session.graph.nodes[&second]
+        e.session.graph().nodes[&second]
             .syntax
             .as_ref()
             .and_then(|s| s.rust_type.as_deref()),

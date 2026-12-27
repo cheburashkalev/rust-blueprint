@@ -422,19 +422,18 @@ fn dispatch_due(core: &Core) {
         let mut state = lock(&core.state);
         state.running.remove(&id);
         let cancelled = state.cancelled.remove(&id);
-        if completed && !cancelled && !state.stopped {
-            if let Some(interval) = timer.interval {
-                if let Some(due_at) = core.clock.now().checked_add(interval) {
-                    state.timers.insert(
-                        id,
-                        TimerEntry {
-                            due_at,
-                            interval: Some(interval),
-                            callback: timer.callback,
-                        },
-                    );
-                }
-            }
+        let repeat = timer.interval
+            .filter(|_| completed && !cancelled && !state.stopped)
+            .and_then(|interval| core.clock.now().checked_add(interval).map(|due| (interval, due)));
+        if let Some((interval, due_at)) = repeat {
+            state.timers.insert(
+                id,
+                TimerEntry {
+                    due_at,
+                    interval: Some(interval),
+                    callback: timer.callback,
+                },
+            );
         }
         drop(state);
         core.wake.notify_all();

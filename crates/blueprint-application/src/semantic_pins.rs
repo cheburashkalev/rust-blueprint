@@ -331,9 +331,7 @@ impl EditorSession {
 
     pub fn poll_pin_analysis(&mut self) -> Option<PinUpdate> {
         let mut update = PinUpdate::default();
-        let Some((generation, rx)) = self.semantic_pins.pending.as_ref() else {
-            return None;
-        };
+        let (generation, rx) = self.semantic_pins.pending.as_ref()?;
         let latest = *generation == self.semantic_pins.generation;
         let facts = match rx.try_recv() {
             Ok(facts) => facts,

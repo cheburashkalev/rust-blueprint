@@ -5,12 +5,12 @@ use super::canvas::break_display;
 use super::inspector::{Properties, action, checkbox};
 use super::{
     Editor,
+    graphite::{self as theme, Icon, glyph},
     document::Document,
     input::{Change, TextInput},
 };
 use crate::graph::{
     ArgumentEdit, HttpAction, HttpMethod, JsonField, JsonFieldEdit, JsonFieldType, Kind, NodeId, ResponseFormat,
-    UserEvent,
 };
 use gpui::{Context, Entity, Subscription, div, prelude::*, px, rgb};
 
@@ -34,21 +34,7 @@ pub(super) struct PanelState {
     )>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum Field {
-    Value,
-    TextValue,
-    Member,
-    Status,
-    /// Keyed by the JSON field name so a cached input survives removals and
-    /// reordering of other fields; `None` only while the field has no name yet.
-    JsonName(Option<String>),
-    ReturnType,
-    EventLimit,
-    LoopLabel,
-    JumpLabel,
-    MatchPattern(usize),
-}
+pub(super) use blueprint_application::properties::Field;
 
 pub(super) fn button(
     id: impl Into<gpui::ElementId>,
@@ -58,22 +44,60 @@ pub(super) fn button(
         .id(id)
         .focusable()
         .tab_index(0)
-        .focus(|style| style.bg(rgb(0x455064)))
+        .focus(|style| style.bg(rgb(theme::ACCENT_BG)))
         .px_2()
         .py_1()
         .min_h(px(28.))
-        .rounded_sm()
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
         .cursor_pointer()
-        .bg(rgb(0x292c33))
-        .hover(|s| s.bg(rgb(0x3b3f49)))
+        .bg(rgb(theme::SUBTLE))
+        .hover(|s| s.bg(rgb(theme::HOVER)))
         .child(label.into())
 }
 pub(super) fn label(value: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .mt_2()
-        .text_color(rgb(0xa6aab4))
+        .text_color(rgb(theme::QUIET))
         .text_size(px(11.))
         .child(value.into())
+}
+
+fn node_summary(title: String, subtitle: &str, icon: Icon, accent: u32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_w_0()
+        .min_h(px(70.))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(37.))
+                .flex_shrink_0()
+                .rounded(px(theme::PANEL_RADIUS))
+                .bg(rgb(theme::ACCENT_BG))
+                .child(glyph(icon, accent)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(19.))
+                        .text_color(rgb(theme::TEXT))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(div().text_color(rgb(theme::QUIET)).child(subtitle.to_owned())),
+        )
 }
 
 impl Editor {
@@ -99,93 +123,10 @@ impl Editor {
         let subscription = cx.subscribe(&input, move |editor, input, _: &Change, cx| {
             let value = input.read(cx).value().to_owned();
             let Some(id) = editor.selected else { return };
-            if key == Field::EventLimit {
-                let Ok(limit) = value.trim().parse::<u16>() else {
-                    editor.set_status("Event limit must be between 1 and 1024".into());
-                    cx.notify();
-                    return;
-                };
-                if !(1..=1024).contains(&limit) {
-                    editor.set_status("Event limit must be between 1 and 1024".into());
-                    cx.notify();
-                    return;
-                }
-                if let Some(event) = editor.session.graph.user_event.as_mut() {
-                    event.dispatch_limit = limit;
-                    editor.changed();
-                }
+            if let Err(error) = editor.session.set_property(id,&key,value) {
+                editor.set_status(error.to_string());
                 cx.notify();
                 return;
-            }
-            match &key {
-                Field::JsonName(name) => {
-                    let Some(node) = editor.session.graph.nodes.get(&id) else {
-                        return;
-                    };
-                    let mut fields = node.json_fields.clone();
-                    let target = match name {
-                        Some(name) => fields.iter_mut().find(|field| &field.name == name),
-                        None => fields.first_mut(),
-                    };
-                    match target {
-                        Some(field) => field.name = value,
-                        None => {
-                            editor.set_status("This JSON field no longer exists".into());
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    editor.session.graph.apply_json_fields(
-                        id,
-                        JsonFieldEdit {
-                            fields,
-                            removed: None,
-                        },
-                    );
-                }
-                _ => {
-                    let Some(node) = editor.session.graph.nodes.get_mut(&id) else {
-                        return;
-                    };
-                    match key {
-                        Field::Value | Field::TextValue => node.value = value,
-                        Field::Member => {
-                            let name = value.trim();
-                            if syn::parse_str::<syn::Ident>(name).is_err() {
-                                editor.set_status("Choose a valid field name".into());
-                                cx.notify();
-                                return;
-                            }
-                            let Some(syntax) = node.syntax.as_mut() else { return };
-                            if syntax.fragments.len() != 2 || syntax.fragments[0] != "("
-                                || !syntax.fragments[1].starts_with(").") {
-                                return;
-                            }
-                            syntax.fragments[1] = format!(").{name}");
-                            syntax.title = format!("Field · {name}");
-                            syntax.rust_type = None;
-                        }
-                        Field::Status => match value.parse::<u16>() {
-                            Ok(status @ 100..=599) => node.http_status = Some(status),
-                            _ => {
-                                editor.set_status("HTTP status must be between 100 and 599".into());
-                                cx.notify();
-                                return;
-                            }
-                        },
-                        Field::ReturnType => node.return_type = value,
-                        Field::EventLimit => unreachable!(),
-                        Field::LoopLabel => node.loop_label = value,
-                        Field::JumpLabel => node.set_jump_label(&value),
-                        Field::MatchPattern(index) => {
-                            let Some(arm) = node.match_arms.get_mut(index) else {
-                                return;
-                            };
-                            arm.pattern = value;
-                        }
-                        Field::JsonName(_) => {}
-                    }
-                }
             }
             editor.changed();
             cx.notify();
@@ -228,7 +169,7 @@ impl Editor {
                 if editor.selected != Some(id) {
                     return;
                 }
-                match editor.session.graph.edit_arm(id, op) {
+                match editor.session.edit_arm(id, op) {
                     Ok(()) => {
                         editor.panel.fields.clear();
                         editor.record_change("Edit match arms", Vec::new());
@@ -239,7 +180,7 @@ impl Editor {
             }))
         };
         for (index, arm) in node.match_arms.iter().enumerate() {
-            if self.session.graph.links.iter().any(|link| link.from.node == id
+            if self.session.graph().links.iter().any(|link| link.from.node == id
                 && link.from.slot > node.match_arms.len()) {
                 group.row(format!("Pattern {}", index + 1), label(format!("{} · disconnect data to edit", arm.pattern)));
             } else {
@@ -299,16 +240,236 @@ impl Editor {
     }
 
     pub(super) fn edit_node_arguments(&mut self, id: NodeId, edit: ArgumentEdit) -> anyhow::Result<()> {
-        self.session.graph.edit_arguments(id, edit)?;
+        self.session.edit_arguments(id, edit)?;
         self.panel.arguments.retain(|pin, _| pin.node != id);
         self.panel.fields.clear();
         self.record_change("Edit arguments", Vec::new());
         Ok(())
     }
 
+    fn collection_properties(
+        &mut self,
+        id: NodeId,
+        node: &crate::graph::Node,
+        syntax: &crate::graph::RustSyntax,
+        variadic: &crate::graph::VariadicArgs,
+        cx: &mut Context<Self>,
+    ) -> Properties {
+        use crate::graph::{Pin, Signal};
+        use super::pin_display::PinViews;
+
+        let input_base = node.kind.inputs().len();
+        let output_pin = Pin { node: id, slot: 0 };
+        let inferred = self.graph_pin_types();
+        let views = PinViews::new(self, &inferred);
+        let add_tint = views.add_pin_tint(id).unwrap_or(theme::QUIET);
+        let output = views
+            .get(output_pin, true)
+            .map(|view| (view.type_text().to_owned(), view.tone));
+        let inputs: Vec<_> = (0..syntax.inputs.len())
+            .filter_map(|index| {
+                let pin = Pin { node: id, slot: input_base + index };
+                let view = views.get(pin, false)?;
+                Some((index, pin, view.type_text().to_owned()))
+            })
+            .collect();
+        let element = inputs
+            .first()
+            .map(|(_, _, ty)| ty)
+            .filter(|ty| *ty != "?" && inputs.iter().all(|(_, _, other)| other == *ty))
+            .cloned();
+        let accent = output
+            .as_ref()
+            .and_then(|(_, tone)| *tone)
+            .map_or(theme::ACCENT, |tone| tone.rgb);
+
+        let graph = self.session.graph();
+        let connections: Vec<_> = graph
+            .links
+            .iter()
+            .filter(|link| link.from.node == id || link.to.node == id)
+            .filter_map(|link| {
+                let from = views.get(link.from, true)?.name.to_owned();
+                let to = views.get(link.to, false)?.name.to_owned();
+                let (endpoint, caption) = if link.from.node == id {
+                    let named = graph.nodes.get(&link.to.node)?.display_name();
+                    (link.to.node, format!("{from}  →  {named} · {to}"))
+                } else {
+                    let named = graph.nodes.get(&link.from.node)?.display_name();
+                    (link.from.node, format!("{named} · {from}  →  {to}"))
+                };
+                Some((*link, endpoint, caption))
+            })
+            .collect();
+        let read_only = self.session.document.as_ref().and_then(Document::read_only_reason).is_some();
+        let mut content = Properties::default();
+        let title = node.display_name().into_owned();
+        content.summary(
+            format!("Name {title} Collection node"),
+            node_summary(title, "Collection node", Icon::Collection, accent),
+        );
+
+        let types = content.group("Type");
+        types.columns(
+            format!("Element type {}", element.as_deref().unwrap_or_default()),
+            "Element type",
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .h(px(28.))
+                .rounded(px(theme::CONTROL_RADIUS))
+                .bg(rgb(theme::FIELD))
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .child(div().size(px(7.)).rounded_full().flex_shrink_0().bg(rgb(accent)))
+                .child(div().min_w_0().truncate().child(element.unwrap_or_else(|| "Unresolved".into()))),
+        );
+        if let Some((output, _)) = output {
+            types.value("Output", output);
+        }
+
+        let elements = content.group("Elements").badge(syntax.inputs.len());
+        if !inputs.is_empty() {
+            elements.argument_row(
+                "Index",
+                div().px_1().text_color(rgb(theme::QUIET)).child("Value"),
+            );
+        }
+        for (index, pin, _) in inputs {
+            let index_label = format!("[{index}]");
+            if read_only {
+                let text = if self.session.graph().links.iter().any(|link| link.to == pin) {
+                    "Connected"
+                } else {
+                    node.default_at(pin.slot).unwrap_or("No default")
+                };
+                elements.value(&index_label, text);
+                continue;
+            }
+            let mut field = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(div().flex_1().min_w_0().child(self.argument_control(pin, cx)));
+            if variadic.can_remove(index, syntax.inputs.len()) {
+                field = field.child(
+                    self.select_option(
+                        ("collection-element-options", index),
+                        "…",
+                        vec![("Remove pin".to_owned(), ())],
+                        cx,
+                        move |editor, (), window, cx| {
+                            if editor.selected == Some(id) {
+                                let result = editor
+                                    .apply_argument(cx)
+                                    .and_then(|()| editor.edit_node_arguments(id, ArgumentEdit::Remove(index)));
+                                if result.is_ok() {
+                                    window.focus(&editor.focus, cx);
+                                }
+                                editor.property_result(result, cx);
+                            }
+                        },
+                    )
+                    .w(px(46.))
+                    .flex_shrink_0(),
+                );
+            }
+            elements.argument_row(index_label, field);
+        }
+        if !read_only {
+            let add = action(("add-argument", id.0), "+ Add pin")
+                .w(px(96.))
+                .text_color(rgb(add_tint))
+                .on_click(cx.listener(move |editor, _, window, cx| {
+                    if editor.selected == Some(id) {
+                        let result = editor.apply_argument(cx)
+                            .and_then(|()| editor.edit_node_arguments(id, ArgumentEdit::Add));
+                        if result.is_ok() {
+                            window.focus(&editor.focus, cx);
+                        }
+                        editor.property_result(result, cx);
+                    }
+                }));
+            #[cfg(all(test, windows))]
+            let add = add.child(super::pin_display::add_pin_tint_tests::observe(id, true, add_tint));
+            elements.full_row("Add pin", add);
+        }
+
+        let links = content.group("Connections").badge(connections.len());
+        if connections.is_empty() {
+            links.full_row(
+                "No connected pins",
+                div().text_color(rgb(theme::QUIET)).child("No connected pins"),
+            );
+        }
+        for (index, (link, endpoint, caption)) in connections.into_iter().enumerate() {
+            let hint = caption.clone();
+            links.full_row(
+                caption.clone(),
+                div()
+                    .id(("collection-connection", index))
+                    .focusable()
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(28.))
+                    .px_1()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(theme::HOVER)))
+                    .focus(|s| s.bg(rgb(theme::ACCENT_BG)))
+                    .child(glyph(Icon::Link, theme::ACCENT))
+                    .child(div().min_w_0().flex_1().truncate().child(caption))
+                    .child(glyph(Icon::Target, theme::QUIET))
+                    .tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(hint.clone())).into())
+                    .on_click(cx.listener(move |editor, _, window, cx| {
+                        if editor.selected != Some(id) || !editor.session.graph().links.contains(&link) {
+                            return;
+                        }
+                        if let Err(error) = editor.apply_argument(cx) {
+                            editor.property_result(Err(error), cx);
+                            return;
+                        }
+                        editor.canvas_state.selection.clear();
+                        editor.clear_comments();
+                        editor.selected = Some(endpoint);
+                        editor.frame_selection();
+                        window.focus(&editor.focus, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let metadata = content.group("Node metadata");
+        if let Some(document) = self.session.document.as_ref() {
+            if let Some(function) = document.functions.items.get(self.session.function) {
+                metadata.value("Function", function.name.clone());
+            }
+            let path = self.session.project.as_ref()
+                .and_then(|project| document.path.strip_prefix(&project.workspace_root).ok())
+                .unwrap_or(&document.path);
+            metadata.value("Source", path.to_string_lossy().into_owned());
+        }
+        let exec = (0..node.pin_count(false)).any(|slot| {
+            node.pin(slot, false).is_some_and(|(_, signal)| signal == Signal::Flow)
+        }) || (0..node.pin_count(true)).any(|slot| {
+            node.pin(slot, true).is_some_and(|(_, signal)| signal == Signal::Flow)
+        });
+        metadata.value("Execution", if exec { "Exec" } else { "Pure" });
+        if let Some(hint) = node.collection_help() {
+            metadata.value("Behavior", hint);
+        }
+        self.extension_fields(id, &mut content, cx);
+        content
+    }
+
     fn detail_properties(&mut self, cx: &mut Context<Self>) -> Properties {
         // An edited field may still need to commit after losing focus.
-        self.panel.arguments.retain(|pin, _| self.session.graph.nodes.contains_key(&pin.node));
+        self.panel.arguments.retain(|pin, _| self.session.graph().nodes.contains_key(&pin.node));
         if self.panel.selected != self.selected {
             self.panel.local_properties = None;
             self.panel.fields.clear();
@@ -323,14 +484,14 @@ impl Editor {
         if self.session.document.is_some()
             && self
                 .selected
-                .and_then(|id| self.session.graph.nodes.get(&id))
+                .and_then(|id| self.session.graph().nodes.get(&id))
                 .is_none_or(|node| node.kind.is_signature_node())
         {
             return self.signature(cx);
         }
         let Some((id, node)) = self
             .selected
-            .and_then(|id| self.session.graph.nodes.get(&id).cloned().map(|node| (id, node)))
+            .and_then(|id| self.session.graph().nodes.get(&id).cloned().map(|node| (id, node)))
         else {
             return Properties::message("Select a node to edit its properties.");
         };
@@ -343,23 +504,42 @@ impl Editor {
         {
             return self.local_details(id, name, rust_type, *mutable, cx);
         }
+        if let Some(syntax) = &node.syntax
+            && let Some(variadic) = &syntax.variadic
+            && matches!(syntax.title.as_str(), "Make Vec" | "Array")
+        {
+            return self.collection_properties(id, &node, syntax, variadic, cx);
+        }
         let mut content = Properties::default();
-        let break_targets = break_display::is_break(&node).then(|| self.session.graph.break_targets(id)).flatten();
+        let break_targets = break_display::is_break(&node).then(|| self.session.graph().break_targets(id)).flatten();
         let break_display = break_targets.as_ref().map(|targets| {
-            let wired = self.session.graph.links.iter().any(|link| {
+            let wired = self.session.graph().links.iter().any(|link| {
                 link.to == crate::graph::Pin { node: id, slot: 1 }
             });
             break_display::Display::new(&node, targets, wired)
         });
         let name = break_display.as_ref().map_or_else(|| node.display_name().into_owned(), |exit| exit.title.clone());
-        content.group("Node").value("Name", name);
+        content.summary(
+            format!("Name {name} Graph node"),
+            node_summary(name, "Graph node", Icon::Target, theme::ACCENT),
+        );
         if let Some(syntax) = &node.syntax
             && syntax.variadic.is_some()
         {
+            // Vec and Array use the collection inspector above. Other
+            // variadics are only colored if they add homogeneous set items.
+            let tint = (node.collection_shape() == Some(crate::graph::CollectionShape::Set))
+                .then(|| {
+                    let inferred = self.graph_pin_types();
+                    super::pin_display::PinViews::new(self, &inferred).add_pin_tint(id)
+                })
+                .flatten();
             let group = content.group("Arguments");
             group.row(
                 format!("Inputs: {}", syntax.inputs.len()),
-                action(("add-argument", id.0), "Add argument").on_click(cx.listener(
+                action(("add-argument", id.0), "Add argument")
+                    .when_some(tint, |add, tint| add.text_color(rgb(tint)))
+                    .on_click(cx.listener(
                     move |editor, _, window, cx| {
                         if editor.selected == Some(id) {
                             let result = editor.edit_node_arguments(id, ArgumentEdit::Add);
@@ -385,11 +565,9 @@ impl Editor {
         if let Some(ty)=node.syntax.as_ref().and_then(super::outline::local_alias::cast_type){
             let scope=self.session.document.as_ref().and_then(|d|d.functions.items.get(self.session.function)).map_or(&[][..],|f|f.module_path());
             content.group("Cast").row("Target type",self.rust_type_picker(("cast-target",id.0),ty,None,scope,super::picker::TypeScope::Body,cx,move|e,value,_,cx|{
-                if let Some(s)=e.session.graph.nodes.get_mut(&id).and_then(|n|n.syntax.as_mut()){
-                    let result=super::outline::local_alias::set_cast(s,value);
-                    if result.is_ok(){e.changed();}
-                    e.property_result(result,cx);
-                }
+                let result=e.session.set_cast(id,value);
+                if result.is_ok(){e.changed();}
+                e.property_result(result,cx);
             }));
         }
         if node.kind == Kind::Print {
@@ -403,10 +581,7 @@ impl Editor {
                     vec![(display.into(), false), (debug.into(), true)],
                     cx,
                     move |editor, next, _, cx| {
-                        if let Some(print) = editor.session.graph.nodes.get_mut(&id)
-                            && print.kind == Kind::Print && print.print_debug != next
-                        {
-                            print.print_debug = next;
+                        if editor.session.set_print_debug(id,next) {
                             editor.changed();
                             cx.notify();
                         }
@@ -430,7 +605,7 @@ impl Editor {
                         if next == mode {
                             return;
                         }
-                        let result = editor.session.graph.set_index_mode(id, next);
+                        let result = editor.session.set_index_mode(id, next);
                         if result.is_ok() {
                             editor.changed();
                         }
@@ -453,7 +628,7 @@ impl Editor {
                         if next == repeat {
                             return;
                         }
-                        let result = editor.session.graph.set_vec_repeat(id, next);
+                        let result = editor.session.set_vec_repeat(id, next);
                         if result.is_ok() {
                             editor.changed();
                         }
@@ -486,8 +661,7 @@ impl Editor {
                     format!("{name} : {rust_type}"),
                     self.argument_control(crate::graph::Pin { node: id, slot }, cx),
                 );
-                let status = if self.session
-                    .graph
+                let status = if self.session.graph()
                     .links
                     .iter()
                     .any(|link| link.to == crate::graph::Pin { node: id, slot })
@@ -505,7 +679,7 @@ impl Editor {
         if let Some(owner) = owner {
             if let Some(crate::graph::LocalBinding::Named {
                 name, rust_type, ..
-            }) = self.session.graph.nodes[&owner].local_binding.as_ref()
+            }) = self.session.graph().nodes[&owner].local_binding.as_ref()
             {
                 let group = content.group("Variable");
                 self.rename_property(group, "Variable name", name);
@@ -581,7 +755,7 @@ impl Editor {
                         if editor.selected != Some(id) {
                             return;
                         }
-                        let Some(target) = editor.session.graph.break_targets(id).and_then(|targets| targets.resolved) else {
+                        let Some(target) = editor.session.graph().break_targets(id).and_then(|targets| targets.resolved) else {
                             return;
                         };
                         editor.finish_literal(cx);
@@ -611,7 +785,7 @@ impl Editor {
             if let Some(problem) = &exit.diagnostic {
                 group.value("Status", problem.clone());
             }
-            if self.session.graph.links.iter().any(|link| link.from.node == id) {
+            if self.session.graph().links.iter().any(|link| link.from.node == id) {
                 group.value("Legacy link", "An older graph saved an execution link after Break. It is not an exit target.");
             }
         } else if let Some(label) = node.jump_label() {
@@ -668,12 +842,7 @@ impl Editor {
                     methods,
                     cx,
                     move |editor, next, _, cx| {
-                        if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                            node.kind = match node.kind {
-                                Kind::HttpRoute(_) => Kind::HttpRoute(next),
-                                _ => Kind::HttpAction(HttpAction::AddRoute(next)),
-                            };
-                        }
+                        editor.session.set_http_method(id,next);
                         editor.changed();
                         cx.notify();
                     },
@@ -693,9 +862,7 @@ impl Editor {
                     super::picker::InputMode::Handler,
                     cx,
                     move |e, value, _, cx| {
-                        if let Some(node) = e.session.graph.nodes.get_mut(&id) {
-                            node.http_handler = value.to_owned();
-                        }
+                        e.session.set_http_handler(id,value);
                         e.changed();
                         cx.notify();
                     },
@@ -724,12 +891,7 @@ impl Editor {
                     formats,
                     cx,
                     move |editor, next, _, cx| {
-                        if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                            node.kind = match node.kind {
-                                Kind::HttpResponse(_) => Kind::HttpResponse(next),
-                                _ => Kind::HttpAction(HttpAction::Respond(next)),
-                            };
-                        }
+                        editor.session.set_response_format(id,next);
                         editor.changed();
                         cx.notify();
                     },
@@ -740,9 +902,7 @@ impl Editor {
                     "Body is encoded JSON",
                     checkbox("raw-json", node.http_raw_json).on_click(cx.listener(
                         move |editor, _, _, cx| {
-                            if let Some(node) = editor.session.graph.nodes.get_mut(&id) {
-                                node.http_raw_json = !node.http_raw_json;
-                            }
+                            editor.session.toggle_raw_json(id);
                             editor.changed();
                             cx.notify();
                         },
@@ -774,12 +934,12 @@ impl Editor {
                     options,
                     cx,
                     move |editor, kind, _, cx| {
-                        if let Some(node) = editor.session.graph.nodes.get(&id) {
+                        if let Some(node) = editor.session.graph().nodes.get(&id) {
                             let mut fields = node.json_fields.clone();
                             if let Some(field) = fields.get_mut(index) {
                                 field.kind = kind;
                             }
-                            editor.session.graph.apply_json_fields(
+                            editor.session.apply_json_fields(
                                 id,
                                 JsonFieldEdit {
                                     fields,
@@ -798,17 +958,17 @@ impl Editor {
                     .child(div().min_w_0().flex_1().child(input))
                     .child(action(("remove-field", index), "×").on_click(cx.listener(
                         move |editor, _, _, cx| {
-                            if let Some(node) = editor.session.graph.nodes.get(&id) {
+                            if let Some(node) = editor.session.graph().nodes.get(&id) {
                                 let mut fields = node.json_fields.clone();
                                 fields.remove(index);
-                                editor.session.graph.apply_json_fields(
+                                editor.session.apply_json_fields(
                                     id,
                                     JsonFieldEdit {
                                         fields,
                                         removed: Some(index),
                                     },
                                 );
-                                if let Some(node) = editor.session.graph.nodes.get(&id) {
+                                if let Some(node) = editor.session.graph().nodes.get(&id) {
                                     let fields = node.json_fields.clone();
                                     editor.sync_json_field_inputs(&fields);
                                 }
@@ -824,7 +984,7 @@ impl Editor {
                 "Add field",
                 action("add-json-field", "+ Add field").on_click(cx.listener(
                     move |editor, _, _, cx| {
-                        if let Some(node) = editor.session.graph.nodes.get(&id) {
+                        if let Some(node) = editor.session.graph().nodes.get(&id) {
                             let mut fields = node.json_fields.clone();
                             let mut suffix = fields.len() + 1;
                             while fields
@@ -837,7 +997,7 @@ impl Editor {
                                 name: format!("field_{suffix}"),
                                 kind: JsonFieldType::Text,
                             });
-                            editor.session.graph.apply_json_fields(
+                            editor.session.apply_json_fields(
                                 id,
                                 JsonFieldEdit {
                                     fields,
@@ -869,7 +1029,7 @@ impl Editor {
                     options,
                     cx,
                     move |editor, op, _, cx| {
-                        match editor.session.graph.set_operator(id, op) {
+                        match editor.session.set_operator(id, op) {
                             Ok(()) => editor.changed(),
                             Err(error) => editor.set_status(error.to_string()),
                         }
@@ -914,7 +1074,7 @@ impl Editor {
             content.group("Function").row(
                 "Call mode",
                 action("switch-call-mode", label).on_click(cx.listener(move |editor, _, _, cx| {
-                    match editor.session.graph.switch_call_mode(id) {
+                    match editor.session.switch_call_mode(id) {
                         Ok(()) => {
                             editor.panel.fields.clear();
                             editor.changed();
@@ -934,12 +1094,12 @@ impl Editor {
         }
         if node.kind == Kind::Start {
             let group = content.group("User Event");
-            if let Some(settings) = self.session.graph.user_event.as_ref() {
+            if let Some(settings) = self.session.graph().user_event.as_ref() {
                 group.row(
                     "Definition",
                     action("remove-user-event", "Remove user event").on_click(cx.listener(
                         |editor, _, _, cx| {
-                            editor.session.graph.user_event = None;
+                            editor.session.set_event_enabled(false);
                             editor.panel.fields.clear();
                             editor.changed();
                             cx.notify();
@@ -950,9 +1110,7 @@ impl Editor {
                     "Re-entry",
                     action(("event-reentry", id.0), settings.reentry.label()).on_click(
                         cx.listener(|editor, _, _, cx| {
-                            if let Some(event) = editor.session.graph.user_event.as_mut() {
-                                event.reentry = event.reentry.next();
-                            }
+                            editor.session.cycle_reentry();
                             editor.changed();
                             cx.notify();
                         }),
@@ -982,7 +1140,7 @@ impl Editor {
                             });
                             match valid {
                                 Some(Ok(())) => {
-                                    editor.session.graph.user_event = Some(UserEvent::default());
+                                    editor.session.set_event_enabled(true);
                                     editor.changed();
                                 }
                                 Some(Err(error)) => editor.set_status(format!(
@@ -1017,8 +1175,7 @@ impl Editor {
         if node.kind == Kind::BreakStruct {
             let group = content.group("Field access");
             for (slot, field) in node.struct_fields.iter().enumerate() {
-                let wired = self.session
-                    .graph
+                let wired = self.session.graph()
                     .links
                     .iter()
                     .any(|l| l.from.node == id && l.from.slot == slot);
@@ -1054,7 +1211,7 @@ impl Editor {
                             if editor.selected != Some(id) {
                                 return;
                             }
-                            match editor.session.graph.resize_sequence(id, next) {
+                            match editor.session.resize_sequence(id, next) {
                                 Ok(()) => editor.record_change("Resize Sequence", Vec::new()),
                                 Err(error) => editor.set_status(error.to_string()),
                             }

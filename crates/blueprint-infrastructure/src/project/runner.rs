@@ -835,6 +835,7 @@ fn execute(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "Debug session state is borrowed separately across adapter callbacks")]
 fn execute_debug_cargo(
     mut command: Command,
     root: &Path,
@@ -1096,7 +1097,7 @@ fn execute_debug_cargo(
             runtime_graph_pause_requested = true;
         }
         let Some(message) = message else {
-            if let Some(command) = controls.try_recv().ok() {
+            if let Ok(command) = controls.try_recv() {
                 process_debug_command(
                     command,
                     &mut client,
@@ -1123,7 +1124,7 @@ fn execute_debug_cargo(
             continue;
         };
         if message.get("type").and_then(serde_json::Value::as_str) != Some("event") {
-            if let Some(command) = controls.try_recv().ok() {
+            if let Ok(command) = controls.try_recv() {
                 process_debug_command(
                     command,
                     &mut client,
@@ -1499,7 +1500,7 @@ fn execute_debug_cargo(
             }
             _ => {}
         }
-        if let Some(command) = controls.try_recv().ok() {
+        if let Ok(command) = controls.try_recv() {
             process_debug_command(
                 command,
                 &mut client,
@@ -1542,6 +1543,7 @@ impl DebugPauseState {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Debugger commands share the live adapter state and event channels")]
 fn process_debug_command(
     command: DebugCommand,
     client: &mut DapClient,
@@ -1725,11 +1727,6 @@ fn process_debug_command(
                         .variables_reference
                         .context("The selected watch value cannot be expanded")?;
                     let children = first_variable_page(client, reference)?;
-                    let variable = variable_at_mut(
-                        watch.children.as_mut().expect("watch children were loaded"),
-                        &path,
-                    )
-                    .context("The selected watch value is no longer available")?;
                     variable.children = Some(children);
                     variable.expanded = true;
                 }
@@ -2151,7 +2148,6 @@ fn runtime_trace_identity(variables: &[DebugVariable]) -> (Option<u64>, Option<u
 
 fn debug_local_u64(value: &str) -> Option<u64> {
     value
-        .trim()
         .split_whitespace()
         .last()?
         .trim_matches(|character: char| !character.is_ascii_digit())
@@ -2516,10 +2512,10 @@ fn terminate_debug_process(adapter_pid: u32, debuggee_pid: Option<u32>) -> Resul
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         hide_console(&mut command);
-        return Ok(command
+        Ok(command
             .status()
             .context("Could not stop the DAP debuggee")?
-            .success());
+            .success())
     }
 }
 
@@ -2552,11 +2548,7 @@ pub fn trace_node_for_frame(
         function.nodes.iter().min_by_key(|node| {
             if location < node.source_range.start {
                 node.source_range.start - location
-            } else if location >= node.source_range.end {
-                location - node.source_range.end
-            } else {
-                0
-            }
+            } else { location.saturating_sub(node.source_range.end) }
         })
     })?;
     Some((function.id.clone(), node.id))
@@ -2836,7 +2828,7 @@ fn hit_condition_matches(hit_count: u64, condition: &str) -> Result<bool> {
         "<" => hit_count < target,
         "%" => {
             anyhow::ensure!(target != 0, "hit count modulus cannot be zero");
-            hit_count % target == 0
+            hit_count.is_multiple_of(target)
         }
         _ => unreachable!(),
     })
@@ -2892,7 +2884,7 @@ fn interpolate_log_message(client: &mut DapClient, frame_id: i64, message: &str)
             cursor += end + 2;
             continue;
         }
-        let character = remaining.chars().next().expect("cursor is within message");
+        let Some(character) = remaining.chars().next() else { break };
         rendered.push(character);
         cursor += character.len_utf8();
     }
@@ -3074,7 +3066,7 @@ impl HoverOffset {
             Self::Binary(op, left, right) => {
                 let (a, b) = (
                     left.resolve(client.as_deref_mut(), locals, budget)?,
-                    right.resolve(client.as_deref_mut(), locals, budget)?,
+                    right.resolve(client, locals, budget)?,
                 );
                 match op {
                     '+' => a.checked_add(b),
@@ -4759,7 +4751,7 @@ fn prepare_trace_sources(
         let runtime_file = (source == root).then_some(runtime_file.as_path());
         let instrumented =
             super::tracing::instrument_code_with_paths_and_runtime_and_objects_and_trace_types(
-                &source_text,
+                source_text,
                 &scoped_map,
                 source == root,
                 &path_edits,
@@ -4894,6 +4886,7 @@ impl BuildDiagnostics {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "Keep process, output channels and cancellation handles separate")]
 fn monitored(
     command: &mut Command,
     path: &Path,
@@ -5271,7 +5264,7 @@ mod trace_tests {
             id: "fixture::demo".into(),
             name: "demo".into(),
             source_path: path,
-            source_range: source.find("fn demo").unwrap()..source.len(),
+            source_range: source.find("fn demo").context("Missing fixture source span")?..source.len(),
             nodes: vec![],
         };
         assert_eq!(
@@ -5539,7 +5532,7 @@ mod trace_tests {
         assert!(waiting.watches[0].last_executed_value.is_none());
 
         call_stacks.record(&TraceEvent {
-            build_id: trace_map.build_id.clone(),
+            build_id: trace_map.build_id,
             sequence: 2,
             function_id: discount_id,
             node_id: None,
@@ -5558,7 +5551,7 @@ mod trace_tests {
         let mut values = TraceWatchValues::new();
         for (task, call, value) in [(1, 2, "10"), (1, 3, "30"), (2, 2, "60")] {
             values.entry((task, call)).or_default().insert(
-                (watches[0].function_id.clone().unwrap(), "amount".into()),
+                (watches[0].function_id.clone().context("Missing watch function")?, "amount".into()),
                 value.into(),
             );
         }
@@ -6490,7 +6483,7 @@ mod trace_tests {
                 .context("DAP channel loss timed out before cleanup completed")?
             {
                 RunEvent::Finished(result) => {
-                    let error = result.expect_err("an adapter disconnect while paused is an error");
+                    let error = result.err().context("an adapter disconnect while paused is an error")?;
                     anyhow::ensure!(
                         format!("{error:#}").contains("DAP adapter disconnected"),
                         "unexpected disconnect result: {error:#}"
@@ -6536,28 +6529,28 @@ mod trace_tests {
         let code = "fn work(n: i32) {\n    std::hint::black_box(n);\n}\nfn main() {\n    work(1); work(2); work(3);\n}\n";
         fs::write(&source, code)?;
         let mut map = TraceMap::new();
-        let main = code.find("fn main").unwrap();
+        let main = code.find("fn main").context("Missing fixture source span")?;
         let id = |name: &str| format!("{} ({target})::{name}", manifest.display());
-        let node = |index, text: &str| {
-            let start = code.find(text).unwrap();
-            TraceNode {
+        let node = |index, text: &str| -> Result<TraceNode> {
+            let start = code.find(text).context("Missing fixture source span")?;
+            Ok(TraceNode {
                 id: NodeId(index),
                 source_range: start..start + text.len(),
-            }
+            })
         };
         map.add_function(TraceFunction {
             id: id("work"),
             name: "work".into(),
             source_path: source.canonicalize()?,
             source_range: 0..main,
-            nodes: vec![node(4, "std::hint::black_box(n)")],
+            nodes: vec![node(4, "std::hint::black_box(n)")?],
         })?;
         map.add_function(TraceFunction {
             id: id("main"),
             name: "main".into(),
             source_path: source.canonicalize()?,
             source_range: main..code.len(),
-            nodes: vec![node(1, "work(1)"), node(2, "work(2)"), node(3, "work(3)")],
+            nodes: vec![node(1, "work(1)")?, node(2, "work(2)")?, node(3, "work(3)")?],
         })?;
         let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         command.current_dir(workspace.path()).args([
@@ -6647,7 +6640,7 @@ mod trace_tests {
         let workspace = tempfile::tempdir()?;
         let source = workspace.path().join("src/main.rs");
         let marker = workspace.path().join("ready");
-        fs::create_dir_all(source.parent().unwrap())?;
+        fs::create_dir_all(source.parent().context("Missing fixture directory")?)?;
         let target = format!("bppause{}", std::process::id());
         let manifest = workspace.path().join("Cargo.toml");
         fs::write(
@@ -6674,20 +6667,20 @@ fn main() {{ outer(); }}
             id: format!("{} ({target})::work", manifest.display()),
             name: "work".into(),
             source_path: source.canonicalize()?,
-            source_range: 0..code.find("fn outer").unwrap(),
+            source_range: 0..code.find("fn outer").context("Missing fixture source span")?,
             nodes: vec![TraceNode {
                 id: NodeId(91),
-                source_range: code.find("std::thread::sleep").unwrap()
-                    ..code.find("));").unwrap() + 2,
+                source_range: code.find("std::thread::sleep").context("Missing fixture source span")?
+                    ..code.find("));").context("Missing fixture source span")? + 2,
             }],
         })?;
-        let call = code.find("work();").unwrap();
-        let literal = code.find("1; work").unwrap();
+        let call = code.find("work();").context("Missing fixture source span")?;
+        let literal = code.find("1; work").context("Missing fixture source span")?;
         map.add_function(TraceFunction {
             id: format!("{} ({target})::outer", manifest.display()),
             name: "outer".into(),
             source_path: source.canonicalize()?,
-            source_range: code.find("fn outer").unwrap()..code.find("fn main").unwrap(),
+            source_range: code.find("fn outer").context("Missing fixture source span")?..code.find("fn main").context("Missing fixture source span")?,
             nodes: vec![
                 TraceNode {
                     id: NodeId(92),
@@ -6858,7 +6851,7 @@ fn main() {
             ),
             name: "update".into(),
             source_path: source.canonicalize()?,
-            source_range: code.find("impl Worker").unwrap()..code.find("fn main").unwrap(),
+            source_range: code.find("impl Worker").context("Missing fixture source span")?..code.find("fn main").context("Missing fixture source span")?,
             nodes: vec![],
         })?;
         let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
@@ -6975,13 +6968,13 @@ fn main() { println!("{}", recurse(79)); }
         ]);
         let mut map = TraceMap::new();
         let function_id = format!("{} ({target})::recurse", manifest.display());
-        let start = code.find("std::hint").unwrap();
-        let after = code.find("child + 1").unwrap();
+        let start = code.find("std::hint").context("Missing fixture source span")?;
+        let after = code.find("child + 1").context("Missing fixture source span")?;
         map.add_function(TraceFunction {
             id: function_id.clone(),
             name: "recurse".into(),
             source_path: source.canonicalize()?,
-            source_range: 0..code.find("\nfn main").unwrap(),
+            source_range: 0..code.find("\nfn main").context("Missing fixture source span")?,
             nodes: vec![
                 TraceNode {
                     id: NodeId(1),
@@ -7357,7 +7350,7 @@ fn main() { println!("{}", recurse(79)); }
                 .and_then(|watch| watch.children.as_ref()?.first())
                 .context("lost sibling")?;
             assert!(tuple.expanded);
-            assert_eq!(tuple.children.as_ref().unwrap()[0].value, "42");
+            assert_eq!(tuple.children.as_ref().context("Missing tuple children")?[0].value, "42");
         }
         for (expression, expected) in [
             ("((position) * 3) + 24", Some("150")),
@@ -8151,13 +8144,13 @@ fn main() {
 "#;
         let mut map = TraceMap::new();
         let line = "let actual: i32 = self.values[y * self.dimensions.x + x];";
-        let start = code.find(line).unwrap();
+        let start = code.find(line).context("Missing fixture source span")?;
         let id = "fixture::Matrix::inspect";
         map.add_function(TraceFunction {
             id: id.into(),
             name: "inspect".into(),
             source_path: PathBuf::from("fixture/src/main.rs"),
-            source_range: code.find("fn inspect").unwrap()..code.find("    }").unwrap() + 5,
+            source_range: code.find("fn inspect").context("Missing fixture source span")?..code.find("    }").context("Missing fixture source span")? + 5,
             nodes: vec![TraceNode {
                 id: NodeId(51),
                 source_range: start..start + line.len(),
@@ -8316,7 +8309,7 @@ fn main() {
             id: "fixture::main".into(),
             name: "main".into(),
             source_path: PathBuf::from("fixture/src/main.rs"),
-            source_range: code.find("fn main").unwrap()..code.len(),
+            source_range: code.find("fn main").context("Missing fixture source span")?..code.len(),
             nodes,
         })?;
         let job = run_traced(code.into(), Default::default(), map, ())?;
@@ -9426,7 +9419,7 @@ fn main() {
         for text in ["mod helper;", "fn main()", "helper::value()", "println!"] {
             assert_eq!(
                 line_of(&staged_root, text)?,
-                line_of(&root_source, text)?,
+                line_of(root_source, text)?,
                 "debug line shifted for {text:?}"
             );
         }

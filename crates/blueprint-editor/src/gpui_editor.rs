@@ -12,6 +12,10 @@ mod clipboard;
 mod cursor;
 mod details;
 mod dock;
+mod graphite;
+#[cfg(all(test, windows))]
+mod graphite_tests;
+mod workbench;
 use blueprint_application::document;
 mod event_graph;
 mod extensions;
@@ -81,6 +85,7 @@ actions!(
         ClearProjectBreakpoints,
         Check,
         NextDiagnostic,
+        ToggleDrawer,
         CollapseSelection,
         ExpandSelection,
         RemoveNode,
@@ -254,13 +259,13 @@ impl Default for Settings {
             dock: Default::default(),
             detached: BTreeMap::new(),
             recent: vec![],
-            left_width: 248.,
-            right_width: 280.,
+            left_width: graphite::LEFT_DEFAULT,
+            right_width: graphite::RIGHT_DEFAULT,
             bottom_height: 184.,
-            explorer_height: 220.,
+            explorer_height: graphite::EXPLORER_DEFAULT,
             left: true,
             right: true,
-            bottom: true,
+            bottom: false,
             context_sensitive: true,
             favorite_actions: Default::default(),
             recent_actions: Vec::new(),
@@ -522,6 +527,7 @@ pub fn launch(services: blueprint_application::ports::Services) {
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rust Blueprint".into()),
+                    appears_transparent: cfg!(windows),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Maximized(bounds)),
@@ -564,6 +570,16 @@ impl Editor {
     fn with_services(window: &mut Window, cx: &mut Context<Self>, services: blueprint_application::ports::Services) -> Self {
         let graph = Graph::demo();
         let focus = cx.focus_handle();
+        cx.observe_window_activation(window, |e, w, cx| {
+            if !w.is_window_active() && e.finish_overview(false) {
+                cx.notify();
+            }
+        }).detach();
+        cx.on_blur(&focus, window, |e, _, cx| {
+            if e.finish_overview(false) {
+                cx.notify();
+            }
+        }).detach();
         window.focus(&focus, cx);
         let SettingsFile { ui: settings, execution } = SettingsFile::load(services);
         let mut editor = Self {
@@ -688,7 +704,7 @@ impl Editor {
         self.find.close();
         self.source_view = None;
         self.maintain_folds();
-        let graph_changed = self.session.graph != self.session.previous;
+        let graph_changed = self.session.has_pending_edit();
         if graph_changed {
             self.clear_route_point();
         }
@@ -696,13 +712,13 @@ impl Editor {
             Ok(true) => self.clear_diagnostic_views(),
             Ok(false) => {}
             Err(error) => {
-                self.selected = self.selected.filter(|id| self.session.graph.nodes.contains_key(id));
-                self.canvas_state.selection.retain(|id| self.session.graph.nodes.contains_key(id));
+                self.selected = self.selected.filter(|id| self.session.graph().nodes.contains_key(id));
+                self.canvas_state.selection.retain(|id| self.session.graph().nodes.contains_key(id));
                 self.set_status(error.to_string());
                 return;
             }
         }
-        self.session.checks.local_error = self.session.graph.validate().err().map(|e| e.to_string());
+        self.session.checks.local_error = self.session.graph().validate().err().map(|e| e.to_string());
         self.refresh_node_issues();
         if graph_changed && self.sidebar.event_graph {
             self.refresh_event_graph();
@@ -728,10 +744,10 @@ impl Editor {
             self.clear_route_point();
         }
         self.validate_scope();
-        self.selected = self.selected.filter(|id| self.session.graph.nodes.contains_key(id));
+        self.selected = self.selected.filter(|id| self.session.graph().nodes.contains_key(id));
         self.canvas_state
             .selection
-            .retain(|id| self.session.graph.nodes.contains_key(id));
+            .retain(|id| self.session.graph().nodes.contains_key(id));
         self.canvas_state.context = None;
         self.panel = Default::default();
         if let Some(change) = &transaction.explorer {
@@ -755,16 +771,16 @@ impl Editor {
         if source_changed {
             self.clear_diagnostic_views();
         }
-        self.session.checks.local_error = self.session.graph.validate().err().map(|e| e.to_string());
+        self.session.checks.local_error = self.session.graph().validate().err().map(|e| e.to_string());
         self.refresh_node_issues();
         if self.sidebar.event_graph {
             self.refresh_event_graph();
         }
         let label = transaction.label;
         let remaining = if redo {
-            self.session.edit_history.can_undo()
+            self.session.history().can_undo()
         } else {
-            self.session.edit_history.can_redo()
+            self.session.history().can_redo()
         };
         self.set_status(format!(
             "{} {label}{}",
@@ -772,8 +788,9 @@ impl Editor {
             if remaining { "" } else { " (history empty)" }
         ));
     }
+    #[cfg(test)]
     fn set_graph(&mut self, graph: Graph) {
-        self.session.set_graph(graph);
+        self.session.install_fixture_graph(graph);
         self.reset_graph_view();
     }
 
@@ -793,7 +810,7 @@ impl Editor {
     fn fit(&mut self) {
         (self.pan, self.zoom) = self
             .folded_fit()
-            .unwrap_or_else(|| layout::fit(&self.session.graph, self.bounds));
+            .unwrap_or_else(|| layout::fit(self.session.graph(), self.bounds));
     }
     fn frame_selection(&mut self) {
         if let Some(id) = self.selected
@@ -802,7 +819,7 @@ impl Editor {
             self.reveal_fold_member(id);
         }
         if let Some(i) = self.selected_frame() {
-            let f = &self.session.graph.frames[i];
+            let f = &self.session.graph().frames[i];
             if let Some(camera) =
                 layout::fit_boxes(std::iter::once((f.position, f.size)), self.bounds)
             {
@@ -813,7 +830,7 @@ impl Editor {
         let mut selection = self.canvas_state.selection.clone();
         selection.extend(self.selected);
         if let Some(camera) = layout::fit_nodes(
-            selection.iter().filter_map(|id| self.session.graph.nodes.get(id)),
+            selection.iter().filter_map(|id| self.session.graph().nodes.get(id)),
             self.bounds,
         ) {
             (self.pan, self.zoom) = camera;

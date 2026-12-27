@@ -1,39 +1,9 @@
+use crate::gpui_editor::graphite as theme;
 use super::*;
+#[cfg(test)]
 use crate::graph::Graph;
 
-/// A canvas-only selection, never persisted. The coordinate guards against a
-/// shifted index accidentally deleting a different point after a graph edit.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RoutePoint {
-    wire: Link,
-    index: usize,
-    position: [f32; 2],
-}
-
-impl RoutePoint {
-    fn at(graph: &Graph, wire: Link, index: usize) -> Option<Self> {
-        Some(Self { wire, index, position: *graph.route_points(wire).get(index)? })
-    }
-
-    fn remove(self, graph: &mut Graph) -> bool {
-        if !graph.links.contains(&self.wire) {
-            return false;
-        }
-        let Some(route) = graph.routes.iter().position(|route| route.link == self.wire) else {
-            return false;
-        };
-        let points = &mut graph.routes[route].points;
-        if points.get(self.index) != Some(&self.position) {
-            return false;
-        }
-        points.remove(self.index);
-        if points.is_empty() {
-            graph.routes.remove(route);
-        }
-        true
-    }
-}
-
+pub(super) use blueprint_application::layout::RoutePoint;
 pub(super) struct PointDrag {
     point: RoutePoint,
     grabbed_at: [f32; 2],
@@ -82,13 +52,13 @@ impl Editor {
         // Pick the drawn wire under the raw pointer, not the snapped point,
         // which can be outside that wire's screen-space hit radius.
         let p = snap_waypoint(p);
-        let mut points = self.session.graph.route_points(wire).to_vec();
+        let mut points = self.session.graph().route_points(wire).to_vec();
         if let Some(index) = points.iter().position(|point| *point == p) {
             self.select_route_point(RoutePoint { wire, index, position: p });
             return true;
         }
         points.insert(segment, p);
-        if let Err(err) = self.session.graph.set_route(wire, points) {
+        if let Err(err) = self.session.set_route(wire, points) {
             self.canvas_state.error = Some(err.to_string());
             return false;
         }
@@ -98,8 +68,9 @@ impl Editor {
     }
 
     pub(super) fn press_point(&mut self, wire: Link, index: usize, remove: bool, grabbed_at: [f32; 2]) {
+        self.canvas_state.hovered_wire = None;
         self.cancel_canvas_gesture();
-        let Some(point) = RoutePoint::at(&self.session.graph, wire, index) else {
+        let Some(point) = RoutePoint::at(self.session.graph(), wire, index) else {
             return;
         };
         self.select_route_point(point);
@@ -112,9 +83,9 @@ impl Editor {
 
     fn remove_route_point(&mut self, point: RoutePoint) {
         self.clear_route_point();
-        let graph = &mut self.session.graph;
+        let graph = self.session.graph();
         if folds::View::new(graph, self.canvas_state.scope).direct(point.wire)
-            && point.remove(graph)
+            && self.session.remove_route_point(point)
         {
             self.record_change("Remove reroute point", Vec::new());
         }
@@ -129,12 +100,6 @@ impl Editor {
         true
     }
 
-    fn route_points_mut(&mut self, wire: Link) -> Option<&mut Vec<[f32; 2]>> {
-        self.session.graph.routes.iter_mut()
-            .find(|route| route.link == wire)
-            .map(|route| &mut route.points)
-    }
-
     pub(super) fn move_point(&mut self, p: [f32; 2]) {
         let Some(drag) = self.canvas_state.point_drag.as_mut() else {
             return;
@@ -143,12 +108,7 @@ impl Editor {
             return;
         };
         let RoutePoint { wire, index, .. } = drag.point;
-        if let Some(points) = self.route_points_mut(wire)
-            && !points.iter().enumerate().any(|(i, point)| i != index && *point == p)
-            && let Some(point) = points.get_mut(index)
-        {
-            *point = p;
-        }
+        self.session.move_route_point(wire,index,p,false);
     }
 
     pub(super) fn finish_point(&mut self, cancel: bool) {
@@ -158,12 +118,10 @@ impl Editor {
         let point = drag.point;
         if cancel {
             // Escape must restore exact legacy metadata, even if off-grid.
-            if let Some(pos) = self.route_points_mut(point.wire).and_then(|points| points.get_mut(point.index)) {
-                *pos = point.position;
-            }
+            self.session.move_route_point(point.wire,point.index,point.position,true);
             return;
         }
-        if let Some(current) = RoutePoint::at(&self.session.graph, point.wire, point.index)
+        if let Some(current) = RoutePoint::at(self.session.graph(), point.wire, point.index)
             && current != point
         {
             self.record_change("Move wire bend", Vec::new());
@@ -173,7 +131,7 @@ impl Editor {
 
     pub(super) fn open_point_menu(&mut self, point: RoutePoint, mouse: Point<Pixels>) {
         self.cancel_canvas_gesture();
-        if RoutePoint::at(&self.session.graph, point.wire, point.index) != Some(point) {
+        if RoutePoint::at(self.session.graph(), point.wire, point.index) != Some(point) {
             return;
         }
         self.select_route_point(point);
@@ -196,8 +154,8 @@ impl Editor {
             .top(px(f32::from(menu.at.y).clamp(0., (self.bounds[1] - 36.).max(0.))))
             .w(px(width))
             .p_1()
-            .bg(rgb(0x262c34))
-            .rounded_md()
+            .bg(rgb(theme::CARD))
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .shadow_md()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -222,11 +180,12 @@ impl Editor {
     pub(super) fn route_handles<T: ParentElement>(
         &self,
         mut surface: T,
+        focus: WireFocus,
         cx: &mut Context<Self>,
     ) -> T {
         let mut key = 0usize;
-        let view = folds::View::new(&self.session.graph, self.canvas_state.scope);
-        for route in &self.session.graph.routes {
+        let view = folds::View::new(self.session.graph(), self.canvas_state.scope);
+        for route in &self.session.graph().routes {
             if !view.direct(route.link) {
                 continue;
             }
@@ -243,7 +202,7 @@ impl Editor {
                         .top(px(position[1] * self.zoom + self.pan[1] - 6.))
                         .w(px(12.))
                         .h(px(12.))
-                        .rounded_full()
+                        .rounded_full().opacity(focus.opacity(focus.link(Some(wire))))
                         .bg(rgb(if selected { style::SELECTED } else { 0xc6dbe5 }))
                         .border_1()
                         .border_color(rgb(if selected { 0xffffff } else { 0x171717 }))
@@ -343,22 +302,22 @@ mod tests {
         let (graph, wire, other, [a, _, c]) = fixture()?;
         let mut session = EditorSession::new(graph.clone(), Plugins::default(), Analyzer::default());
         let documents = blueprint_infrastructure::services().documents;
-        let point = RoutePoint::at(&session.graph, wire, 1).context("middle point")?;
-        assert!(point.remove(&mut session.graph));
+        let point = RoutePoint::at(session.graph(), wire, 1).context("middle point")?;
+        assert!(session.remove_route_point(point));
         assert!(!session.checkpoint("Remove reroute point", Vec::new())?, "a waypoint edit is layout only");
-        assert_eq!(session.edit_history.undo_len(), 1);
-        assert_eq!(session.graph.route_points(wire), [a, c]);
+        assert_eq!(session.history().undo_len(), 1);
+        assert_eq!(session.graph().route_points(wire), [a, c]);
         assert!(session.navigate_history(documents, false)?.is_some());
-        assert_eq!(session.graph, graph);
+        assert_eq!(session.graph(), &graph);
         assert!(session.navigate_history(documents, true)?.is_some());
-        assert_eq!(session.graph.route_points(wire), [a, c]);
-        assert_eq!(session.graph.route_points(other), graph.route_points(other));
-        assert_eq!(session.graph.links, graph.links);
+        assert_eq!(session.graph().route_points(wire), [a, c]);
+        assert_eq!(session.graph().route_points(other), graph.route_points(other));
+        assert_eq!(session.graph().links, graph.links);
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("reroute.blueprint");
-        crate::project::save(&session.graph, &path)?;
+        crate::project::save(session.graph(), &path)?;
         let reopened = crate::project::open_using(documents, &path, &session.plugins)?;
-        assert_eq!(reopened, session.graph);
+        assert_eq!(&reopened, session.graph());
         Ok(())
     }
 
@@ -444,10 +403,10 @@ mod tests {
                 anyhow::ensure!(extent[0] > 450. && extent[1] > 250., "hidden GPUI viewport {viewport:?} produced canvas {extent:?}");
                 let position = |cx: &mut gpui::App, [x, y]: [f32; 2]| -> Result<_> {
                     window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
-                    Ok(handle.update(cx, |editor, _, _| {
+                    handle.update(cx, |editor, _, _| {
                         editor.canvas_state.origin.get()
                             + point(px(x * editor.zoom + editor.pan[0]), px(y * editor.zoom + editor.pan[1]))
-                    })?)
+                    })
                 };
                 let at = position(cx, b)?;
                 click(cx, at, MouseButton::Left)?;
@@ -459,7 +418,7 @@ mod tests {
                     );
                     anyhow::ensure!(editor.canvas_state.point_drag.is_none(), "mouse-up did not end the drag");
                     anyhow::ensure!(editor.selected.is_none(), "a point and a node must not both be selected");
-                    anyhow::ensure!(editor.session.graph == graph, "selecting a waypoint mutated the graph");
+                    anyhow::ensure!(editor.session.graph() == &graph, "selecting a waypoint mutated the graph");
                     Ok::<(), anyhow::Error>(())
                 })??;
 
@@ -467,32 +426,32 @@ mod tests {
                 key(cx, "delete")?;
                 handle.update(cx, |editor, _, _| {
                     assert!(editor.find.visible(), "the search input should own Delete");
-                    assert_eq!(editor.session.graph, graph);
+                    assert_eq!(editor.session.graph(), &graph);
                 })?;
                 key(cx, "escape")?;
                 let at = position(cx, b)?;
                 click(cx, at, MouseButton::Left)?;
                 key(cx, "delete")?;
                 handle.update(cx, |editor, _, _| {
-                    assert_eq!(editor.session.graph.route_points(wire), [a, c]);
-                    assert_eq!(editor.session.graph.nodes, graph.nodes);
-                    assert_eq!(editor.session.graph.links, graph.links);
-                    assert_eq!(editor.session.edit_history.undo_len(), 1);
+                    assert_eq!(editor.session.graph().route_points(wire), [a, c]);
+                    assert_eq!(editor.session.graph().nodes, graph.nodes);
+                    assert_eq!(editor.session.graph().links, graph.links);
+                    assert_eq!(editor.session.history().undo_len(), 1);
                 })?;
                 key(cx, "ctrl-z")?;
-                handle.update(cx, |editor, _, _| assert_eq!(editor.session.graph, graph))?;
+                handle.update(cx, |editor, _, _| assert_eq!(editor.session.graph(), &graph))?;
                 key(cx, "ctrl-y")?;
                 let at = position(cx, a)?;
                 click(cx, at, MouseButton::Right)?;
                 window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
                 let menu_button = handle.update(cx, |editor, _, _| -> Result<_> {
                     let menu = editor.canvas_state.point_menu.as_ref().context("point context menu")?;
-                    assert_eq!(Some(menu.point), RoutePoint::at(&editor.session.graph, wire, 0));
+                    assert_eq!(Some(menu.point), RoutePoint::at(editor.session.graph(), wire, 0));
                     Ok(editor.canvas_state.origin.get() + menu.at + point(px(25.), px(12.)))
                 })??;
                 click(cx, menu_button, MouseButton::Left)?;
                 handle.update(cx, |editor, _, cx| {
-                    assert_eq!(editor.session.graph.route_points(wire), [c]);
+                    assert_eq!(editor.session.graph().route_points(wire), [c]);
                     editor.zoom = 0.65;
                     cx.notify();
                 })?;
@@ -558,34 +517,34 @@ mod tests {
                     send_drag(cx, old_point, [old_point[0] + 1. / zoom, old_point[1]], false)?;
                     send_drag(cx, old_point, [-157., -53.], true)?;
                     handle.update(cx, |editor, _, _| {
-                        assert_eq!(editor.session.graph, graph);
-                        assert!(!editor.session.edit_history.can_undo());
+                        assert_eq!(editor.session.graph(), &graph);
+                        assert!(!editor.session.history().can_undo());
                     })?;
                     let at = position(cx, raw)?;
                     click_count(cx, at, MouseButton::Left, 2)?;
                     handle.update(cx, |editor, _, _| {
-                        assert_eq!(editor.session.graph.route_points(wire), [old_point, aligned]);
-                        assert_eq!(editor.session.graph.links, graph.links);
-                        assert_eq!(editor.session.edit_history.undo_len(), 1);
+                        assert_eq!(editor.session.graph().route_points(wire), [old_point, aligned]);
+                        assert_eq!(editor.session.graph().links, graph.links);
+                        assert_eq!(editor.session.history().undo_len(), 1);
                         // Some off-handle clicks share a snapped cell. This
                         // must never insert duplicate metadata on this wire.
                         assert!(editor.add_point(raw));
-                        assert_eq!(editor.session.graph.route_points(wire), [old_point, aligned]);
-                        assert_eq!(editor.session.edit_history.undo_len(), 1);
+                        assert_eq!(editor.session.graph().route_points(wire), [old_point, aligned]);
+                        assert_eq!(editor.session.history().undo_len(), 1);
                     })?;
 
                     let raw_destination = [-179., -104.75];
                     let destination = snap_waypoint(raw_destination);
                     send_drag(cx, aligned, raw_destination, false)?;
                     handle.update(cx, |editor, _, _| {
-                        assert_eq!(editor.session.graph.route_points(wire), [old_point, destination]);
-                        assert_eq!(editor.session.graph.nodes, graph.nodes);
-                        assert_eq!(editor.session.graph.links, graph.links);
-                        assert_eq!(editor.session.edit_history.undo_len(), 2);
+                        assert_eq!(editor.session.graph().route_points(wire), [old_point, destination]);
+                        assert_eq!(editor.session.graph().nodes, graph.nodes);
+                        assert_eq!(editor.session.graph().links, graph.links);
+                        assert_eq!(editor.session.history().undo_len(), 2);
                     })?;
                     key(cx, "ctrl-z")?;
                     handle.update(cx, |editor, _, _| {
-                        assert_eq!(editor.session.graph.route_points(wire), [old_point, aligned]);
+                        assert_eq!(editor.session.graph().route_points(wire), [old_point, aligned]);
                     })?;
                     key(cx, "ctrl-y")?;
                     key(cx, "ctrl-s")?;

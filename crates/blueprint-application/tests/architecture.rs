@@ -162,3 +162,36 @@ fn application_runtime_has_no_direct_file_or_process_operations() -> Result<()> 
     assert!(found.is_empty(), "Runtime operations must use adapter ports:\n{}", found.join("\n"));
     Ok(())
 }
+
+#[test]
+fn session_keeps_the_graph_and_undo_state_private() -> Result<()> {
+    let source = syn::parse_file(include_str!("../src/session.rs"))?;
+    let session = source.items.iter().find_map(|item| match item {
+        Item::Struct(item) if item.ident == "EditorSession" => Some(item),
+        _ => None,
+    }).context("EditorSession")?;
+    for field in &session.fields {
+        if let Some(name) = &field.ident
+            && matches!(name.to_string().as_str(), "graph" | "previous" | "baseline" | "edit_history" | "graph_histories")
+        {
+            assert!(!matches!(field.vis, syn::Visibility::Public(_)), "Direct access to {name} bypasses session commands");
+        }
+    }
+    for item in &source.items {
+        let Item::Impl(block) = item else { continue };
+        for method in &block.items {
+            let ImplItem::Fn(method) = method else { continue };
+            if test_gate(&method.attrs) || !matches!(method.vis, syn::Visibility::Public(_)) {
+                continue;
+            }
+            if let syn::ReturnType::Type(_, ty) = &method.sig.output
+                && let syn::Type::Reference(reference) = ty.as_ref()
+                && reference.mutability.is_some()
+                && let syn::Type::Path(path) = reference.elem.as_ref()
+            {
+                assert!(!path.path.segments.last().is_some_and(|part| part.ident == "Graph"), "Mutable graph escape via {}", method.sig.ident);
+            }
+        }
+    }
+    Ok(())
+}

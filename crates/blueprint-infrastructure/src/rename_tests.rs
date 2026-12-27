@@ -155,11 +155,11 @@ fn http_renames_preserve_domain_nodes_layout_and_camera() -> Result<()> {
         .join("src/main.rs")
         .canonicalize()?;
     let health = main.with_file_name("health.rs");
-    let mut main_doc = Document::open(&main)?;
+    let mut main_doc = Document::open_with(&crate::storage::Disk, &main)?;
     assert_eq!(main_doc.select_camera(0), None);
     let main_graph = main_doc.select_graph(0)?;
     let camera = ([31.0, 42.0], 0.6, Some(NodeId(1)));
-    main_doc.save_view(0, &main_graph, camera)?;
+    main_doc.save_view_with(&crate::storage::Disk, 0, &main_graph, camera)?;
     let transaction = rename(
         &crate::storage::Disk,
         &project,
@@ -173,12 +173,12 @@ fn http_renames_preserve_domain_nodes_layout_and_camera() -> Result<()> {
     history.record(transaction);
     history.apply(&crate::storage::Disk, false)?;
     assert_eq!(
-        Document::open(&health)?.select_graph(0)?,
+        Document::open_with(&crate::storage::Disk, &health)?.select_graph(0)?,
         Graph::http_health()?
     );
     history.apply(&crate::storage::Disk, true)?;
     assert_eq!(
-        Document::open(&renamed)?.select_graph(0)?,
+        Document::open_with(&crate::storage::Disk, &renamed)?.select_graph(0)?,
         Graph::http_health()?
     );
     let handler_before = fs::read_to_string(&renamed)?;
@@ -193,14 +193,14 @@ fn http_renames_preserve_domain_nodes_layout_and_camera() -> Result<()> {
         (renamed.clone(), Arc::from(handler_before.as_str())),
         (main.clone(), Arc::from(main_before.as_str())),
     ]))?;
-    let offset = Document::open(&renamed)?.functions.items[0].name_offset;
+    let offset = Document::open_with(&crate::storage::Disk, &renamed)?.functions.items[0].name_offset;
     rename_symbol(
         &crate::storage::Disk,
         &session.view,
         (&renamed, &handler_before, offset),
         "status",
     )?;
-    let reopened = Document::open(&main)?;
+    let reopened = Document::open_with(&crate::storage::Disk, &main)?;
     let mut expected = main_graph;
     for node in expected.nodes.values_mut() {
         if matches!(node.kind, Kind::HttpAction(HttpAction::AddRoute(_))) {
@@ -210,7 +210,7 @@ fn http_renames_preserve_domain_nodes_layout_and_camera() -> Result<()> {
     assert_eq!(reopened.select_graph(0)?, expected);
     assert_eq!(reopened.select_camera(0), Some(camera));
     assert_eq!(
-        Document::open(&renamed)?.select_graph(0)?,
+        Document::open_with(&crate::storage::Disk, &renamed)?.select_graph(0)?,
         Graph::http_health()?
     );
     Ok(())

@@ -928,13 +928,12 @@ pub fn update_node(
         if let Some(ty) = &mut syntax.rust_type {
             *ty = substitute_type(ty, types)?;
         }
-        if let Some((kind, name)) = syntax.title.split_once(" · ") {
-            if matches!(kind, "Get" | "Set")
+        if let Some((kind, name)) = syntax.title.split_once(" · ")
+            && matches!(kind, "Get" | "Set")
                 && let Some(replacement) = locals.get(name)
             {
                 syntax.title = format!("{kind} · {replacement}");
             }
-        }
     }
     update_syntax_fragments(node, id, types, locals)?;
     Ok(())

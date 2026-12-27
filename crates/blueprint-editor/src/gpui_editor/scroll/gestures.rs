@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::State;
 use gpui::{
     Axis, Bounds, Context, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -113,38 +114,35 @@ pub(super) fn listen(
     hit: Hitbox,
     w: &mut Window,
 ) {
-    match mode.get() {
-        Gesture::Auto {
+    if let Gesture::Auto {
             origin,
             last,
             moved,
-        } => {
-            let now = Instant::now();
-            let elapsed = (now - last).as_secs_f32().min(0.05);
-            let delta = w.mouse_position() - origin;
-            let step = point(speed(delta.x) * elapsed, speed(delta.y) * elapsed);
-            mode.set(Gesture::Auto {
-                origin,
-                last: now,
-                moved,
-            });
-            if move_to(handle, axis, handle.offset() - step) {
-                w.request_animation_frame();
-            }
-            let mut marker = fill(
-                Bounds::centered_at(origin, size(px(17.), px(17.))),
-                rgb(0x53677b),
-            );
-            marker.corner_radii = px(9.).into();
-            w.paint_quad(marker);
-            for (width, height) in [(9., 2.), (2., 9.)] {
-                w.paint_quad(fill(
-                    Bounds::centered_at(origin, size(px(width), px(height))),
-                    rgb(0xf0f2f5),
-                ));
-            }
+        } = mode.get() {
+        let now = Instant::now();
+        let elapsed = (now - last).as_secs_f32().min(0.05);
+        let delta = w.mouse_position() - origin;
+        let step = point(speed(delta.x) * elapsed, speed(delta.y) * elapsed);
+        mode.set(Gesture::Auto {
+            origin,
+            last: now,
+            moved,
+        });
+        if move_to(handle, axis, handle.offset() - step) {
+            w.request_animation_frame();
         }
-        _ => {}
+        let mut marker = fill(
+            Bounds::centered_at(origin, size(px(17.), px(17.))),
+            rgb(theme::EDGE),
+        );
+        marker.corner_radii = px(9.).into();
+        w.paint_quad(marker);
+        for (width, height) in [(9., 2.), (2., 9.)] {
+            w.paint_quad(fill(
+                Bounds::centered_at(origin, size(px(width), px(height))),
+                rgb(theme::TEXT),
+            ));
+        }
     }
     let press = mode.clone();
     let scroll = handle.clone();

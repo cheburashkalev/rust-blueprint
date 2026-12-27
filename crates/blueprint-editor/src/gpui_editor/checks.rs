@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::Editor;
 #[cfg(test)]
 use blueprint_application::checks::Checks;
@@ -20,12 +21,12 @@ impl PhaseStyle for Phase {
     }
     fn color(self) -> u32 {
         match self {
-            Self::Idle => 0xa2adb8,
-            Self::Modified => 0xffce83,
-            Self::Checking => 0x87cfff,
-            Self::Passed => 0x8ddbaf,
-            Self::Failed => 0xff9595,
-            Self::Stale => 0xf5b378,
+            Self::Idle => theme::QUIET,
+            Self::Modified => theme::WARNING,
+            Self::Checking => theme::ACCENT,
+            Self::Passed => theme::RUN,
+            Self::Failed => theme::ERROR,
+            Self::Stale => theme::WARNING,
         }
     }
 }
@@ -135,7 +136,7 @@ mod tests {
                         }
                         Ok(())
                     };
-                    e.install_document(Document::open(&main)?, Some(0))?;
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &main)?, Some(0))?;
                     assert!(e.check_labels().contains(&("Graph", Phase::Passed)));
                     e.execute(true, cx);
                     assert_eq!(e.session.checks.cargo, Phase::Checking, "{}", e.status);
@@ -164,8 +165,8 @@ mod tests {
                     e.open_source(&main, Some(0))?;
                     e.execute(true, cx);
                     assert!(e.session.job.is_some());
-                    let id = *e.session.graph.nodes.keys().next().context("node")?;
-                    e.session.graph.notes.insert(id, "draft".into());
+                    let id = *e.session.graph().nodes.keys().next().context("node")?;
+                    e.session.fixture_graph_mut().notes.insert(id, "draft".into());
                     e.changed();
                     assert_eq!(e.session.checks.cargo, Phase::Stale);
                     drain(e, cx)?;
@@ -177,8 +178,8 @@ mod tests {
                     drain(e, cx)?;
                     assert_eq!(e.session.checks.cargo, Phase::Passed, "{}", e.console);
                     assert!(e.session.problems.is_empty());
-                    let link = *e.session.graph.links.first().context("call link")?;
-                    e.session.graph.links.push(link);
+                    let link = *e.session.graph().links.first().context("call link")?;
+                    e.session.fixture_graph_mut().links.push(link);
                     e.changed();
                     assert!(e.check_labels().contains(&("Graph", Phase::Failed)));
                     e.execute(true, cx);

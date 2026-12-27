@@ -1,6 +1,40 @@
+use crate::gpui_editor::graphite as theme;
 use super::*;
 
+#[cfg(test)]
+#[path = "comment_palette_tests.rs"]
+mod palette_tests;
+
 const OUTSIDE: f32 = 4.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FramePaint {
+    fill: gpui::Rgba,
+    header: gpui::Rgba,
+    outline: gpui::Rgba,
+    marker: gpui::Rgba,
+    title: gpui::Rgba,
+    note: gpui::Rgba,
+    grip: gpui::Rgba,
+}
+
+fn frame_paint(color: u32, selected: bool, strength: f32) -> FramePaint {
+    let tint = rgb(color);
+    let mix = |base: gpui::Rgba, amount| base.blend(tint.alpha(amount));
+    // Fade pigment toward the canvas rather than changing coverage. This
+    // still works on nested comments and leaves their wires above the fill.
+    let dim = |color: gpui::Rgba| color.blend(rgb(theme::BG).alpha(1. - strength));
+    let border_base = if selected { theme::TEXT } else { theme::BORDER };
+    FramePaint {
+        fill: dim(mix(gpui::rgba(0x202023d9), 0.16)),
+        header: dim(mix(rgb(theme::SUBTLE), 0.49)),
+        outline: dim(mix(rgb(border_base), 0.76)),
+        marker: dim(tint),
+        title: dim(rgb(style::TEXT)),
+        note: dim(rgb(theme::BODY)),
+        grip: dim(rgb(style::SELECTED)),
+    }
+}
 
 pub(super) fn resize_zones(w: f32, h: f32) -> [(ResizeHandle, [f32; 4]); 8] {
     use ResizeHandle::*;
@@ -24,7 +58,7 @@ pub(super) fn resize_zones(w: f32, h: f32) -> [(ResizeHandle, [f32; 4]); 8] {
 
 impl Editor {
     fn frame_in_front_at(&self, index: usize, at: [f32; 2]) -> bool {
-        let frames = &self.session.graph.frames;
+        let frames = &self.session.graph().frames;
         let Some(frame) = frames.get(index) else { return true };
         let area = frame.size[0] * frame.size[1];
         frames.iter().enumerate().any(|(other_index, other)| {
@@ -38,10 +72,17 @@ impl Editor {
     pub(in crate::gpui_editor::canvas) fn comment_layer<T: ParentElement>(
         &self,
         mut surface: T,
+        strength: f32,
         cx: &mut Context<Self>,
     ) -> T {
         let zoom = self.zoom;
-        let mut frames: Vec<_> = self.session.graph.frames.iter().enumerate().collect();
+        let draft = self.canvas_state.comments.edit.as_ref().and_then(|draft| {
+            match draft.target {
+                Target::Frame(index) => Some((index, draft.color)),
+                Target::Node(_) => None,
+            }
+        });
+        let mut frames: Vec<_> = self.session.graph().frames.iter().enumerate().collect();
         frames
             .sort_by(|(_, a), (_, b)| (b.size[0] * b.size[1]).total_cmp(&(a.size[0] * a.size[1])));
         for (index, f) in frames {
@@ -57,17 +98,20 @@ impl Editor {
             }
             let active = self.selected_frame() == Some(index);
             let header = (30. * zoom).clamp(20., 36.);
-            surface = surface.child(
-                div()
+            let tint = draft.filter(|(target, _)| *target == index).map_or(f.color, |(_, color)| color);
+            let paint = frame_paint(tint, active, strength);
+            let heading = f.title.clone();
+            let note = f.note.clone();
+            let frame = div()
                     .absolute()
                     .left(px(x))
                     .top(px(y))
                     .w(px(w))
                     .h(px(h))
-                    .rounded_md()
-                    .border_2()
-                    .border_color(rgb(if active { style::SELECTED } else { f.color }))
-                    .bg(gpui::rgba((f.color << 8) | 0x36))
+                    .rounded(gpui::px(theme::PANEL_RADIUS))
+                    .border_1()
+                    .border_color(paint.outline)
+                    .bg(paint.fill)
                     .child(
                         div()
                             .id(("comment-title", index))
@@ -75,15 +119,20 @@ impl Editor {
                             .items_center()
                             .px_2()
                             .h(px(header))
-                            .bg(rgb(f.color))
-                            .text_color(rgb(0xffffff))
+                            .rounded_tl(px(5.))
+                            .rounded_tr(px(5.))
+                            .bg(paint.header)
+                            .text_color(paint.title)
                             .text_size(px((15. * zoom).clamp(12., 19.)))
                             .truncate()
                             .cursor(CursorStyle::OpenHand)
-                            .child(if zoom < 0.7 && !f.note.is_empty() {
-                                format!("{} · {}", f.title, f.note)
-                            } else {
-                                f.title.clone()
+                            .gap_2()
+                            .child(div().flex_shrink_0().w(px(3.)).h(px(12.)).rounded(gpui::px(theme::CONTROL_RADIUS)).bg(paint.marker))
+                            .child(div().flex_shrink_0().max_w(gpui::relative(0.60)).truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+                            .when(!note.is_empty(), |row| {
+                                row.child(div().min_w_0().flex_1().truncate().text_color(paint.note)
+                                    .text_size(px((13. * zoom).max(11.))).child(note))
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -103,18 +152,18 @@ impl Editor {
                                     cx.notify();
                                 }),
                             ),
-                    )
-                    .when(!f.note.is_empty() && zoom >= 0.7, |d| {
-                        d.child(
-                            div()
-                                .px_2()
-                                .truncate()
-                                .text_color(rgb(0xdce7f2))
-                                .text_size(px((13. * zoom).max(11.)))
-                                .child(f.note.clone()),
-                        )
-                    }),
-            );
+                    );
+            #[cfg(all(test, windows))]
+            let frame = frame.child(super::super::layer_tests::mark(
+                super::super::layer_tests::Paint::Comment(index, active),
+            ));
+            #[cfg(all(test, windows))]
+            let frame = frame.child(super::super::wire_focus_tests::mark(
+                super::super::wire_focus_tests::Paint::Comment(index, active, strength),
+            ));
+            #[cfg(all(test, windows))]
+            let frame = frame.child(palette_tests::observe(palette_tests::Target::Frame(index, active, paint)));
+            surface = surface.child(frame);
             if self.canvas_state.connecting.is_some() || self.canvas_state.connecting_input.is_some()
                 || self.canvas_state.moving_wire.is_some()
             {
@@ -141,7 +190,7 @@ impl Editor {
                                 .top(px(if side_y < 0 { OUTSIDE - 2.5 } else { height - OUTSIDE - 2.5 }))
                                 .size(px(5.))
                                 .rounded(px(1.))
-                                .bg(rgb(style::SELECTED)),
+                                .bg(paint.grip),
                         ))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -181,21 +230,20 @@ impl Editor {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded_md()
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .shadow_lg()
-            .bg(rgb(0x252c35))
-            .text_color(rgb(0xeaf0f7))
+            .bg(rgb(theme::CARD))
+            .text_color(rgb(theme::TEXT))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation());
         if matches!(d.target, Target::Frame(_)) {
             let mut colors = div().flex().gap_2();
             for (i, color) in COLORS.into_iter().enumerate() {
-                colors = colors.child(
-                    div()
+                let swatch = div()
                         .id(("frame-color", i))
                         .size(px(26.))
-                        .rounded_sm()
+                        .rounded(gpui::px(theme::CONTROL_RADIUS))
                         .bg(rgb(color))
                         .border_2()
                         .border_color(rgb(if color == d.color { 0xffffff } else { color }))
@@ -205,8 +253,10 @@ impl Editor {
                                 d.color = color;
                             }
                             cx.notify();
-                        })),
-                );
+                        }));
+                #[cfg(all(test, windows))]
+                let swatch = swatch.relative().child(palette_tests::observe(palette_tests::Target::Swatch(i)));
+                colors = colors.child(swatch);
             }
             form = form
                 .child("Comment title")
@@ -229,38 +279,40 @@ impl Editor {
                         })),
                 );
         }
+        let apply = div()
+            .id("apply-annotation")
+            .px_3()
+            .py_1()
+            .rounded(gpui::px(theme::CONTROL_RADIUS))
+            .bg(rgb(theme::STRONG_ACCENT))
+            .cursor_pointer()
+            .child("Apply")
+            .on_click(cx.listener(move |e, _, w, cx| {
+                e.apply_annotation(cx);
+                w.focus(&e.focus, cx);
+                cx.notify();
+            }));
+        let cancel = div()
+            .id("cancel-annotation")
+            .px_3()
+            .py_1()
+            .cursor_pointer()
+            .child("Cancel · Esc")
+            .on_click(cx.listener(|e, _, w, cx| {
+                e.canvas_state.comments.edit = None;
+                w.focus(&e.focus, cx);
+                cx.notify();
+            }));
+        #[cfg(all(test, windows))]
+        let apply = apply.relative().child(palette_tests::observe(palette_tests::Target::Apply));
+        #[cfg(all(test, windows))]
+        let cancel = cancel.relative().child(palette_tests::observe(palette_tests::Target::Cancel));
         form.child("Canvas note").child(d.note.clone()).child(
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    div()
-                        .id("apply-annotation")
-                        .px_3()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(0x326397))
-                        .cursor_pointer()
-                        .child("Apply")
-                        .on_click(cx.listener(|e, _, w, cx| {
-                            e.apply_annotation(cx);
-                            w.focus(&e.focus, cx);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .id("cancel-annotation")
-                        .px_3()
-                        .py_1()
-                        .cursor_pointer()
-                        .child("Cancel · Esc")
-                        .on_click(cx.listener(|e, _, w, cx| {
-                            e.canvas_state.comments.edit = None;
-                            w.focus(&e.focus, cx);
-                            cx.notify();
-                        })),
-                ),
+                .child(apply)
+                .child(cancel),
         )
     }
 }

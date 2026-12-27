@@ -20,7 +20,7 @@ fn main() {
     let dir = tempfile::tempdir()?;
     crate::project::write_project(text, dir.path(), &Default::default())?;
     let path = dir.path().join("src/main.rs");
-    let doc = Document::open(&path)?;
+    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let main = doc
         .functions
         .items
@@ -82,7 +82,7 @@ fn main() {
     let dir = tempfile::tempdir()?;
     crate::project::write_project(text, dir.path(), &Default::default())?;
     let path = dir.path().join("src/main.rs").canonicalize()?;
-    let doc = Document::open(&path)?;
+    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
     let mut analyzer =
         crate::gpui_editor::analyzer::Analyzer::new(blueprint_infrastructure::analyzer::connect, &blueprint_infrastructure::storage::Disk, blueprint_infrastructure::analyzer::std_source_path);
     for name in ["same_name", "main"] {
@@ -150,7 +150,7 @@ fn native_empty_string_upgrades_saved_frame_without_touching_source() -> Result<
         },
         move |cx, handle| {
             handle.update(cx, |e, _, cx| -> Result<()> {
-                let doc = Document::open(&path)?;
+                let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                 let i = doc
                     .functions
                     .items
@@ -159,15 +159,14 @@ fn native_empty_string_upgrades_saved_frame_without_touching_source() -> Result<
                     .context("main")?;
                 e.install_document(doc, Some(i))?;
                 let raw = e
-                    .session
-                    .graph
+                    .session.graph()
                     .nodes
                     .iter()
                     .find(|(_, n)| n.kind == Kind::RustExpr && n.value == "String::new()")
                     .map(|(&id, _)| id)
                     .context("saved frame Rust expression")?;
-                assert_eq!(e.session.graph.nodes[&raw].pin_count(false), 1);
-                let before = e.session.graph.clone();
+                assert_eq!(e.session.graph().nodes[&raw].pin_count(false), 1);
+                let before = e.session.graph().clone();
                 let bytes = std::fs::read(&path)?;
                 e.refresh_pin_analysis(cx);
                 let timeout = std::time::Instant::now() + std::time::Duration::from_secs(75);
@@ -177,23 +176,23 @@ fn native_empty_string_upgrades_saved_frame_without_touching_source() -> Result<
                     std::thread::sleep(std::time::Duration::from_millis(15));
                 }
                 assert_eq!(
-                    e.session.graph.nodes[&raw].empty_string_card_source(),
+                    e.session.graph().nodes[&raw].empty_string_card_source(),
                     Some("String::new()")
                 );
-                assert_eq!(e.session.graph.nodes[&raw].pin_count(false), 0);
+                assert_eq!(e.session.graph().nodes[&raw].pin_count(false), 0);
                 assert_eq!(
-                    e.session.graph.nodes[&raw].position,
+                    e.session.graph().nodes[&raw].position,
                     before.nodes[&raw].position
                 );
-                assert_eq!(e.session.graph.links, before.links);
+                assert_eq!(e.session.graph().links, before.links);
                 assert_eq!(
                     e.session.live_source()?.as_bytes(),
                     bytes,
                     "live source must stay untouched"
                 );
-                let converted = e.session.graph.clone();
+                let converted = e.session.graph().clone();
                 e.history(false);
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 e.refresh_pin_analysis(cx);
                 while e.pin_analysis_busy() {
                     e.poll_pin_analysis();
@@ -203,12 +202,12 @@ fn native_empty_string_upgrades_saved_frame_without_touching_source() -> Result<
                     );
                     std::thread::sleep(std::time::Duration::from_millis(15));
                 }
-                assert_eq!(e.session.graph, before, "Undo is not silently re-converted");
+                assert_eq!(e.session.graph(), &before, "Undo is not silently re-converted");
                 e.history(true);
-                assert_eq!(e.session.graph, converted);
+                assert_eq!(e.session.graph(), &converted);
                 e.save()?;
                 assert_eq!(std::fs::read(&path)?, bytes);
-                assert_eq!(Document::open(&path)?.select_graph(i)?, converted);
+                assert_eq!(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(i)?, converted);
                 let local = converted
                     .links
                     .iter()

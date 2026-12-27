@@ -144,13 +144,12 @@ impl<'a> References<'a> {
 impl<'ast> Visit<'ast> for References<'_> {
     fn visit_path(&mut self, p: &'ast syn::Path) {
         let mut segments = p.segments.iter();
-        if let Some(first) = segments.next() {
-            if (self.check_self && first.ident == "Self" || first.ident == self.owner)
+        if let Some(first) = segments.next()
+            && (self.check_self && first.ident == "Self" || first.ident == self.owner)
                 && segments.next().is_some_and(|s| s.ident == self.name)
             {
                 self.found = true
             }
-        }
         for segment in &p.segments {
             if segment.ident == self.owner
                 && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
@@ -190,7 +189,8 @@ pub(super) fn remove(source: &str, key: &str, name: &str) -> Result<(String, usi
     let target = members.next().context("Associated type no longer exists")?;
     ensure!(members.next().is_none(), "Ambiguous associated type");
     let r = target.span().byte_range();
-    let mut ranges = vec![range.start + r.start..range.start + r.end];
+    let mut ranges = Vec::new();
+    ranges.push(range.start + r.start..range.start + r.end);
     let parsed = Functions::parse(source)?;
     for imp in &parsed.trait_implementations {
         if !matches_impl(imp, key) {

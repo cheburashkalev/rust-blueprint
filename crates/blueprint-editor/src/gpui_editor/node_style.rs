@@ -1,5 +1,5 @@
 use super::{Kind, Node, Signal};
-use crate::graph::{Graph, Pin};
+use crate::graph::{Graph, Pin, RustAction};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn path_wires(graph: &Graph, (out, pin): (bool, Pin)) -> BTreeSet<usize> {
@@ -51,11 +51,11 @@ pub(super) const RADIUS: f32 = 7.;
 pub(super) const FONT: f32 = 12.;
 pub(super) const CAPTION: f32 = 10.;
 pub(super) const DETAIL_ZOOM: f32 = 0.65;
-pub(super) const BODY: u32 = 0x202123;
-pub(super) const BORDER_COLOR: u32 = 0x56595d;
-pub(super) const SELECTED: u32 = 0xf0ac42;
-pub(super) const GROUP: u32 = 0xb37d35;
-pub(super) const TEXT: u32 = 0xe2e6eb;
+pub(super) const BODY: u32 = super::super::graphite::CARD;
+pub(super) const BORDER_COLOR: u32 = 0x424346;
+pub(super) const SELECTED: u32 = super::super::graphite::ACCENT;
+pub(super) const GROUP: u32 = 0x6688b2;
+pub(super) const TEXT: u32 = super::super::graphite::TEXT;
 pub(super) const MUTED: u32 = 0xb4bec9;
 pub(super) const ISSUE: u32 = 0xffb5ad;
 pub(super) const HIGHLIGHT: u32 = 0x40566e;
@@ -335,8 +335,8 @@ impl gpui::Render for Hint {
     }
 }
 
-/// Visual class of a card's effective pins; never derived from its title or
-/// from a data type. In particular this reflects Each/On Exec mode changes.
+/// Effective pin layout class; neither the displayed name nor the badge
+/// determines whether a card actually exposes an Exec pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CardFlow {
     DataOnly,
@@ -360,54 +360,33 @@ pub(super) struct FaceColors {
     pub body: u32,
 }
 
-pub(super) fn face_colors(node: &Node) -> FaceColors {
-    let (top, body) = match card_flow(node) {
-        CardFlow::DataOnly => (0x68734b_u32, 0x171918),
-        CardFlow::Exec => (0x4a6878_u32, 0x181b20),
-    };
-    // Keep a restrained hint of the old semantic colors (operator, event,
-    // control, collection) within the two stock palettes; data pins are
-    // painted independently from their resolved Rust type.
-    let accent = header_accent(node);
-    let channel = |shift: u32| (((top >> shift) & 255) * 5 + ((accent >> shift) & 255)) / 6;
-    FaceColors { top: (channel(16) << 16) | (channel(8) << 8) | channel(0), body }
+const FUNCTION_BOUNDARY_HEADER: u32 = 0x703638;
+const FUNCTION_EXEC_HEADER: u32 = 0x2d5277;
+const FUNCTION_DATA_HEADER: u32 = 0x305c40;
+
+fn function_boundary(node: &Node) -> bool {
+    node.kind.is_signature_node() || matches!(node.kind, Kind::RustAction(RustAction::Return(_)))
 }
 
-fn header_accent(node: &Node) -> u32 {
-    if collection_builder(node) {
-        return 0x354e37;
-    }
-    if node.kind.is_signature_node() {
-        return 0x763038;
-    }
-    match node.kind {
-        Kind::HttpRoute(_) => 0x78344e,
-        Kind::JsonOp(_) | Kind::HttpAction(_) => 0x235c66,
-        Kind::Sequence(_)
-        | Kind::Select
-        | Kind::Branch
-        | Kind::RustIf
-        | Kind::RustElseIf
-        | Kind::RustMatch(_) => 0x414755,
-        Kind::RustSyntax
-            if node
-                .syntax
-                .as_ref()
-                .is_some_and(|s| s.title.starts_with("Get Field")) =>
-        {
-            0x295449
+/// The same semantic marker drives the ƒ icon and its header color.
+/// Function boundaries use their own red, even if old metadata is present.
+pub(super) fn shows_function_marker(node: &Node) -> bool {
+    node.function.is_some() && !function_boundary(node)
+}
+
+pub(super) fn face_colors(node: &Node) -> FaceColors {
+    let top = if function_boundary(node) {
+        FUNCTION_BOUNDARY_HEADER
+    } else {
+        match (card_flow(node), shows_function_marker(node)) {
+            (CardFlow::Exec, true) => FUNCTION_EXEC_HEADER,
+            (CardFlow::DataOnly, true) => FUNCTION_DATA_HEADER,
+            (CardFlow::DataOnly, false) if collection_builder(node) => 0x34424b,
+            (CardFlow::DataOnly, false) => 0x353f36,
+            (CardFlow::Exec, false) => 0x3e4855,
         }
-        Kind::Operator(_) | Kind::Add => 0x4c3a66,
-        Kind::Literal
-        | Kind::Integer
-        | Kind::Boolean
-        | Kind::Text
-        | Kind::Unit
-        | Kind::RustFunctionResult
-        | Kind::RustCall => 0x295449,
-        Kind::RustLet | Kind::VariableSet | Kind::RustAssign(..) => 0x67432f,
-        _ => 0x294e70,
-    }
+    };
+    FaceColors { top, body: BODY }
 }
 
 pub(in crate::gpui_editor) fn node_size(node: &Node) -> [f32; 2] {

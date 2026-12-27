@@ -198,8 +198,8 @@ pub fn available_members(
 
 fn field_members(definition: &TypeDefinition, access: Access) -> Vec<Member> {
     let mut members = Vec::new();
-    if let Ok(settings) = definition.settings() {
-        if let TypeBody::Structure { fields, .. } = &settings.body {
+    if let Ok(settings) = definition.settings()
+        && let TypeBody::Structure { fields, .. } = &settings.body {
             for field in fields {
                 let (readable, writable, note) = field_access(field, access);
                 members.push(Member {
@@ -212,7 +212,6 @@ fn field_members(definition: &TypeDefinition, access: Access) -> Vec<Member> {
                 });
             }
         }
-    }
     members
 }
 
@@ -423,11 +422,9 @@ fn substitute_owner(ty: &syn::Type, owner: Option<&TypeDefinition>) -> Result<St
                 if path.leading_colon.is_none()
                     && path.segments.first().is_some_and(|s| s.ident == "Self")
                     && let Ok(ident) = syn::parse_str::<syn::Ident>(&self.0)
-                {
-                    if let Some(first) = path.segments.first_mut() {
+                    && let Some(first) = path.segments.first_mut() {
                         first.ident = ident;
                     }
-                }
                 syn::visit_mut::visit_path_mut(self, path);
             }
         }

@@ -1,4 +1,5 @@
 //! Search the live canvas first. Other Rust documents are parsed off the UI thread.
+use crate::gpui_editor::graphite as theme;
 use super::{
     input::{Change, TextInput},
     scroll::ScrollArea,
@@ -157,7 +158,7 @@ impl Editor {
         let hits = if self.session.has_canvas() || !loc.name.is_empty() {
             let inferred = self.graph_pin_types();
             let views = super::pin_display::PinViews::new(self, &inferred);
-            index::graph_hits_with(&self.session.graph, loc, |pin, output| {
+            index::graph_hits_with(self.session.graph(), loc, |pin, output| {
                 views.get(pin, output)
                     .map(|view| (view.compact(), view.data_type().map(str::to_owned)))
             })
@@ -262,14 +263,13 @@ impl Editor {
                 match target {
                     Target::Node(id) => {
                         ensure!(
-                            self.session.graph.nodes.contains_key(id),
+                            self.session.graph().nodes.contains_key(id),
                             "Node changed. Refresh search."
                         );
                         self.selected = Some(*id);
                     }
                     Target::Frame(key) => {
-                        let i = self.session
-                            .graph
+                        let i = self.session.graph()
                             .frames
                             .iter()
                             .position(|f| f.key == *key)
@@ -277,8 +277,7 @@ impl Editor {
                         self.select_frame(i);
                     }
                     Target::Function => {
-                        self.selected = self.session
-                            .graph
+                        self.selected = self.session.graph()
                             .nodes
                             .iter()
                             .find(|(_, n)| n.kind == Kind::Start)
@@ -354,10 +353,10 @@ impl Editor {
             header = header.child(
                 div()
                     .id(label)
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .px_2()
                     .py_1()
-                    .bg(rgb(if project == mode { 0x285579 } else { 0x303844 }))
+                    .bg(rgb(if project == mode { theme::ACCENT_BG } else { theme::SUBTLE }))
                     .child(label)
                     .cursor_pointer()
                     .on_click(cx.listener(move |e, _, w, cx| e.open_find(mode, w, cx))),
@@ -367,7 +366,7 @@ impl Editor {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_color(rgb(0xb7c8d9))
+                    .text_color(rgb(theme::BODY))
                     .child(s.progress(self.find.version)),
             )
             .child(
@@ -376,7 +375,7 @@ impl Editor {
                     .cursor_pointer()
                     .px_2()
                     .py_1()
-                    .hover(|d| d.bg(rgb(0x354353)))
+                    .hover(|d| d.bg(rgb(theme::HOVER)))
                     .child("Refresh")
                     .on_click(cx.listener(move |e, _, w, cx| e.open_find(project, w, cx))),
             )
@@ -386,7 +385,7 @@ impl Editor {
                     .cursor_pointer()
                     .px_2()
                     .py_1()
-                    .hover(|d| d.bg(rgb(0x354353)))
+                    .hover(|d| d.bg(rgb(theme::HOVER)))
                     .child("Esc")
                     .on_click(cx.listener(|e, _, w, cx| {
                         e.find.close();
@@ -400,15 +399,15 @@ impl Editor {
                 div()
                     .id(filter.label())
                     .cursor_pointer()
-                    .rounded_sm()
+                    .rounded(gpui::px(theme::CONTROL_RADIUS))
                     .px_2()
                     .py_1()
                     .bg(rgb(if s.filter == filter {
-                        0x295476
+                        theme::ACCENT_BG
                     } else {
-                        0x2a3039
+                        theme::SUBTLE
                     }))
-                    .hover(|d| d.bg(rgb(0x38516a)))
+                    .hover(|d| d.bg(rgb(theme::ACCENT_HOVER)))
                     .child(filter.label())
                     .on_click(cx.listener(move |e, _, w, cx| {
                         if let Some(s) = &mut e.find.session {
@@ -424,9 +423,9 @@ impl Editor {
             .id("find-panel")
             .absolute()
             .left((size.width - width) * 0.5)
-            .top(px(52.))
+            .top(px(super::graphite::HEADER_HEIGHT + 10.))
             .w(width)
-            .h((size.height - px(76.)).min(px(516.)))
+            .h((size.height - px(super::graphite::HEADER_HEIGHT + 30.)).min(px(516.)))
             .occlude()
             .overflow_hidden()
             .flex()
@@ -434,11 +433,11 @@ impl Editor {
             .gap_2()
             .p_3()
             .shadow_lg()
-            .rounded_md()
+            .rounded(gpui::px(theme::PANEL_RADIUS))
             .border_1()
-            .border_color(rgb(0x455465))
+            .border_color(rgb(theme::EDGE))
             .text_size(px(12.))
-            .bg(rgb(0x1d2229))
+            .bg(rgb(theme::CARD))
             .on_key_down(cx.listener(Self::find_key))
             .on_mouse_down_out(cx.listener(|e, _, _, cx| {
                 e.find.close();
@@ -451,7 +450,7 @@ impl Editor {
             popup = popup.child(
                 div()
                     .truncate()
-                    .text_color(rgb(0xffc387))
+                    .text_color(rgb(theme::WARNING))
                     .child(error.clone()),
             );
         }
@@ -483,12 +482,12 @@ impl Editor {
                                     .gap_2()
                                     .px_2()
                                     .cursor_pointer()
-                                    .bg(rgb(if s.active == i { 0x304d66 } else { 0x222931 }))
-                                    .hover(|d| d.bg(rgb(0x334459)))
+                                    .bg(rgb(if s.active == i { theme::ACCENT_BG } else { theme::DOCK }))
+                                    .hover(|d| d.bg(rgb(theme::HOVER)))
                                     .child(
                                         div()
                                             .w(px(64.))
-                                            .text_color(rgb(0x93cef4))
+                                            .text_color(rgb(theme::ACCENT))
                                             .child(hit.kind.label()),
                                     )
                                     .child(
@@ -502,7 +501,7 @@ impl Editor {
                                                 div()
                                                     .truncate()
                                                     .text_size(px(11.))
-                                                    .text_color(rgb(0xb2c0ce))
+                                                    .text_color(rgb(theme::BODY))
                                                     .child(hit.location.caption.clone()),
                                             ),
                                     )

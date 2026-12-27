@@ -139,7 +139,7 @@ impl Editor {
         self.canvas_state
             .comments
             .selected
-            .filter(|&i| self.session.graph.frames.get(i).is_some())
+            .filter(|&i| self.session.graph().frames.get(i).is_some())
     }
     pub(in crate::gpui_editor) fn select_frame(&mut self, index: usize) {
         self.clear_route_point();
@@ -164,15 +164,15 @@ impl Editor {
             .copied()
             .chain(self.selected)
         {
-            if let Some(n) = self.session.graph.nodes.get(&id) {
+            if let Some(n) = self.session.graph().nodes.get(&id) {
                 include(n.position, node_size(n));
-                if self.session.graph.notes.contains_key(&id) {
+                if self.session.graph().notes.contains_key(&id) {
                     include([n.position[0], n.position[1] - 32.], [0., 0.]);
                 }
             }
         }
         if let Some(i) = self.selected_frame() {
-            let f = &self.session.graph.frames[i];
+            let f = &self.session.graph().frames[i];
             include(f.position, f.size);
         }
         let (position, size) = if min[0].is_finite() {
@@ -186,9 +186,9 @@ impl Editor {
         } else {
             (at, [360., 200.])
         };
-        let index = self.session.graph.frames.len();
-        self.session.graph.frames.push(CommentFrame {
-            key: self.session.graph.available_frame_keys().next().unwrap_or_default(),
+        let index = self.session.graph().frames.len();
+        self.session.add_comment(CommentFrame {
+            key: self.session.graph().available_frame_keys().next().unwrap_or_default(),
             title: format!("Comment {}", index + 1),
             note: String::new(),
             color: COLORS[index % COLORS.len()],
@@ -197,7 +197,7 @@ impl Editor {
             move_contents: true,
         });
         self.record_change("Create comment", vec![]);
-        if self.session.graph.frames.len() <= index {
+        if self.session.graph().frames.len() <= index {
             return;
         }
         self.select_frame(index);
@@ -213,25 +213,26 @@ impl Editor {
         start: [f32; 2],
         resize: Option<ResizeHandle>,
     ) {
+        self.canvas_state.hovered_wire = None;
         self.cancel_canvas_gesture();
-        let Some(f) = self.session.graph.frames.get(index) else {
+        let Some(f) = self.session.graph().frames.get(index) else {
             return;
         };
         let (ids, indices) = if resize.is_none() && f.move_contents {
-            enclosed(&self.session.graph, index)
+            enclosed(self.session.graph(), index)
         } else {
             (BTreeSet::new(), vec![index])
         };
         let nodes = ids
             .iter()
-            .map(|id| (*id, self.session.graph.nodes[id].position))
+            .map(|id| (*id, self.session.graph().nodes[id].position))
             .collect();
         let frames = indices
             .into_iter()
-            .map(|i| (i, self.session.graph.frames[i].position))
+            .map(|i| (i, self.session.graph().frames[i].position))
             .collect();
         let mut bends = Vec::new();
-        for (i, route) in self.session.graph.routes.iter().enumerate() {
+        for (i, route) in self.session.graph().routes.iter().enumerate() {
             if ids.contains(&route.link.from.node) && ids.contains(&route.link.to.node) {
                 for (j, &p) in route.points.iter().enumerate() {
                     if f.contains(p, [0., 0.]) {
@@ -258,25 +259,11 @@ impl Editor {
             return;
         };
         let shift = [at[0] - d.start[0], at[1] - d.start[1]];
-        let moved = |p: [f32; 2]| [p[0] + shift[0], p[1] + shift[1]];
         if let Some(handle) = d.resize {
-            let (position, size) = handle.resize(d.position, d.size, shift);
-            if let Some(frame) = self.session.graph.frames.get_mut(d.index) {
-                frame.position = position;
-                frame.size = size;
-            }
-            return;
-        }
-        for &(i, p) in &d.frames {
-            self.session.graph.frames[i].position = moved(p);
-        }
-        for &(id, p) in &d.nodes {
-            if let Some(n) = self.session.graph.nodes.get_mut(&id) {
-                n.position = moved(p);
-            }
-        }
-        for &(i, j, p) in &d.bends {
-            self.session.graph.routes[i].points[j] = moved(p);
+            let (position,size)=handle.resize(d.position,d.size,shift);
+            self.session.resize_comment(d.index,position,size);
+        } else {
+            self.session.move_comment(&d.frames,&d.nodes,&d.bends,shift);
         }
     }
 
@@ -289,7 +276,7 @@ impl Editor {
             self.move_comment(start);
         }
         self.canvas_state.comments.drag = None;
-        if !cancel && self.session.graph != self.session.previous {
+        if !cancel && self.session.has_pending_edit() {
             self.record_change("Adjust comment", vec![]);
         }
     }
@@ -300,7 +287,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let (target, title, note, color, move_contents) = if let Some(i) = self.selected_frame() {
-            let f = &self.session.graph.frames[i];
+            let f = &self.session.graph().frames[i];
             (
                 Target::Frame(i),
                 f.title.clone(),
@@ -312,7 +299,7 @@ impl Editor {
             (
                 Target::Node(id),
                 String::new(),
-                self.session.graph.notes.get(&id).cloned().unwrap_or_default(),
+                self.session.graph().notes.get(&id).cloned().unwrap_or_default(),
                 0,
                 false,
             )
@@ -346,24 +333,8 @@ impl Editor {
         };
         let note = d.note.read(cx).value().trim().to_owned();
         match d.target {
-            Target::Frame(i) => {
-                if let Some(f) = self.session.graph.frames.get_mut(i) {
-                    let title = d.title.read(cx).value().trim();
-                    if !title.is_empty() {
-                        f.title = title.into();
-                    }
-                    f.note = note;
-                    f.color = d.color;
-                    f.move_contents = d.move_contents;
-                }
-            }
-            Target::Node(id) => {
-                if note.is_empty() {
-                    self.session.graph.notes.remove(&id);
-                } else if self.session.graph.nodes.contains_key(&id) {
-                    self.session.graph.notes.insert(id, note);
-                }
-            }
+            Target::Frame(i) => self.session.edit_comment(i,d.title.read(cx).value(),note,d.color,d.move_contents),
+            Target::Node(id) => self.session.set_annotation(id,note),
         }
         self.record_change("Edit annotation", vec![]);
     }

@@ -191,6 +191,21 @@ fn function_marker_before_line(source: &str, line: usize) -> Option<String> {
         .find_map(|line| line.trim().strip_prefix(MARKER).map(str::to_owned))
 }
 
+
+impl crate::session::EditorSession {
+    pub fn record_failed_tests(&mut self, store: &dyn DocumentStore, console: &str) {
+        let Some(project) = &self.project else { return };
+        let configuration = self.active_cargo_configuration.as_ref()
+            .filter(|configuration| configuration.action == CargoAction::Test);
+        self.test_failures = parse(store, console, project,
+            configuration.map(|config| config.package_id.as_str()),
+            configuration.map_or(CargoTestScope::Target, |config| config.test_scope));
+        for failure in &mut self.test_failures {
+            failure.configuration = configuration.cloned();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,20 +264,5 @@ mod tests {
         assert_eq!(path, PathBuf::from("C:\\workspace\\src\\lib.rs"));
         assert_eq!(line, 17);
         Ok(())
-    }
-}
-
-
-impl crate::session::EditorSession {
-    pub fn record_failed_tests(&mut self, store: &dyn DocumentStore, console: &str) {
-        let Some(project) = &self.project else { return };
-        let configuration = self.active_cargo_configuration.as_ref()
-            .filter(|configuration| configuration.action == CargoAction::Test);
-        self.test_failures = parse(store, console, project,
-            configuration.map(|config| config.package_id.as_str()),
-            configuration.map_or(CargoTestScope::Target, |config| config.test_scope));
-        for failure in &mut self.test_failures {
-            failure.configuration = configuration.cloned();
-        }
     }
 }

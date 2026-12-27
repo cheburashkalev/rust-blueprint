@@ -60,7 +60,7 @@ impl Editor {
             .request_extraction(self.services.documents, &ids, name)?;
         self.extract = State {
             pending: Some(rx),
-            graph: Some(self.session.graph.clone()),
+            graph: Some(self.session.graph().clone()),
             selected: ids,
             ..Default::default()
         };
@@ -84,7 +84,7 @@ impl Editor {
             self.form == Some(Form::Extract)
                 && self.session.job.is_none()
                 && name == p.input.name
-                && self.extract.graph.as_ref() == Some(&self.session.graph),
+                && self.extract.graph.as_ref() == Some(self.session.graph()),
             "Graph or name changed. Preview again."
         );
         let applied =

@@ -55,17 +55,17 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 e.selected = Some(first);
                 e.begin_drag(Some(first), point(px(0.), px(0.)));
                 e.update_drag(point(px(2.), px(1.)), false);
-                assert_eq!(e.session.graph, graph);
+                assert_eq!(e.session.graph(), &graph);
                 e.update_drag(point(px(20.), px(16.)), false);
-                assert_eq!(e.session.graph.nodes[&first].position, [32., 64.]);
+                assert_eq!(e.session.graph().nodes[&first].position, [32., 64.]);
                 for id in &ids {
                     assert_eq!(
-                        e.session.graph.nodes[id].position[0],
+                        e.session.graph().nodes[id].position[0],
                         graph.nodes[id].position[0] + 19.
                     );
                 }
                 e.update_drag(point(px(20.), px(16.)), true);
-                assert_eq!(e.session.graph.nodes[&first].position, [33., 58.]);
+                assert_eq!(e.session.graph().nodes[&first].position, [33., 58.]);
                 e.bounds = [800., 600.];
                 e.canvas_state.pointer = e.canvas_state.origin.get() + point(px(794.), px(18.));
                 let delta = e.edge_delta();
@@ -73,20 +73,20 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 e.pan[0] += delta[0];
                 e.pan[1] += delta[1];
                 e.update_drag(point(px(20.), px(16.)), true);
-                assert_eq!(e.session.graph.nodes[&first].position, [43., 52.]);
+                assert_eq!(e.session.graph().nodes[&first].position, [43., 52.]);
             })?;
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| {
-                assert_eq!(e.session.graph, graph);
-                assert!(!e.session.edit_history.can_undo());
+                assert_eq!(e.session.graph(), &graph);
+                assert!(!e.session.history().can_undo());
                 e.begin_drag(Some(first), point(px(0.), px(0.)));
                 for i in 5..55 {
                     e.update_drag(point(px(i as f32), px(16.)), false);
                 }
                 e.finish_canvas_drag();
-                assert_eq!(e.session.edit_history.undo_len(), 1);
+                assert_eq!(e.session.history().undo_len(), 1);
                 e.history(false);
-                assert_eq!(e.session.graph, graph);
+                assert_eq!(e.session.graph(), &graph);
                 e.canvas_state.selection.clear();
                 e.selected = Some(first);
             })?;
@@ -109,11 +109,11 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                     )
                 );
                 key(cx, duplicate)?;
-                assert_eq!(handle.read(cx)?.session.graph.nodes.len(), graph.nodes.len() + 1);
+                assert_eq!(handle.read(cx)?.session.graph().nodes.len(), graph.nodes.len() + 1);
                 handle.update(cx, |e, _, _| {
                     e.history(false);
                     e.selected = Some(first);
-                    assert_eq!(e.session.graph, graph);
+                    assert_eq!(e.session.graph(), &graph);
                 })?;
             }
             handle.update(cx, |e, w, cx| {
@@ -124,7 +124,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 key(cx, k)?;
             }
             let e = handle.read(cx)?;
-            assert_eq!(e.session.graph, graph);
+            assert_eq!(e.session.graph(), &graph);
             assert_eq!((e.pan, e.zoom), camera);
             key(cx, "escape")?;
             let original = Graph::demo();
@@ -137,34 +137,34 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 w.focus(&e.focus, cx);
                 e.start_wire(first.to, false, false, true, cursor);
                 assert_eq!(e.canvas_state.moving_wire, Some(first));
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
             })?;
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| -> Result<()> {
                 assert!(e.canvas_state.moving_wire.is_none());
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
                 e.start_wire(first.to, false, false, true, cursor);
                 assert!(e.wire_preview(start.to, false).is_err());
                 e.complete_wire(start.to, false);
-                assert_eq!(e.session.graph, original);
-                assert!(!e.session.edit_history.can_undo());
+                assert_eq!(e.session.graph(), &original);
+                assert!(!e.session.history().can_undo());
                 e.start_wire(first.to, false, false, true, cursor);
                 assert_eq!(
                     e.wire_preview(second.to, false)?.label,
                     "Replace existing connection"
                 );
                 e.complete_wire(second.to, false);
-                assert!(e.session.graph.links.contains(&Link {
+                assert!(e.session.graph().links.contains(&Link {
                     from: first.from,
                     to: second.to
                 }));
-                assert_eq!(e.session.edit_history.undo_len(), 1);
+                assert_eq!(e.session.history().undo_len(), 1);
                 e.history(false);
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
                 e.start_wire(first.from, true, false, true, cursor);
                 e.complete_wire(second.from, true);
-                assert!(e.session.graph.links.contains(&second));
-                assert!(e.session.graph.links.contains(&Link {
+                assert!(e.session.graph().links.contains(&second));
+                assert!(e.session.graph().links.contains(&Link {
                     from: second.from,
                     to: first.to
                 }));
@@ -175,18 +175,18 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
             handle.update(cx, |e, _, _| {
                 e.disconnect_wire(second);
-                assert!(!e.session.graph.links.contains(&second));
-                assert!(e.session.graph.links.contains(&Link {
+                assert!(!e.session.graph().links.contains(&second));
+                assert!(e.session.graph().links.contains(&Link {
                     from: second.from,
                     to: first.to
                 }));
                 e.history(false);
                 e.history(false);
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
                 e.start_wire(start.from, true, true, false, cursor);
-                assert!(!e.session.graph.links.contains(&start));
+                assert!(!e.session.graph().links.contains(&start));
                 e.history(false);
-                assert_eq!(e.session.graph, original);
+                assert_eq!(e.session.graph(), &original);
             })?;
             let mut fixture = original.clone();
             for id in [NodeId(3), NodeId(4)] {
@@ -208,8 +208,8 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 );
                 assert!(e.canvas_state.insertion.is_some());
                 e.finish_canvas_drag();
-                assert_eq!(e.session.graph, fixture);
-                assert!(!e.session.edit_history.can_undo());
+                assert_eq!(e.session.graph(), &fixture);
+                assert!(!e.session.history().can_undo());
             };
             handle.update(cx, |e, _, _| {
                 e.set_graph(fixture.clone());
@@ -218,47 +218,47 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| {
                 assert!(e.canvas_state.insertion.is_none());
-                assert_eq!(e.session.graph, fixture);
+                assert_eq!(e.session.graph(), &fixture);
                 drop_on_wire(e);
                 e.insert_choice((1, 0));
-                assert_eq!(e.session.edit_history.undo_len(), 1);
-                assert!(!e.session.graph.links.contains(&first));
-                assert!(e.session.graph.links.contains(&Link {
+                assert_eq!(e.session.history().undo_len(), 1);
+                assert!(!e.session.graph().links.contains(&first));
+                assert!(e.session.graph().links.contains(&Link {
                     from: first.from,
                     to: Pin { node: add, slot: 1 }
                 }));
                 e.history(false);
-                assert_eq!(e.session.graph, fixture);
+                assert_eq!(e.session.graph(), &fixture);
                 e.history(true);
                 e.selected = Some(add);
                 e.delete_canvas_selection();
-                assert!(e.session.graph.links.contains(&first));
-                let a = pin_offset(&e.session.graph.nodes[&first.from.node], first.from.slot, true);
-                let b = pin_offset(&e.session.graph.nodes[&first.to.node], first.to.slot, false);
+                assert!(e.session.graph().links.contains(&first));
+                let a = pin_offset(&e.session.graph().nodes[&first.from.node], first.from.slot, true);
+                let b = pin_offset(&e.session.graph().nodes[&first.to.node], first.to.slot, false);
                 let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
 
                 assert!(e.add_point(mid));
                 let snapped = wire_routes::snap_waypoint(mid);
-                assert_eq!(e.session.graph.route_points(first), &[snapped]);
+                assert_eq!(e.session.graph().route_points(first), &[snapped]);
                 e.press_point(first, 0, false, snapped);
                 e.move_point([400., 48.]);
             })?;
             key(cx, "escape")?;
             handle.update(cx, |e, _, _| {
-                let before = e.session.graph.clone();
+                let before = e.session.graph().clone();
                 assert_ne!(before.route_points(first), &[[400., 48.]]);
                 let existing = before.route_points(first)[0];
                 e.press_point(first, 0, false, existing);
                 e.move_point([400., 48.]);
                 e.finish_canvas_drag();
-                assert_eq!(e.session.graph.route_points(first), &[[400., 48.]]);
+                assert_eq!(e.session.graph().route_points(first), &[[400., 48.]]);
                 e.history(false);
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
                 e.press_point(first, 0, true, [0., 0.]);
-                assert!(e.session.graph.route_points(first).is_empty());
-                assert_eq!(e.session.graph.links, before.links);
+                assert!(e.session.graph().route_points(first).is_empty());
+                assert_eq!(e.session.graph().links, before.links);
                 e.history(false);
-                assert_eq!(e.session.graph, before);
+                assert_eq!(e.session.graph(), &before);
             })?;
             handle.update(cx, |e, w, cx| {
                 e.set_graph(Graph::demo());
@@ -268,7 +268,7 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             })?;
             key(cx, "c")?;
             key(cx, "с")?;
-            let nested = handle.read(cx)?.session.graph.clone();
+            let nested = handle.read(cx)?.session.graph().clone();
             assert_eq!(nested.frames.len(), 2);
             assert!(nested.frames[1].contains(nested.frames[0].position, nested.frames[0].size));
             handle.update(cx, |e, _, _| {
@@ -277,52 +277,52 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 e.move_comment([210., 45.]);
                 for id in [NodeId(1), NodeId(3)] {
                     assert_eq!(
-                        e.session.graph.nodes[&id].position[0],
+                        e.session.graph().nodes[&id].position[0],
                         nested.nodes[&id].position[0] + 200.
                     );
                 }
                 assert_eq!(
-                    e.session.graph.nodes[&NodeId(2)].position,
+                    e.session.graph().nodes[&NodeId(2)].position,
                     nested.nodes[&NodeId(2)].position
                 );
                 assert_eq!(
-                    e.session.graph.frames[0].position[0],
+                    e.session.graph().frames[0].position[0],
                     nested.frames[0].position[0] + 200.
                 );
             })?;
             key(cx, "escape")?;
-            assert_eq!(handle.read(cx)?.session.graph, nested);
+            assert_eq!(handle.read(cx)?.session.graph(), &nested);
             handle.update(cx, |e, _, _| {
                 e.begin_comment(1, [0., 0.], Some(comments::ResizeHandle::BottomRight));
                 e.move_comment([45., 25.]);
                 e.finish_canvas_drag();
-                assert_eq!(e.session.graph.frames[1].size[0], nested.frames[1].size[0] + 45.);
-                assert_eq!(e.session.graph.nodes, nested.nodes);
+                assert_eq!(e.session.graph().frames[1].size[0], nested.frames[1].size[0] + 45.);
+                assert_eq!(e.session.graph().nodes, nested.nodes);
                 e.history(false);
-                assert_eq!(e.session.graph, nested);
+                assert_eq!(e.session.graph(), &nested);
                 e.select_frame(1);
             })?;
             key(cx, "ctrl-d")?;
             handle.update(cx, |e, _, _| {
-                assert_eq!(e.session.graph.frames.len(), 4);
-                assert_eq!(e.session.graph.nodes.len(), nested.nodes.len() + 2);
-                assert_eq!(e.session.graph.links.len(), nested.links.len() + 1);
+                assert_eq!(e.session.graph().frames.len(), 4);
+                assert_eq!(e.session.graph().nodes.len(), nested.nodes.len() + 2);
+                assert_eq!(e.session.graph().links.len(), nested.links.len() + 1);
                 assert_eq!(e.selected_frame(), Some(2));
             })?;
             key(cx, "delete")?;
             handle.update(cx, |e, _, _| {
-                assert_eq!(e.session.graph.frames.len(), 3);
-                assert_eq!(e.session.graph.nodes.len(), nested.nodes.len() + 2);
+                assert_eq!(e.session.graph().frames.len(), 3);
+                assert_eq!(e.session.graph().nodes.len(), nested.nodes.len() + 2);
                 e.history(false);
                 e.history(false);
-                assert_eq!(e.session.graph, nested);
-                e.session.graph.frames[1].move_contents = false;
+                assert_eq!(e.session.graph(), &nested);
+                e.session.fixture_graph_mut().frames[1].move_contents = false;
                 e.record_change("Toggle", vec![]);
                 e.begin_comment(1, [0., 0.], None);
                 e.move_comment([60., 70.]);
                 e.finish_canvas_drag();
-                assert_eq!(e.session.graph.frames[0], nested.frames[0]);
-                assert_eq!(e.session.graph.nodes, nested.nodes);
+                assert_eq!(e.session.graph().frames[0], nested.frames[0]);
+                assert_eq!(e.session.graph().nodes, nested.nodes);
                 e.clear_comments();
                 e.selected = Some(NodeId(1));
             })?;
@@ -342,8 +342,8 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
             key(cx, "alt-b")?;
             handle.update(cx, |e, _, _| {
                 assert!(e.canvas_state.navigation.open);
-                assert_eq!(e.session.graph.bookmarks.len(), 1);
-                assert_eq!(e.session.graph.bookmarks[0].parents.len(), 2);
+                assert_eq!(e.session.graph().bookmarks.len(), 1);
+                assert_eq!(e.session.graph().bookmarks[0].parents.len(), 2);
                 e.pan = [123., 456.];
                 e.zoom = 1.;
                 e.jump_bookmark(0);
@@ -361,14 +361,14 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 e.delete_canvas_selection();
                 e.jump_bookmark(0);
                 assert_eq!(e.selected_frame(), Some(0));
-                assert_eq!(e.session.graph.frames[0].key, nested.frames[1].key);
+                assert_eq!(e.session.graph().frames[0].key, nested.frames[1].key);
                 e.delete_canvas_selection();
                 e.jump_bookmark(0);
                 assert!(e.selected_frame().is_none());
                 assert!(e.status.contains("function"));
                 e.create_frame([25., 35.]);
-                assert_eq!(e.session.graph.frames[0].position, [25., 35.]);
-                assert!(nested.frames.iter().all(|f| f.key != e.session.graph.frames[0].key));
+                assert_eq!(e.session.graph().frames[0].position, [25., 35.]);
+                assert!(nested.frames.iter().all(|f| f.key != e.session.graph().frames[0].key));
                 e.delete_canvas_selection();
                 e.selected = Some(NodeId(2));
             })?;
@@ -381,9 +381,9 @@ fn group_drag_cancel_duplicate_and_frame_shortcuts() -> Result<()> {
                 }
                 e.apply_annotation(cx);
                 w.focus(&e.focus, cx);
-                assert_eq!(e.session.graph.notes[&NodeId(2)], "Tax amount");
+                assert_eq!(e.session.graph().notes[&NodeId(2)], "Tax amount");
                 e.history(false);
-                assert!(!e.session.graph.notes.contains_key(&NodeId(2)));
+                assert!(!e.session.graph().notes.contains_key(&NodeId(2)));
             })?;
             Ok(())
         },

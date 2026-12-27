@@ -1,6 +1,6 @@
-use super::Editor;
+use super::{Editor, canvas::Hint, graphite::{self as g, Icon, glyph}};
 use gpui::{
-    Context, CursorStyle, Div, DragMoveEvent, MouseButton, Pixels, Point, Render, Stateful, Window,
+    Context, CursorStyle, Div, DragMoveEvent, ElementId, MouseButton, Pixels, Point, Render, Stateful, Window,
     div, prelude::*, px, rgb,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ impl Pane {
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Explorer => "Explorer",
-            Self::Blueprint => "Project",
+            Self::Blueprint => "Outliner",
             Self::Details => "Details",
             Self::Console => "Console",
             Self::Source => "Source",
@@ -73,6 +73,21 @@ impl Pane {
             Self::Libraries => "Libraries",
             Self::References => "References",
             Self::Trace => "Debugger",
+        }
+    }
+}
+impl Pane {
+    const fn icon(self) -> Icon {
+        match self {
+            Self::Explorer => Icon::Folder,
+            Self::Blueprint => Icon::Graph,
+            Self::Details => Icon::PanelRight,
+            Self::Console => Icon::Console,
+            Self::Source => Icon::File,
+            Self::Problems => Icon::Alert,
+            Self::References => Icon::Link,
+            Self::Libraries => Icon::Library,
+            Self::Trace => Icon::Debug,
         }
     }
 }
@@ -124,9 +139,9 @@ impl Render for DragPane {
         div()
             .px_3()
             .py_2()
-            .bg(rgb(0x414751))
+            .bg(rgb(g::EDGE))
             .text_color(rgb(0xffffff))
-            .rounded_sm()
+            .rounded(gpui::px(g::CONTROL_RADIUS))
             .shadow_md()
             .child(self.0.label())
     }
@@ -153,52 +168,60 @@ impl Render for Resize {
     }
 }
 impl Editor {
-    pub(super) fn dock_tab(&self, pane: Pane, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn dock_tab(&self, pane: Pane, heading: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let zone = self.settings.dock.zone(pane);
+        let active = self.active_panes[zone.index()] == pane
+            && (zone != Zone::Bottom || self.settings.bottom);
+        let tint = if heading || active { g::TEXT } else { g::QUIET };
         div()
             .id(("dock-tab", pane.index()))
             .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(30.))
+            .px(px(8.))
             .whitespace_nowrap()
             .focusable()
             .tab_index(0)
-            .focus(|style| style.bg(rgb(0x455064)))
-            .px_3()
-            .py_2()
-            .text_size(px(12.))
+            .focus(|s| s.border_1().border_color(rgb(g::ACCENT)))
+            .rounded(px(g::CONTROL_RADIUS))
+            .text_size(px(if heading { 17. } else { 13. }))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_move()
-            .text_color(rgb(if self.active_panes[zone.index()] == pane {
-                0xf0f1f3
-            } else {
-                0xa6aab4
-            }))
-            .bg(rgb(if self.active_panes[zone.index()] == pane {
-                0x30343d
-            } else {
-                0x202329
-            }))
-            .hover(|style| style.bg(rgb(0x393e47)))
+            .text_color(rgb(tint))
+            .when(active && !heading, |s| s.bg(rgb(g::ACCENT_BG)))
+            .hover(|s| s.bg(rgb(g::HOVER)))
+            .when(!heading, |s| s.child(glyph(pane.icon(), if active { g::ACCENT } else { g::MUTED })))
             .child(pane.label())
+            .tooltip(move |_, cx| cx.new(|_| Hint(format!("{} · Drag to dock, double-click to detach", pane.label()))).into())
             .on_click(cx.listener(move |editor, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
                     editor.detach_pane(pane, cx);
+                } else {
+                    let was_closed = zone == Zone::Bottom && !editor.settings.bottom;
+                    editor.reveal_pane(pane);
+                    if was_closed {
+                        let saved = editor.save_settings();
+                        editor.report(saved);
+                    }
                 }
-                editor.active_panes[zone.index()] = pane;
                 cx.notify();
             }))
             .on_drag(DragPane(pane), |drag, _, _, cx| cx.new(|_| *drag))
     }
-    pub(super) fn dock_target(&self, zone: Zone, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn dock_target(&self, zone: Zone, id: impl Into<ElementId>, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
-            .id(("dock-zone", zone.index()))
+            .id(id)
             .flex()
             .flex_col()
             .min_w(px(0.))
             .min_h(px(0.))
-            .drag_over::<DragPane>(|style, _, _, _| style.bg(rgb(0x354658)))
+            .drag_over::<DragPane>(|style, _, _, _| style.bg(rgb(g::EDGE)))
             .on_drop(cx.listener(move |editor, drag: &DragPane, _, cx| {
                 let previous = editor.settings.dock.zone(drag.0);
                 editor.settings.dock.move_pane(drag.0, zone);
-                editor.active_panes[zone.index()] = drag.0;
+                editor.reveal_pane(drag.0);
                 if let Some(first) = editor.settings.dock.panes(previous).first()
                     && previous != zone
                     && editor.active_panes[previous.index()] == drag.0
@@ -235,15 +258,15 @@ impl Editor {
         div()
             .id(("dock-splitter", index))
             .flex_shrink_0()
-            .when(horizontal, |style| style.h(px(5.)).w_full())
-            .when(!horizontal, |style| style.w(px(5.)).h_full())
+            .when(horizontal, |style| style.h(px(g::SPLITTER)).w_full())
+            .when(!horizontal, |style| style.w(px(g::SPLITTER)).h_full())
             .cursor(if horizontal {
                 CursorStyle::ResizeUpDown
             } else {
                 CursorStyle::ResizeLeftRight
             })
-            .bg(rgb(0x171a1f))
-            .hover(|style| style.bg(rgb(0x536077)))
+            .bg(rgb(g::SUBTLE))
+            .hover(|style| style.bg(rgb(g::ACCENT_BG)))
             .on_drag(drag, |drag, _, window, cx| {
                 drag.start.set(window.mouse_position());
                 cx.new(|_| drag.clone())
@@ -402,8 +425,8 @@ impl Render for FloatingPane {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1b2026))
-            .text_color(rgb(0xdfe6ed))
+            .bg(rgb(g::STRIP))
+            .text_color(rgb(g::TEXT))
             .text_size(px(13.))
             .font_family("Segoe UI")
             .child(
@@ -412,14 +435,14 @@ impl Render for FloatingPane {
                     .items_center()
                     .justify_between()
                     .flex_wrap()
-                    .bg(rgb(0x303841))
+                    .bg(rgb(g::HOVER))
                     .child(
                         div()
                             .id("dock-back")
                             .px_3()
                             .py_1()
                             .cursor_pointer()
-                            .bg(rgb(0x303841))
+                            .bg(rgb(g::HOVER))
                             .child("Dock in editor")
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 let _ = view.editor.update(cx, |e, cx| {

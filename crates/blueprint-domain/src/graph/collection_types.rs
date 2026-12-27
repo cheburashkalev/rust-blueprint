@@ -68,6 +68,16 @@ impl CollectionShape {
         array.attrs.is_empty().then_some((shape, array))
     }
 
+    /// Element of an explicitly identified homogeneous collection, even
+    /// when no input pins exist yet. Tuples, pairs and repeats do not have
+    /// an appendable element type under this policy.
+    pub fn homogeneous_element_type(self, ty: &str) -> Option<String> {
+        if !matches!(self, Self::Vec | Self::Set | Self::Array) {
+            return None;
+        }
+        self.slots(ty, 1, false)?.pop().flatten()
+    }
+
     fn slots(self, ty: &str, count: usize, semantic: bool) -> Option<Vec<Option<String>>> {
         let parsed: Type = syn::parse_str(ty).ok()?;
         let mut shape = &parsed;

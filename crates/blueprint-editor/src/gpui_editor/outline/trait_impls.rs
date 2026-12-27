@@ -324,88 +324,6 @@ impl Editor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use anyhow::Result;
-    use std::process::Command;
-
-    #[test]
-    fn resolves_local_and_crate_qualified_trait_impls() -> Result<()> {
-        let source = r#"
-mod api {
-    pub trait Marker { fn mark(&self); }
-    pub struct Local;
-    impl Marker for Local {}
-    pub struct Qualified;
-    impl crate::api::Marker for Qualified {}
-    pub struct SelfQualified;
-    impl self::Marker for SelfQualified {}
-    mod inner {
-        pub struct Nested;
-        impl super::Marker for Nested {}
-    }
-}
-"#;
-        let functions = crate::project::reverse::Functions::parse(source)?;
-        assert_eq!(functions.traits.len(), 1);
-        assert_eq!(functions.trait_implementations.len(), 4);
-        let local = resolve_trait(&functions.trait_implementations[0], &functions.traits)
-            .context("local trait path")?;
-        let qualified = resolve_trait(&functions.trait_implementations[1], &functions.traits)
-            .context("crate-qualified trait path")?;
-        let self_qualified = resolve_trait(&functions.trait_implementations[2], &functions.traits)
-            .context("self-qualified trait path")?;
-        let super_qualified = resolve_trait(&functions.trait_implementations[3], &functions.traits)
-            .context("super-qualified trait path")?;
-        assert_eq!(local.name, "api::Marker");
-        assert_eq!(qualified.name, "api::Marker");
-        assert_eq!(self_qualified.name, "api::Marker");
-        assert_eq!(super_qualified.name, "api::Marker");
-
-        let generic_source = r#"
-trait Convert<T> {
-    fn convert<U>(&self, value: T, fallback: U) -> (T, U);
-}
-struct Small;
-impl Convert<u16> for Small {}
-"#;
-        let generic_functions = crate::project::reverse::Functions::parse(generic_source)?;
-        let generic_impl = generic_functions
-            .trait_implementations
-            .first()
-            .context("generic impl")?;
-        let generic_trait =
-            resolve_trait(generic_impl, &generic_functions.traits).context("generic trait")?;
-        let convert = generic_functions
-            .items
-            .iter()
-            .find(|function| function.is_trait_declaration())
-            .context("generic trait method")?;
-        let (signature, attributes) =
-            trait_method_signature(convert, generic_trait, generic_impl, generic_source)?;
-        assert!(signature.contains("value : u16"), "{signature}");
-        assert!(signature.contains("fallback : U"), "{signature}");
-        assert!(!signature.contains("value : T"), "{signature}");
-        let (generated, _) =
-            generic_impl.insert_method(generic_source, &signature, &attributes, "convert", "\n")?;
-        let dir = tempfile::tempdir()?;
-        let source_path = dir.path().join("specialized_trait.rs");
-        std::fs::write(&source_path, generated)?;
-        let output = Command::new("rustc")
-            .current_dir(dir.path())
-            .args(["--edition=2024", "--crate-type=lib"])
-            .arg(&source_path)
-            .output()?;
-        assert!(
-            output.status.success(),
-            "Specialized trait method signature did not compile:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(())
-    }
-}
-
 impl Editor {
     pub(in crate::gpui_editor) fn bound_calls(&self) -> Vec<crate::rust_nodes::RustFunction> {
         let Some(doc) = self.session.document.as_ref() else {
@@ -511,4 +429,86 @@ fn trait_calls(
         }
     }
     calls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+    use std::process::Command;
+
+    #[test]
+    fn resolves_local_and_crate_qualified_trait_impls() -> Result<()> {
+        let source = r#"
+mod api {
+    pub trait Marker { fn mark(&self); }
+    pub struct Local;
+    impl Marker for Local {}
+    pub struct Qualified;
+    impl crate::api::Marker for Qualified {}
+    pub struct SelfQualified;
+    impl self::Marker for SelfQualified {}
+    mod inner {
+        pub struct Nested;
+        impl super::Marker for Nested {}
+    }
+}
+"#;
+        let functions = crate::project::reverse::Functions::parse(source)?;
+        assert_eq!(functions.traits.len(), 1);
+        assert_eq!(functions.trait_implementations.len(), 4);
+        let local = resolve_trait(&functions.trait_implementations[0], &functions.traits)
+            .context("local trait path")?;
+        let qualified = resolve_trait(&functions.trait_implementations[1], &functions.traits)
+            .context("crate-qualified trait path")?;
+        let self_qualified = resolve_trait(&functions.trait_implementations[2], &functions.traits)
+            .context("self-qualified trait path")?;
+        let super_qualified = resolve_trait(&functions.trait_implementations[3], &functions.traits)
+            .context("super-qualified trait path")?;
+        assert_eq!(local.name, "api::Marker");
+        assert_eq!(qualified.name, "api::Marker");
+        assert_eq!(self_qualified.name, "api::Marker");
+        assert_eq!(super_qualified.name, "api::Marker");
+
+        let generic_source = r#"
+trait Convert<T> {
+    fn convert<U>(&self, value: T, fallback: U) -> (T, U);
+}
+struct Small;
+impl Convert<u16> for Small {}
+"#;
+        let generic_functions = crate::project::reverse::Functions::parse(generic_source)?;
+        let generic_impl = generic_functions
+            .trait_implementations
+            .first()
+            .context("generic impl")?;
+        let generic_trait =
+            resolve_trait(generic_impl, &generic_functions.traits).context("generic trait")?;
+        let convert = generic_functions
+            .items
+            .iter()
+            .find(|function| function.is_trait_declaration())
+            .context("generic trait method")?;
+        let (signature, attributes) =
+            trait_method_signature(convert, generic_trait, generic_impl, generic_source)?;
+        assert!(signature.contains("value : u16"), "{signature}");
+        assert!(signature.contains("fallback : U"), "{signature}");
+        assert!(!signature.contains("value : T"), "{signature}");
+        let (generated, _) =
+            generic_impl.insert_method(generic_source, &signature, &attributes, "convert", "\n")?;
+        let dir = tempfile::tempdir()?;
+        let source_path = dir.path().join("specialized_trait.rs");
+        std::fs::write(&source_path, generated)?;
+        let output = Command::new("rustc")
+            .current_dir(dir.path())
+            .args(["--edition=2024", "--crate-type=lib"])
+            .arg(&source_path)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "Specialized trait method signature did not compile:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
 }

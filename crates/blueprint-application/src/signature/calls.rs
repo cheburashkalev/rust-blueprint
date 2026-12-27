@@ -306,7 +306,7 @@ mod tests {
             "combine(7, left)"
         );
         let error = rewrite_call("combine(make_left(), right)", &change, false)
-            .unwrap_err()
+            .err().context("Expected a side-effect conflict")?
             .to_string();
         assert!(error.contains("evaluation order"), "{error}");
         Ok(())

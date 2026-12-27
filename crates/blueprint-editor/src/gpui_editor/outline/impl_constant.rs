@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{Draft, Editor, Functions, TextInput, quick, symbol_scope};
 use crate::gpui_editor::{
     inspector::{Properties, action},
@@ -94,7 +95,7 @@ fn update(
     let value = value.trim();
     let ident =
         syn::parse_str::<syn::Ident>(name).context("Enter a constant name such as DEFAULT_SEED")?;
-    ensure!(ident.to_string() == name, "Enter only the constant name");
+    ensure!(ident == name, "Enter only the constant name");
     let parsed = syn::parse_str::<syn::Type>(ty).context("Choose the constant type")?;
     ensure!(
         !matches!(parsed, syn::Type::Infer(_) | syn::Type::ImplTrait(_)),
@@ -271,7 +272,7 @@ impl Editor {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_color(rgb(0x9dcff4)).child(ty.to_owned()))
+                    .child(div().text_color(rgb(theme::ACCENT)).child(ty.to_owned()))
                     .child(div().child(value.to_owned())),
             );
             if draft.is_none() {
@@ -384,12 +385,12 @@ mod tests {
             .iter()
             .filter(|c| c.owner == "PCG32Fast");
         let mut inherent = constants.clone().filter(|c| c.trait_path.is_none());
-        let multiplier = inherent.next().unwrap();
+        let multiplier = inherent.next().ok_or_else(|| anyhow::anyhow!("Missing constant"))?;
         assert_eq!(
             (&*multiplier.name, &source[multiplier.value.clone()]),
             ("MULTIPLIER", "6364136223846793005")
         );
-        let seed = inherent.next().unwrap();
+        let seed = inherent.next().ok_or_else(|| anyhow::anyhow!("Missing constant"))?;
         assert_eq!(seed.name, "DEFAULT_SEED");
         assert_eq!(
             &source[seed.ty.clone()],

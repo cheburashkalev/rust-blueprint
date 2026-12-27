@@ -23,15 +23,14 @@ use blueprint_application::analysis::diagnostics::{Preview, mapped_pin};
 
 impl Editor {
     pub(super) fn select_local_issue(&mut self, id: NodeId) {
-        if !self.session.graph.nodes.contains_key(&id) {
+        if !self.session.graph().nodes.contains_key(&id) {
             return;
         }
         self.problem = Focus::default();
-        let mut invalid = self.session
-            .graph
+        let mut invalid = self.session.graph()
             .links
             .iter()
-            .filter(|l| l.to.node == id && self.session.graph.check_link(**l).is_err());
+            .filter(|l| l.to.node == id && self.session.graph().check_link(**l).is_err());
         if let Some(link) = invalid.next()
             && invalid.next().is_none()
         {
@@ -46,7 +45,7 @@ impl Editor {
 
     pub(super) fn next_problem(&mut self) -> Result<()> {
         if self.session.problems.is_empty() {
-            let local = self.session.graph.http_issues(&self.session.handlers);
+            let local = self.session.graph().http_issues(&self.session.handlers);
             ensure!(!local.is_empty(), "No node diagnostics");
             let i = self
                 .selected
@@ -94,7 +93,7 @@ impl Editor {
             if change {
                 let bookmark = self.session.document.as_ref().and_then(|d| {
                     let id = self.selected.or_else(|| {
-                        self.session.graph
+                        self.session.graph()
                             .nodes
                             .iter()
                             .find(|(_, n)| n.kind == Kind::Start)
@@ -120,24 +119,23 @@ impl Editor {
             editable = current.read_only_reason().is_none();
             if target.is_some() {
                 spans = current
-                    .source_spans(self.session.function, &self.session.graph)
+                    .source_spans(self.session.function, self.session.graph())
                     .unwrap_or_default();
                 self.canvas_state.selection.clear();
                 self.clear_comments();
                 self.selected = spans
                     .node_at(range.start)
-                    .filter(|id| self.session.graph.nodes.contains_key(id));
+                    .filter(|id| self.session.graph().nodes.contains_key(id));
                 if let Some(id) = self.selected {
                     if let Some(location) =
-                        super::visual_macros::diagnostic_location(&self.session.graph, id)
+                        super::visual_macros::diagnostic_location(self.session.graph(), id)
                     {
                         focus.caption.push_str(&format!(" · {location}"));
                     }
-                    focus.pin = mapped_pin(&self.session.graph, &spans, &range, id);
+                    focus.pin = mapped_pin(self.session.graph(), &spans, &range, id);
                     if let Some((output, pin)) = focus.pin {
                         self.selected = Some(pin.node);
-                        if let Some((name, _)) = self.session
-                            .graph
+                        if let Some((name, _)) = self.session.graph()
                             .nodes
                             .get(&pin.node)
                             .and_then(|node| node.pin(pin.slot, output))

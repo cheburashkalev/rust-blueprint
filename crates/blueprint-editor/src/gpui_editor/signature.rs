@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use super::{
     Editor,
     input::TextInput,
@@ -217,7 +218,7 @@ impl Editor {
                         .flex()
                         .gap_1()
                         .child(div().child(name))
-                        .child(div().text_color(gpui::rgb(0x8c939b)).child(":"))
+                        .child(div().text_color(gpui::rgb(theme::QUIET)).child(":"))
                         .child(div().child(ty)),
                 );
                 continue;
@@ -303,7 +304,7 @@ impl Editor {
                     output_type
                 },
             );
-        } else if let Some(ty) = self.session.graph.http_return_type() {
+        } else if let Some(ty) = self.session.graph().http_return_type() {
             output.value("Return type", ty);
             output.value("Defined by", "Return HTTP response");
         } else {
@@ -442,7 +443,7 @@ mod inline_tests {
             move |cx, handle| {
                 handle.update(cx, |e, _, cx| -> Result<()> {
                     for mutable in [true, false] {
-                        e.install_document(Document::open(&path)?, Some(0))?;
+                        e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
                         e.signature(cx);
                         e.toggle_receiver_mut(cx)?;
                         let saved = std::fs::read_to_string(&path)?;
@@ -452,7 +453,7 @@ mod inline_tests {
                             compact.contains(&format!("fnset({receiver},x:usize,y:usize,value:T)")),
                             "{saved}"
                         );
-                        let graph = Document::open(&path)?.select_graph(0)?;
+                        let graph = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
                         let pin = graph.nodes[&crate::graph::NodeId(0)]
                             .entry_input(1)
                             .context("receiver pin")?;
@@ -498,16 +499,15 @@ mod inline_tests {
             move |cx, handle| {
                 let window = AnyWindowHandle::from(handle);
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    e.install_document(Document::open(&path)?, Some(0))?;
-                    let original = e.session.graph.clone();
-                    e.session
-                        .graph
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                    let original = e.session.graph().clone();
+                    e.session.fixture_graph_mut()
                         .nodes
                         .get_mut(&crate::graph::NodeId(0))
                         .context("start")?
                         .position = [77., 99.];
                     e.changed();
-                    let moved = e.session.graph.clone();
+                    let moved = e.session.graph().clone();
                     e.signature(cx);
                     e.panel
                         .signature
@@ -516,29 +516,29 @@ mod inline_tests {
                         .inputs
                         .swap(0, 1);
                     e.save_signature(cx)?;
-                    let reordered = e.session.graph.clone();
+                    let reordered = e.session.graph().clone();
                     let after_source = fs::read_to_string(&path)?;
                     let after_layout = fs::read(&layout)?;
                     assert!(after_source.contains("right: i64, left: i64"));
-                    assert_eq!(e.session.edit_history.undo_len(), 2);
-                    e.install_document(Document::open(&path)?, Some(1))?;
-                    assert!(!e.session.edit_history.can_undo());
-                    e.install_document(Document::open(&path)?, Some(0))?;
-                    assert_eq!(e.session.edit_history.undo_len(), 2);
+                    assert_eq!(e.session.history().undo_len(), 2);
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(1))?;
+                    assert!(!e.session.history().can_undo());
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                    assert_eq!(e.session.history().undo_len(), 2);
                     e.history(false);
-                    assert_eq!(e.session.graph, moved);
+                    assert_eq!(e.session.graph(), &moved);
                     assert_eq!(fs::read_to_string(&path)?, source);
                     assert!(!layout.exists());
                     assert!(e.session.graph_needs_save());
                     e.history(false);
-                    assert_eq!(e.session.graph, original);
-                    e.install_document(Document::open(&path)?, Some(1))?;
-                    assert!(!e.session.edit_history.can_redo());
-                    e.install_document(Document::open(&path)?, Some(0))?;
-                    assert_eq!(e.session.edit_history.redo_len(), 2);
+                    assert_eq!(e.session.graph(), &original);
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(1))?;
+                    assert!(!e.session.history().can_redo());
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                    assert_eq!(e.session.history().redo_len(), 2);
                     e.history(true);
                     e.history(true);
-                    assert_eq!(e.session.graph, reordered);
+                    assert_eq!(e.session.graph(), &reordered);
                     assert_eq!(fs::read(&layout)?, after_layout);
                     assert_eq!(fs::read_to_string(&path)?, after_source);
                     fs::write(&path, "fn external() {}\n")?;
@@ -558,14 +558,13 @@ mod inline_tests {
                     assert!(e.console.contains("external()") && e.console.contains("difference"));
                     let future = r#"{"version":999,"views":null}"#;
                     fs::write(&layout, future)?;
-                    e.install_document(Document::open(&path)?, Some(0))?;
-                    assert!(!e.session.edit_history.can_undo());
-                    let before = e.session.graph.clone();
-                    e.session
-                        .graph
+                    e.install_document(Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?, Some(0))?;
+                    assert!(!e.session.history().can_undo());
+                    let before = e.session.graph().clone();
+                    e.session.fixture_graph_mut()
                         .add(crate::graph::Kind::Integer, [30., 30.])?;
                     e.changed();
-                    assert_eq!(e.session.graph, before);
+                    assert_eq!(e.session.graph(), &before);
                     assert!(e.save().is_err());
                     assert_eq!(fs::read_to_string(&layout)?, future);
                     assert_eq!(fs::read_to_string(&path)?, "fn external() {}\n");
@@ -585,7 +584,7 @@ mod inline_tests {
         let mut source = "type Dimensions = (usize,usize); struct Matrix2<T: Default + Clone>(Vec<T>); impl<T: Default + Clone> Matrix2<T> { pub fn new(&self, dimensions: Dimensions) {} }".to_owned();
         for step in 0..3 {
             std::fs::write(&path, &source)?;
-            let document = Document::open(&path)?;
+            let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
             let graph = document.select_graph(0)?;
             let mut settings = document.functions.items[0].settings(&source)?;
             match step {
@@ -605,7 +604,7 @@ mod inline_tests {
             "{source}"
         );
         std::fs::write(&path, &source)?;
-        Document::open(&path)?.select_graph(0)?;
+        Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?.select_graph(0)?;
         Ok(())
     }
 
@@ -615,7 +614,7 @@ mod inline_tests {
         let path = directory.path().join("lib.rs");
         let source = "fn difference(left: i64, right: i64) -> i64 { left - right }\n";
         std::fs::write(&path, source)?;
-        let document = Document::open(&path)?;
+        let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let graph = document.select_graph(0)?;
         let mut settings = document.functions.items[0].settings(source)?;
         settings.inputs.swap(0, 1);
@@ -658,7 +657,7 @@ mod inline_tests {
             &path,
             "fn value(old: i64) -> i64 { old + 1 }\nfn untouched() {}\n",
         )?;
-        let document = Document::open(&path)?;
+        let document = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
         let mut graph = document.select_graph(0)?;
         let literal = graph
             .nodes

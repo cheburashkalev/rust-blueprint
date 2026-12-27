@@ -94,10 +94,8 @@ impl Graph {
         if let Err(e) = self.index_labels(&self.links, None, |_| None) {
             self.nodes
                 .get_mut(&id)
-                .unwrap()
-                .syntax
-                .as_mut()
-                .unwrap()
+                .and_then(|node| node.syntax.as_mut())
+                .context("Missing Index syntax during rollback")?
                 .fragments[0] = previous;
             return Err(e);
         }
@@ -301,15 +299,15 @@ mod tests {
                     .nodes
                     .iter()
                     .find(|(_, n)| !n.return_type.is_empty())
-                    .unwrap()
+                    .context("Return node missing")?
                     .0;
                 let id = g.place(
                     NODE_TEMPLATES
                         .as_ref()
-                        .unwrap()
+                        .map_err(|e| anyhow::anyhow!("Invalid templates: {e}"))?
                         .iter()
                         .find(|t| t.label == "Index")
-                        .unwrap()
+                        .context("Missing template")?
                         .node
                         .clone(),
                     [0., 0.],
@@ -361,20 +359,20 @@ mod assignment_tests {
 
     #[test]
     fn index_assignment_checks_target_in_either_order() -> Result<()> {
-        let template = |label: &str| {
-            NODE_TEMPLATES
+        let template = |label: &str| -> Result<Node> {
+            Ok(NODE_TEMPLATES
                 .as_ref()
-                .unwrap()
+                .map_err(|e| anyhow::anyhow!("Invalid templates: {e}"))?
                 .iter()
                 .find(|t| t.label == label)
-                .unwrap()
+                .context("Missing template")?
                 .node
-                .clone()
+                .clone())
         };
         for (target, slot) in [
             (Node::new(Kind::RustAssign(Assignment::Set, true)), 2),
             (Node::new(Kind::RustAssign(Assignment::Add, true)), 2),
-            (template("Assignment value"), 0),
+            (template("Assignment value")?, 0),
         ] {
             for reverse in [false, true] {
                 for ty in ["&Vec<T>", "&[T]", "&mut Vec<T>", "&mut [T]"] {
@@ -383,7 +381,7 @@ mod assignment_tests {
                         name: "xs".into(),
                         rust_type: ty.into(),
                     }]);
-                    let index = g.place(template("Index"), [0., 0.])?;
+                    let index = g.place(template("Index")?, [0., 0.])?;
                     let assign = g.place(target.clone(), [0., 0.])?;
                     let collection = Link {
                         from: Pin {
@@ -428,7 +426,7 @@ mod assignment_tests {
                         assert!(g.can_connect(links[1], None).is_err());
                         assert!(
                             g.connect(links[1])
-                                .unwrap_err()
+                                .err().context("Expected connection rejection")?
                                 .to_string()
                                 .contains("shared reference")
                         );

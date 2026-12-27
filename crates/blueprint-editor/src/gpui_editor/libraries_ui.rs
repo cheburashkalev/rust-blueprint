@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use gpui::{Context, div, prelude::*, px, rgb};
 
 use super::{Editor, TextInput, registry};
@@ -10,9 +11,9 @@ fn button(
         .id(id)
         .px_2()
         .py_1()
-        .rounded_sm()
-        .bg(rgb(0x292c33))
-        .hover(|s| s.bg(rgb(0x3b3f49)))
+        .rounded(gpui::px(theme::CONTROL_RADIUS))
+        .bg(rgb(theme::SUBTLE))
+        .hover(|s| s.bg(rgb(theme::HOVER)))
         .cursor_pointer()
         .child(label.into())
 }
@@ -31,7 +32,7 @@ impl Editor {
         };
         panel = panel.child(
             div()
-                .text_color(rgb(0x9aa0ac))
+                .text_color(rgb(theme::QUIET))
                 .child(manifest.display().to_string()),
         );
         let mut search = div().flex().gap_2().items_center();
@@ -94,7 +95,7 @@ impl Editor {
                 browse = browse.child(
                     div()
                         .text_size(px(11.))
-                        .text_color(rgb(0x9aa0ac))
+                        .text_color(rgb(theme::QUIET))
                         .child(description.clone()),
                 );
             }

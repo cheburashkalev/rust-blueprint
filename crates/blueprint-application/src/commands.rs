@@ -14,6 +14,9 @@ impl EditorSession {
     /// Apply transient positions for a drag, or restore the captured positions on Escape.
     /// The caller checkpoints only once on mouse-up.
     pub fn preview_node_positions(&mut self, starts: &BTreeMap<NodeId, [f32; 2]>, shift: [f32; 2]) {
+        if self.is_read_only() {
+            return;
+        }
         for (id, start) in starts {
             if let Some(node) = self.graph.nodes.get_mut(id) {
                 node.position = [start[0] + shift[0], start[1] + shift[1]];
@@ -22,9 +25,21 @@ impl EditorSession {
     }
 
     /// Carry folded frames and only wire routes whose two endpoints moved together.
-    pub fn carry_group_layout(&mut self, anchor: NodeId, starts: &BTreeMap<NodeId, [f32; 2]>, folded_frames: &[usize]) {
-        let Some(start) = starts.get(&anchor) else { return };
-        let Some(end) = self.graph.nodes.get(&anchor).map(|node| node.position) else { return };
+    pub fn carry_group_layout(
+        &mut self,
+        anchor: NodeId,
+        starts: &BTreeMap<NodeId, [f32; 2]>,
+        folded_frames: &[usize],
+    ) {
+        if self.is_read_only() {
+            return;
+        }
+        let Some(start) = starts.get(&anchor) else {
+            return;
+        };
+        let Some(end) = self.graph.nodes.get(&anchor).map(|node| node.position) else {
+            return;
+        };
         let delta = [end[0] - start[0], end[1] - start[1]];
         let moved = |at: &mut [f32; 2]| *at = [at[0] + delta[0], at[1] + delta[1]];
         for &index in folded_frames {
@@ -33,13 +48,16 @@ impl EditorSession {
             }
         }
         for route in &mut self.graph.routes {
-            if starts.contains_key(&route.link.from.node) && starts.contains_key(&route.link.to.node) {
+            if starts.contains_key(&route.link.from.node)
+                && starts.contains_key(&route.link.to.node)
+            {
                 route.points.iter_mut().for_each(moved);
             }
         }
     }
 
     pub fn paste(&mut self, fragment: Fragment, at: [f32; 2]) -> Result<BTreeSet<NodeId>> {
+        self.ensure_editable()?;
         fragment.insert(&mut self.graph, at)
     }
 
@@ -51,6 +69,7 @@ impl EditorSession {
         to: Option<(Pin, usize)>,
         hint: Option<&str>,
     ) -> Result<NodeId> {
+        self.ensure_editable()?;
         let id = self.graph.place(node, at)?;
         let link = from
             .map(|(from, slot)| Link {
@@ -64,7 +83,8 @@ impl EditorSession {
                 })
             });
         if let Some(link) = link
-            && let Err(error) = self.validate_break_link(link, None)
+            && let Err(error) = self
+                .validate_break_link(link, None)
                 .and_then(|()| self.graph.connect_with_hint(link, hint))
         {
             self.graph.nodes.remove(&id);
@@ -74,6 +94,9 @@ impl EditorSession {
     }
 
     pub fn remove_nodes(&mut self, selection: &mut BTreeSet<NodeId>) {
+        if self.is_read_only() {
+            return;
+        }
         selection.retain(|id| {
             self.graph
                 .nodes
@@ -93,6 +116,9 @@ impl EditorSession {
     }
 
     pub fn disconnect(&mut self, link: Link) {
+        if self.is_read_only() {
+            return;
+        }
         self.graph.links.retain(|old| *old != link);
     }
 
@@ -112,6 +138,9 @@ impl EditorSession {
     }
 
     pub fn apply_wire(&mut self, plan: ConnectionPlan, original: Option<Link>) {
+        if self.is_read_only() {
+            return;
+        }
         let links = plan.links;
         if let (Some(old), Some(&new)) = (original, links.last())
             && let Some(route) = self.graph.routes.iter_mut().find(|r| r.link == old)
@@ -119,5 +148,41 @@ impl EditorSession {
             route.link = new;
         }
         self.graph.links = links;
+    }
+}
+
+impl EditorSession {
+    pub fn place(&mut self, node: Node, position: [f32; 2]) -> Result<NodeId> {
+        self.ensure_editable()?;
+        self.graph.place(node, position)
+    }
+    pub fn project_pin(
+        &mut self,
+        edit: crate::project::projections::PinEdit,
+        pin: Pin,
+        output: bool,
+    ) -> Result<NodeId> {
+        self.ensure_editable()?;
+        edit.apply(&mut self.graph, pin, output)
+    }
+    pub fn insert_adapter(
+        &mut self,
+        link: Link,
+        moving: Option<Link>,
+        adapter: &crate::graph::Adapter,
+        pos: [f32; 2],
+    ) -> Result<NodeId> {
+        self.ensure_editable()?;
+        self.graph.insert_adapter(link, moving, adapter, pos)
+    }
+    pub fn insert_into_wire_at(
+        &mut self,
+        wire: Link,
+        id: NodeId,
+        slots: (usize, usize),
+        segment: usize,
+    ) -> Result<()> {
+        self.ensure_editable()?;
+        self.graph.insert_into_wire_at(wire, id, slots, segment)
     }
 }

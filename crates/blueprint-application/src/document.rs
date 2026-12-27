@@ -1,6 +1,4 @@
 use std::path::{Path, PathBuf};
-#[cfg(any(test, feature = "test-support"))]
-use std::{fs, io::Write};
 
 use super::history::FileEdit;
 use anyhow::{Context, Result, ensure};
@@ -94,14 +92,6 @@ fn read_optional_with(store: &dyn crate::ports::DocumentStore, path: &Path) -> R
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
 
 impl Document {
     pub fn template_use_graphs(&self) -> impl Iterator<Item = (&str, usize, &Graph)> {
@@ -138,9 +128,10 @@ impl Document {
         }
         Ok(edits)
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::read_document(path, true)
+
+    #[cfg(feature = "test-support")]
+    pub fn fixture_layout(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(&self.sidecar)?)
     }
 
     pub fn open_with(store: &dyn crate::ports::DocumentStore, path: &Path) -> Result<Self> {
@@ -166,11 +157,6 @@ impl Document {
         Self::hydrate(path, identity, source, layout, read_only)
     }
 
-    /// Indexing must never recover a pending save or write a sidecar.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_search(path: &Path) -> Result<Self> {
-        Self::read_document(path, false)
-    }
 
     pub fn search_stamp(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -189,25 +175,6 @@ impl Document {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn read_document(path: &Path, recover: bool) -> Result<Self> {
-        Self::check_path(path)?;
-        let identity = fs::canonicalize(path)?;
-        let read_only = if recover {
-            persistence::recover(&identity)
-                .err()
-                .map(|error| format!("Unfinished save. {error:#}"))
-        } else {
-            ensure!(
-                !persistence::pending_path(&identity).try_exists()?,
-                "Pending save"
-            );
-            None
-        };
-        let source = fs::read_to_string(&identity)?;
-        let sidecar_bytes = read_optional(&sidecar_path(&identity))?;
-        Self::hydrate(path, identity, source, sidecar_bytes, read_only)
-    }
 
     fn hydrate(path: &Path, identity: PathBuf, source: String, sidecar_bytes: Option<Vec<u8>>, mut read_only: Option<String>) -> Result<Self> {
         let functions = Functions::parse(&source)?;
@@ -676,20 +643,6 @@ impl Document {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn save_source(&mut self, source: &str) -> Result<()> {
-        let functions = Functions::parse(source)?;
-        self.check_snapshot()?;
-        let file = persistence::stage(&self.identity, source.as_bytes())?;
-        file.as_file()
-            .set_permissions(fs::metadata(&self.identity)?.permissions())?;
-        self.check_snapshot()?;
-        file.persist(&self.identity)?;
-        self.source = source.to_owned();
-        self.functions = functions;
-        self.revision = self.revision.next();
-        Ok(())
-    }
 
     pub fn save_type_parameters(&mut self, store:&dyn crate::ports::DocumentStore, source: &str) -> Result<()> {
         self.check_snapshot_with(store)?;
@@ -735,37 +688,11 @@ impl Document {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn check_snapshot(&self) -> Result<()> {
-        self.ensure_writable()?;
-        ensure!(
-            !persistence::pending_path(&self.identity).try_exists()?,
-            "Unfinished save. Reopen the file before saving."
-        );
-        self.check_pair()
-    }
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn check_pair(&self) -> Result<()> {
-        self.conflict.set(true);
-        ensure!(
-            read_optional(&sidecar_path(&self.identity))? == self.sidecar_bytes,
-            "Graph layout changed on disk. Reopen the file before saving."
-        );
-        ensure!(
-            fs::canonicalize(&self.path)? == self.identity
-                && fs::read_to_string(&self.identity)? == self.source,
-            "{} changed on disk. Reopen it before saving.",
-            self.path.display()
-        );
-        self.conflict.set(false);
-        Ok(())
-    }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn save_graph(&mut self, index: usize, graph: &Graph) -> Result<()> {
+    pub fn save_graph_with(&mut self, store:&dyn crate::ports::DocumentStore, index: usize, graph: &Graph) -> Result<()> {
         let camera = self.select_camera(index).unwrap_or(([0.0; 2], 1.0, None));
-        self.save_view(index, graph, camera)
+        self.save_view_with(store,index, graph, camera)
     }
 }
 #[path = "document_conflict.rs"]

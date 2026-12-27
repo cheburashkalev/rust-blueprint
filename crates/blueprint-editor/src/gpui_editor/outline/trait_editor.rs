@@ -294,10 +294,12 @@ fn add(source: &str, key: &str, kind: Field) -> Result<String> {
         Field::Const => "CONST_",
         _ => "method_",
     };
-    let name = (1..)
-        .map(|i| format!("{prefix}{i}"))
-        .find(|n| !names.contains(n))
-        .unwrap();
+    let mut index = 1;
+    let name = loop {
+        let candidate = format!("{prefix}{index}");
+        if !names.contains(&candidate) { break candidate; }
+        index += 1;
+    };
     let member = match kind {
         Field::Type => format!("type {name};"),
         Field::Const => format!("const {name}: usize;"),

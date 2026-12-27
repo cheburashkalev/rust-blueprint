@@ -361,7 +361,7 @@ mod tests {
                     "struct Label { title: &str }\nstruct Other { value: &str }\nfn main() {}\n";
                 fs::write(&path, source)?;
                 handle.update(cx, |e, _, cx| -> Result<()> {
-                    let doc = Document::open(&path)?;
+                    let doc = Document::open_with(&blueprint_infrastructure::storage::Disk, &path)?;
                     let graph = doc.select_graph(0)?;
                     e.session.document = Some(doc);
                     e.session.function = 0;

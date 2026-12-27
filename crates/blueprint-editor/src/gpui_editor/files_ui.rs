@@ -1,3 +1,4 @@
+use crate::gpui_editor::graphite as theme;
 use std::{
     path::PathBuf,
     sync::mpsc::{Receiver, TryRecvError},
@@ -6,11 +7,12 @@ use std::{
 use crate::gpui_editor::{
     Form,
     details::button,
+    graphite::{self, Icon},
     shell::Command,
-    sidebar::{filename, item},
+    sidebar::{explorer_item, filename},
 };
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Entity, Focusable, MouseButton, Window, div, prelude::*, rgb};
+use gpui::{Context, Entity, Focusable, MouseButton, Window, div, prelude::*, px, rgb};
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult};
 
 use crate::gpui_editor::{Editor, document::Document, input::TextInput, symbols};
@@ -73,7 +75,7 @@ impl Action {
 impl Editor {
     pub(in crate::gpui_editor) fn explorer(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let mut panel =
-            div().flex().flex_col().min_w_0().capture_any_mouse_down(
+            div().flex().flex_col().min_w_0().bg(rgb(graphite::DOCK)).capture_any_mouse_down(
                 cx.listener(|e, _, _, _| e.file_actions.context_press = None),
             );
         let Some(project) = &self.session.project else {
@@ -161,7 +163,7 @@ impl Editor {
                 }
             }
             if let Some(error) = &self.file_actions.error {
-                panel = panel.child(div().text_color(rgb(0xf6b1a0)).child(error.clone()));
+                panel = panel.child(div().text_color(rgb(theme::ERROR_TEXT)).child(error.clone()));
             }
             return panel;
         }
@@ -173,15 +175,24 @@ impl Editor {
             .or_else(|| active.and_then(|p| p.parent()).map(|p| p.to_owned()));
         let filter = self.sidebar.file_filter.field("Filter files…", cx);
         let query = filter.read(cx).value().trim().to_lowercase();
-        let mut toolbar = div().flex().items_center().gap_1().px_2().py_1().child(
-            div()
-                .flex_1()
-                .truncate()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(root_name),
-        );
+        let mut toolbar = div()
+            .h(px(36.))
+            .px(px(3.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(graphite::glyph(Icon::Folder, graphite::QUIET))
+            .child(
+                div().flex_1().min_w_0().truncate().text_size(px(14.))
+                    .text_color(rgb(graphite::TEXT))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(root_name),
+            );
         if let Some(dir) = destination {
-            toolbar = toolbar.child(button("file-new", "+ New").on_click(cx.listener(
+            toolbar = toolbar.child(button("file-new", "+ New")
+                .flex_shrink_0().px(px(6.)).min_h(px(24.))
+                .bg(rgb(graphite::HOVER))
+                .on_click(cx.listener(
                 move |e, _, _, cx| {
                     e.file_actions.target = Some(dir.clone());
                     e.file_actions.new_only = true;
@@ -190,8 +201,10 @@ impl Editor {
             )));
         }
         panel = panel
-            .child(toolbar)
-            .child(div().px_2().pb_1().child(filter));
+            .px(px(14.))
+            .pt(px(7.))
+            .child(filter)
+            .child(toolbar);
         let mut rows = Vec::new();
         self.sidebar
             .files
@@ -200,31 +213,26 @@ impl Editor {
             return panel.child(
                 div()
                     .p_2()
-                    .text_color(rgb(0xa6aab4))
+                    .text_color(rgb(graphite::QUIET))
                     .child("No matching files"),
             );
         }
         for (i, (path, depth, folder)) in rows.into_iter().enumerate() {
             let expanded = !query.is_empty() || !self.sidebar.closed_folders.contains(path);
-            let mark = if folder {
-                if expanded { "▾" } else { "▸" }
-            } else {
-                "rs"
-            };
             let context_path = path.to_owned();
             let open_path = context_path.clone();
             let pressed_path = context_path.clone();
-            let row = item(
+            let row = explorer_item(
                 ("explorer-entry", i),
-                mark,
                 filename(path),
                 depth,
-                self.sidebar
-                    .selected_folder
-                    .as_ref()
-                    .or(active)
-                    .is_some_and(|p| p == path),
-                if folder { 0xe4bc79 } else { 0x87c1df },
+                folder,
+                expanded,
+                if folder {
+                    self.sidebar.selected_folder.as_deref() == Some(path)
+                } else {
+                    active.is_some_and(|p| p == path)
+                },
             )
             .on_mouse_down(
                 MouseButton::Right,

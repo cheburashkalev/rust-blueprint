@@ -175,21 +175,21 @@ fn comment_resize_native_all_sides_selection_history_and_persistence() -> Result
                     let before = &graph.frames[0];
                     let (position, size) = side.resize(before.position, before.size, d);
                     handle.update(cx, |e, _, _| -> Result<()> {
-                        let actual = &e.session.graph.frames[0];
+                        let actual = &e.session.graph().frames[0];
                         for axis in 0..2 {
                             anyhow::ensure!((actual.position[axis] - position[axis]).abs() < 0.01);
                             anyhow::ensure!((actual.size[axis] - size[axis]).abs() < 0.01);
                         }
                         anyhow::ensure!(e.selected_frame() == Some(0));
-                        anyhow::ensure!(e.session.edit_history.undo_len() == 1);
-                        anyhow::ensure!(e.session.graph.frames[1..] == graph.frames[1..]);
-                        anyhow::ensure!(e.session.graph.nodes == graph.nodes);
-                        anyhow::ensure!(e.session.graph.links == graph.links && e.session.graph.routes == graph.routes);
+                        anyhow::ensure!(e.session.history().undo_len() == 1);
+                        anyhow::ensure!(e.session.graph().frames[1..] == graph.frames[1..]);
+                        anyhow::ensure!(e.session.graph().nodes == graph.nodes);
+                        anyhow::ensure!(e.session.graph().links == graph.links && e.session.graph().routes == graph.routes);
                         Ok(())
                     })??;
                     key(cx, "ctrl-z")?;
                     handle.update(cx, |e, _, _| -> Result<()> {
-                        anyhow::ensure!(e.session.graph == graph, "one Undo did not restore comment");
+                        anyhow::ensure!(e.session.graph() == &graph, "one Undo did not restore comment");
                         Ok(())
                     })??;
                 }
@@ -198,12 +198,12 @@ fn comment_resize_native_all_sides_selection_history_and_persistence() -> Result
             reset(cx, 1.)?;
             anyhow::ensure!(gesture(cx, [200., 120.], [414., 348.], 1, true)? == Some(TopLeft));
             handle.update(cx, |e, _, _| -> Result<()> {
-                anyhow::ensure!(e.session.graph == graph && !e.session.edit_history.can_undo(), "Esc changed the graph");
+                anyhow::ensure!(e.session.graph() == &graph && !e.session.history().can_undo(), "Esc changed the graph");
                 Ok(())
             })??;
             anyhow::ensure!(gesture(cx, [200., 120.], [414., 348.], 1, false)? == Some(TopLeft));
             handle.update(cx, |e, _, _| -> Result<()> {
-                let f = &e.session.graph.frames[0];
+                let f = &e.session.graph().frames[0];
                 anyhow::ensure!(f.position == [540., 414.] && f.size == [160., 96.], "min size or fixed anchor changed");
                 Ok(())
             })??;
@@ -212,7 +212,7 @@ fn comment_resize_native_all_sides_selection_history_and_persistence() -> Result
             key(cx, "ctrl-s")?;
             handle.update(cx, |e, _, _| -> Result<()> {
                 let loaded = crate::project::open_using(e.services.documents, &path, &e.session.plugins)?;
-                anyhow::ensure!(loaded == e.session.graph && loaded.links == graph.links, "save/reopen mismatch");
+                anyhow::ensure!(&loaded == e.session.graph() && loaded.links == graph.links, "save/reopen mismatch");
                 Ok(())
             })??;
 
@@ -238,26 +238,26 @@ fn comment_resize_native_all_sides_selection_history_and_persistence() -> Result
             })??;
             anyhow::ensure!(gesture(cx, wire_point, [0., 0.], 2, false)?.is_none());
             handle.update(cx, |e, _, _| -> Result<()> {
-                anyhow::ensure!(e.session.graph.route_points(hit_wire).len()
+                anyhow::ensure!(e.session.graph().route_points(hit_wire).len()
                     == graph.route_points(hit_wire).len() + 1, "comment edge stole the wire's double-click");
-                anyhow::ensure!(e.session.graph.frames == graph.frames);
+                anyhow::ensure!(e.session.graph().frames == graph.frames);
                 Ok(())
             })??;
             key(cx, "ctrl-z")?;
             anyhow::ensure!(gesture(cx, [407., 133.], [0., 0.], 2, false)?.is_none());
             handle.update(cx, |e, _, _| -> Result<()> {
                 anyhow::ensure!(e.selected_frame() == Some(0) && e.canvas_state.comments.edit.is_some(), "title no longer opens editor");
-                anyhow::ensure!(e.session.graph == graph);
+                anyhow::ensure!(e.session.graph() == &graph);
                 Ok(())
             })??;
             key(cx, "escape")?;
             anyhow::ensure!(gesture(cx, [407., 133.], [16., 14.], 1, false)?.is_none());
             handle.update(cx, |e, _, _| -> Result<()> {
-                anyhow::ensure!(e.session.graph.frames[0].position == [216., 134.]);
-                anyhow::ensure!(e.session.graph.frames[0].size == graph.frames[0].size);
-                anyhow::ensure!(e.session.graph.frames[1].position == [446., 385.]);
-                anyhow::ensure!(e.session.graph.nodes[&NodeId(1)].position == [269., 192.]);
-                anyhow::ensure!(e.session.graph.route_points(wire) == [[413., 281.], [216., 487.]]);
+                anyhow::ensure!(e.session.graph().frames[0].position == [216., 134.]);
+                anyhow::ensure!(e.session.graph().frames[0].size == graph.frames[0].size);
+                anyhow::ensure!(e.session.graph().frames[1].position == [446., 385.]);
+                anyhow::ensure!(e.session.graph().nodes[&NodeId(1)].position == [269., 192.]);
+                anyhow::ensure!(e.session.graph().route_points(wire) == [[413., 281.], [216., 487.]]);
                 Ok(())
             })??;
             Ok(())

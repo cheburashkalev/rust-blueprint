@@ -109,7 +109,8 @@ fn updated_header(
     occupied.extend(bindings.0.values().cloned());
     for param in &new.params {
         let name = parameter_name(param);
-        if !bindings.0.contains_key(&name) {
+        if let std::collections::btree_map::Entry::Vacant(entry) = bindings.0.entry(name) {
+            let name = entry.key();
             let mut local = name.clone();
             for suffix in 1.. {
                 if occupied.insert(local.clone()) {
@@ -117,7 +118,7 @@ fn updated_header(
                 }
                 local = format!("{name}{suffix}");
             }
-            bindings.0.insert(name, local);
+            entry.insert(local);
         }
     }
     let header = impl_header(owner, &bindings.apply(new));

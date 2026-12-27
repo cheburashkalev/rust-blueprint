@@ -44,13 +44,14 @@ fn is_flow(g: &Graph, id: NodeId) -> bool {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn selection(
+    store:&dyn DocumentStore,
     doc: &Document,
     index: usize,
     g: &Graph,
     ids: &BTreeSet<NodeId>,
     name: &str,
 ) -> Result<Input> {
-    doc.check_snapshot()?;
+    doc.check_snapshot_with(store)?;
     selection_from_snapshot(doc, index, g, ids, name)
 }
 

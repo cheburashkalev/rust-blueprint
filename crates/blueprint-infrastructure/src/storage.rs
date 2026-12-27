@@ -304,3 +304,7 @@ mod manifest_tests;
 
 #[path = "document_io.rs"]
 mod document_io;
+
+#[cfg(test)]
+#[path="recovery_tests.rs"]
+mod recovery_tests;
