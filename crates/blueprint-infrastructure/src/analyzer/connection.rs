@@ -14,6 +14,7 @@ pub(super) struct Connection {
     stop: Arc<AtomicBool>,
     next_id: u64,
     initialized: bool,
+    semantic_legend: Value,
     documents: BTreeMap<PathBuf, (u64, Arc<str>)>,
 }
 
@@ -66,6 +67,7 @@ impl Connection {
             stop,
             next_id: 2,
             initialized: false,
+            semantic_legend: Value::Null,
             documents: BTreeMap::new(),
         };
         let root_uri = uri(root)?;
@@ -79,7 +81,19 @@ impl Connection {
         client.process.send(json!({"id":1,"method":"initialize","params":{
             "processId":std::process::id(),"rootUri":root_uri.as_str(),"workspaceFolders":[{"uri":root_uri.as_str(),"name":"project"}],
             "initializationOptions":options,"capabilities":{"experimental":{"serverStatusNotification":true},
-            "workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","quickfix"]}}},"definition":{"linkSupport":true},"hover":{"contentFormat":["markdown"]}}}
+            "workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{
+                "semanticTokens":{
+                    "requests":{"full":true},"formats":["relative"],
+                    "tokenTypes":["namespace","type","class","enum","interface","struct","typeParameter",
+                        "parameter","variable","property","enumMember","function","method","macro","keyword",
+                        "modifier","comment","string","number","operator","decorator","builtinType","const",
+                        "static","lifetime","typeAlias","union","boolean","selfKeyword","selfTypeKeyword",
+                        "attribute","derive","escapeSequence","formatSpecifier","label","toolModule"],
+                    "tokenModifiers":["declaration","definition","readonly","static","deprecated","async",
+                        "mutable","reference","constant","defaultLibrary","unsafe","documentation"],
+                    "multilineTokenSupport":false,"overlappingTokenSupport":false
+                },
+                "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","quickfix"]}}},"definition":{"linkSupport":true},"hover":{"contentFormat":["markdown"]}}}
         }}))?;
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
@@ -90,6 +104,8 @@ impl Connection {
                     "Analyzer initialization failed: {}",
                     msg["error"]
                 );
+                client.semantic_legend =
+                    msg["result"]["capabilities"]["semanticTokensProvider"]["legend"].clone();
                 client
                     .process
                     .send(json!({"method":"initialized","params":{}}))?;
@@ -200,7 +216,7 @@ impl Connection {
                 .get(lines[line]..*offset)
                 .context("Invalid analyzer position")?;
             let mut params = params.clone();
-            if params.get("position").is_none() {
+            if method != "textDocument/semanticTokens/full" && params.get("position").is_none() {
                 params["position"] = json!({"line":line,"character":prefix.encode_utf16().count()});
             }
             params["textDocument"] = json!({"uri":file.as_str()});
@@ -227,7 +243,13 @@ impl Connection {
             if let Some(e) = msg.get("error") {
                 error = Some(e["message"].as_str().unwrap_or("Request failed").to_owned());
             }
-            replies[usize::try_from(id - first)?] = msg["result"].clone();
+            let index = usize::try_from(id - first)?;
+            let mut result = msg["result"].clone();
+            // Indices in a token stream are local to this server connection.
+            if queries[index].1 == "textDocument/semanticTokens/full" && result.is_object() {
+                result["legend"] = self.semantic_legend.clone();
+            }
+            replies[index] = result;
             pending -= 1;
         }
         if let Some(error) = error {

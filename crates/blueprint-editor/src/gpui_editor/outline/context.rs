@@ -423,7 +423,7 @@ impl Editor {
         Ok(())
     }
 
-    fn find_context_references(
+    pub(in crate::gpui_editor) fn find_context_references(
         &mut self,
         target: &ContextTarget,
         cx: &mut Context<Self>,
@@ -495,9 +495,7 @@ impl Editor {
             super::super::analyzer::Query::References,
             document.revision().value(),
         )?;
-        self.graph_references.clear();
-        self.reference_query = Some(query_label);
-        self.reference_type = match target {
+        let identity = match target {
             ContextTarget::Type { key, kind }
                 if *kind == crate::project::custom_types::TypeKind::Structure =>
             {
@@ -510,6 +508,7 @@ impl Editor {
             }
             _ => None,
         };
+        self.references.start(document.identity.clone(), self.session.function, target.clone(), query_label, offset, identity);
         self.show_tab(super::super::Tab::References);
         self.watch_jobs(cx);
         Ok(())

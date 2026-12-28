@@ -114,7 +114,7 @@ pub(super) const VARIABLE_SET_EXEC: f32 = 23.;
 pub(super) const VARIABLE_SET_VALUE: f32 = 47.;
 const VARIABLE_SET_WIDTH: f32 = 212.;
 
-pub(super) fn variable_set_name(node: &Node) -> Option<&str> {
+pub(in crate::gpui_editor) fn variable_set_name(node: &Node) -> Option<&str> {
     use crate::graph::LocalBinding;
     if !matches!(node.kind, Kind::RustLet | Kind::VariableSet)
         || node.function.is_some()

@@ -1,3 +1,6 @@
+mod workbench;
+pub(super) use workbench::{TraceWorkbench, MINT};
+
 use crate::gpui_editor::graphite as theme;
 use super::Editor;
 use super::canvas::Hint as Tooltip;
@@ -11,7 +14,7 @@ use anyhow::Context as _;
 use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum DebugPane {
     #[default]
     DataFlow,
@@ -289,11 +292,15 @@ impl Editor {
     fn clear_trace_selection(&mut self) {
         self.data_flow_trace_scroll.set_offset(Default::default());
         self.execution_trace_scroll.set_offset(Default::default());
+        self.trace_workbench.reset_scroll();
         self.trace_selection_sequence = None;
         self.selected_debug_stop_sequence = None;
     }
 
     fn select_trace_call(&mut self, call: Option<u64>) {
+        if self.use_trace_workbench() && self.session.job.as_ref().is_some_and(|job| job.is_debug_session()) {
+            self.trace_workbench.browse_trace = true;
+        }
         self.trace_instance_filter = call;
         if let (Some(call), Some(task)) = (call, self.trace_task_filter)
             && !self
@@ -355,7 +362,7 @@ fn trace_event_matches_filters(
         .and(editor.session.debug_snapshot.as_ref())
         // An explicit instance can span many calls and tasks. The paused
         // frame only supplies implicit call filters in automatic mode.
-        .filter(|_| editor.trace_debug_object_filter.is_none());
+        .filter(|_| editor.trace_debug_object_filter.is_none() && !editor.trace_workbench.browse_trace);
     let call_filter = runtime_target
         .and_then(|snapshot| snapshot.runtime_call_id)
         .or(editor.trace_instance_filter);
@@ -1004,6 +1011,7 @@ fn trace_event_kind(kind: &TraceEventKind) -> (&'static str, String) {
             }),
         ),
         TraceEventKind::AwaitResume => ("Await resumed", String::new()),
+        TraceEventKind::Watch { name, redacted: true, .. } => ("Watch", format!("{name} = [redacted]")),
         TraceEventKind::Watch { name, value, .. } => ("Watch", format!("{name} = {value}")),
         TraceEventKind::Branch { arm } => ("Branch", arm.clone()),
         TraceEventKind::Error { message } => ("Error", message.clone()),
@@ -1886,17 +1894,7 @@ fn event_row(
                 .text_color(rgb(theme::ACCENT))
                 .child("Source")
                 .on_click(cx.listener(move |editor, _, _, cx| {
-                    if let Some(event) = editor
-                        .displayed_trace_events()
-                        .iter()
-                        .find(|e| e.sequence == sequence)
-                        .cloned()
-                    {
-                        editor.trace_selection_sequence = Some(sequence);
-                        if let Err(error) = editor.navigate_trace_event(&event, true) {
-                            editor.status = format!("Trace source · {error:#}");
-                        }
-                    }
+                    editor.open_trace_source(sequence);
                     cx.stop_propagation();
                     cx.notify();
                 })),
@@ -1959,7 +1957,7 @@ impl Editor {
         }
     }
     pub(super) fn toggle_current_breakpoint(&mut self) {
-        let result = if self.tab == super::Tab::Source
+        let result = if self.source_open() && !self.problem.showing
             && let Some(line) = self.source_cursor_line
         {
             self.toggle_source_breakpoint(&self.source_identity(), line)
@@ -2162,7 +2160,7 @@ impl Editor {
         if let Some(selected) = selected {
             return watch_event_at_selection(event, selected);
         }
-        if let Some(entry) = history {
+        if let Some(entry) = history.filter(|_| !self.trace_workbench.browse_trace || self.viewing_recorded_stop()) {
             let Some(target) = self.session
                 .debug_snapshot
                 .as_ref()
@@ -2453,7 +2451,7 @@ impl Editor {
         ), snapshot.stop_sequence))
     }
 
-    fn debugger_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn debugger_tabs(&self, count: Option<usize>, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
             .flex()
             .flex_wrap()
@@ -2476,9 +2474,27 @@ impl Editor {
                     .bg(rgb(if selected { theme::SUBTLE } else { theme::FIELD }))
                     .text_color(rgb(if selected { theme::TEXT } else { theme::QUIET }))
                     .hover(|s| s.bg(rgb(theme::BORDER)).text_color(rgb(theme::TEXT)))
-                    .child(pane.title())
+                    .when_some(count, |tab, count| {
+                        use theme::Icon;
+                        let icon = match pane {
+                            DebugPane::DataFlow => Icon::Graph,
+                            DebugPane::CallStack => Icon::Collection,
+                            DebugPane::Breakpoints => Icon::Target,
+                            DebugPane::ExecutionTrace => Icon::Trace,
+                        };
+                        tab.flex().items_center().gap_2().px_3().h(px(40.)).text_size(px(14.))
+                            .child(theme::glyph(icon, if selected { theme::ACCENT } else { theme::QUIET }))
+                            .child(pane.title())
+                            .when(pane == DebugPane::ExecutionTrace, |tab| {
+                                tab.child(div().px_2().rounded_md().text_size(px(12.))
+                                    .bg(rgb(if selected { theme::ACCENT_BG } else { theme::HOVER }))
+                                    .child(count.to_string()))
+                            })
+                    })
+                    .when(count.is_none(), |tab| tab.child(pane.title()))
                     .on_click(cx.listener(move |editor, _, _, cx| {
                         editor.debug_pane = pane;
+                        editor.trace_workbench.session_details = false;
                         cx.stop_propagation();
                         cx.notify();
                     })),
@@ -3640,6 +3656,16 @@ impl Editor {
             }))
     }
 
+    fn visible_trace_events(&self) -> impl Iterator<Item = &TraceEvent> {
+        let nodes_only = !self.trace_all_events && !self.trace_await_resumes_only;
+        self.displayed_trace_events().iter().rev().filter(move |event| {
+            (!nodes_only || matches!(event.kind,
+                TraceEventKind::NodeEnter | TraceEventKind::Gap { .. }
+                    | TraceEventKind::Error { .. } | TraceEventKind::AwaitResume))
+                && trace_event_matches_filters(self, event, true)
+        })
+    }
+
     fn execution_rows(&self, cx: &mut Context<Self>) -> (gpui::Div, usize) {
         let map = self.session.trace_map.as_ref();
         let stale = self.session.trace_map_stale;
@@ -3651,21 +3677,7 @@ impl Editor {
         let mut visible = 0usize;
         let nodes_only = !self.trace_all_events && !self.trace_await_resumes_only;
         let timings = nodes_only.then(|| node_timings(self.displayed_trace_events().iter()));
-        for event in self.displayed_trace_events().iter().rev() {
-            if nodes_only
-                && !matches!(
-                    event.kind,
-                    TraceEventKind::NodeEnter
-                        | TraceEventKind::Gap { .. }
-                        | TraceEventKind::Error { .. }
-                        | TraceEventKind::AwaitResume
-                )
-            {
-                continue;
-            }
-            if !trace_event_matches_filters(self, event, true) {
-                continue;
-            }
+        for event in self.visible_trace_events() {
             let event_can_navigate = can_navigate
                 && map.is_some_and(|map| {
                     map.functions
@@ -3715,12 +3727,53 @@ impl Editor {
         (list, visible)
     }
 
+    fn trace_values(&self) -> Vec<WatchRow> {
+        let selected_trace_event = self.selected_trace_event();
+        let watch_stop = self.selected_watch_stop();
+        let mut aliases = Vec::new();
+        if let Some(map) = self.session.trace_map.as_ref() {
+            aliases.clone_from(&map.watches);
+            for watch in &self.session.execution_preferences.graph_watches {
+                let Some(function_id) =
+                    blueprint_application::execution::preferences::graph_function_id(self.services.documents, map, &watch.path, &watch.target)
+                else {
+                    continue;
+                };
+                let node_id = watch.trace_node.unwrap_or(watch.target.node);
+                if aliases.iter().any(|item| {
+                    item.function_id == function_id
+                        && item.node_id == node_id
+                        && item.name == watch.name
+                }) {
+                    continue;
+                }
+                aliases.push(TraceWatch {
+                    function_id,
+                    node_id,
+                    name: watch.name.clone(),
+                    expression: watch.expression.clone(),
+                    trace_only: watch.trace_only,
+                    output: watch.output,
+                    type_name: watch.type_name.clone(),
+                });
+            }
+        }
+        trace_watch_rows(
+            self.displayed_trace_events(),
+            self.session.trace_map.as_ref(),
+            &aliases,
+            selected_trace_event,
+            |event| self.watch_event_matches(event, selected_trace_event, watch_stop),
+        )
+    }
+
     pub(super) fn trace_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let paused = self.trace_view_paused;
         let stale = self.session.trace_map_stale;
         let map = self.session.trace_map.as_ref();
 
         let debug_session = self.session.job.as_ref().is_some_and(|job| job.is_debug_session());
+        let wide = self.use_trace_workbench();
         let mut controls = div()
             .flex()
             .flex_wrap()
@@ -3752,7 +3805,27 @@ impl Editor {
                     );
                 }
             }
-            let runtime_target = if self.trace_debug_object_filter.is_some() {
+            if wide || self.trace_workbench.browse_trace {
+                let browse = self.trace_workbench.browse_trace;
+                controls = controls.child(
+                    div().id("trace-browse-scope").cursor_pointer().px_2().py_1()
+                        .rounded_md().text_size(px(13.)).bg(rgb(theme::ACCENT_BG))
+                        .text_color(rgb(theme::ACCENT_TEXT))
+                        .child(if browse { "Follow frame" } else { "Browse trace" })
+                        .on_click(cx.listener(|editor, _, _, cx| {
+                            editor.trace_workbench.browse_trace = !editor.trace_workbench.browse_trace;
+                            editor.trace_instance_filter = None;
+                            editor.trace_task_filter = None;
+                            editor.trace_await_resumes_only = false;
+                            editor.trace_selection_sequence = None;
+                            editor.trace_workbench.reset_scroll();
+                            cx.notify();
+                        })),
+                );
+            }
+            let runtime_target = if self.trace_workbench.browse_trace {
+                String::new()
+            } else if self.trace_debug_object_filter.is_some() {
                 "Instance filter · Trace and breakpoints".to_owned()
             } else {
                 self.session.debug_snapshot
@@ -3772,7 +3845,8 @@ impl Editor {
                     .truncate()
                     .child(runtime_target),
             );
-        } else {
+        }
+        if !debug_session || self.trace_workbench.browse_trace {
             let mut calls = vec![("All calls".to_owned(), None)];
             let mut tasks = vec![("All tasks".to_owned(), None)];
             let mut seen_calls = BTreeSet::new();
@@ -3853,39 +3927,42 @@ impl Editor {
                     })
                     .on_click(cx.listener(|editor, _, _, cx| {
                         editor.trace_await_resumes_only = !editor.trace_await_resumes_only;
+                        editor.trace_workbench.reset_scroll();
                         editor.data_flow_trace_scroll.set_offset(Default::default());
                         editor.execution_trace_scroll.set_offset(Default::default());
                         cx.notify();
                     })),
             );
-            controls = controls.child(
-                div()
-                    .id("trace-view-pause")
-                    .flex_shrink_0()
-                    .ml_auto()
-                    .px_2()
-                    .py_1()
-                    .rounded(gpui::px(theme::CONTROL_RADIUS))
-                    .cursor_pointer()
-                    .text_size(px(11.))
-                    .text_color(rgb(theme::TEXT))
-                    .bg(rgb(if paused { theme::ACCENT_BG } else { theme::SUBTLE }))
-                    .hover(|style| style.bg(rgb(theme::HOVER)))
-                    .child(if paused { "Resume view" } else { "Pause view" })
-                    .on_click(cx.listener(|editor, _, _, cx| {
-                        if editor.trace_view_paused {
-                            editor.trace_view_paused = false;
-                            editor.trace_paused_events.clear();
-                            if editor.selected_trace_event().is_none() {
-                                editor.trace_selection_sequence = None;
+            if !debug_session && (!wide || paused || self.session.job.is_some()) {
+                controls = controls.child(
+                    div()
+                        .id("trace-view-pause")
+                        .flex_shrink_0()
+                        .ml_auto()
+                        .px_2()
+                        .py_1()
+                        .rounded(gpui::px(theme::CONTROL_RADIUS))
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .text_color(rgb(theme::TEXT))
+                        .bg(rgb(if paused { theme::ACCENT_BG } else { theme::SUBTLE }))
+                        .hover(|style| style.bg(rgb(theme::HOVER)))
+                        .child(if paused { "Resume view" } else { "Pause view" })
+                        .on_click(cx.listener(|editor, _, _, cx| {
+                            if editor.trace_view_paused {
+                                editor.trace_view_paused = false;
+                                editor.trace_paused_events.clear();
+                                if editor.selected_trace_event().is_none() {
+                                    editor.trace_selection_sequence = None;
+                                }
+                            } else {
+                                editor.trace_paused_events.clone_from(&editor.session.trace_events);
+                                editor.trace_view_paused = true;
                             }
-                        } else {
-                            editor.trace_paused_events.clone_from(&editor.session.trace_events);
-                            editor.trace_view_paused = true;
-                        }
-                        cx.notify();
-                    })),
-            );
+                            cx.notify();
+                        })),
+                );
+            }
         }
         if let Some(event) = self.selected_trace_event() {
             controls = controls.child(
@@ -3907,6 +3984,7 @@ impl Editor {
             );
         }
         let width = self.trace_panel_width.clone();
+        let height = self.trace_workbench.height.clone();
         let panel = div()
             .size_full()
             .flex()
@@ -3917,17 +3995,43 @@ impl Editor {
                 gpui::canvas(
                     move |bounds, window, _| {
                         let measured = f32::from(bounds.size.width);
-                        if (width.replace(measured) - measured).abs() > 0.5 {
+                        let tall = f32::from(bounds.size.height);
+                        let previous_height = height.replace(tall);
+                        if (width.replace(measured) - measured).abs() > 0.5
+                            || (previous_height - tall).abs() > 0.5
+                        {
                             window.request_animation_frame();
                         }
                     },
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .w_full()
-                .h(px(1.)),
-            )
-            .child(self.debugger_tabs(cx))
+                .size_full(),
+            );
+        if wide {
+            if self.debug_pane == DebugPane::DataFlow && (debug_session
+                || !self.session.debug_stop_history.is_empty() || self.selected_instance_state().is_some()
+                || self.trace_workbench.session_details) {
+                let details = self.trace_workbench.session_details;
+                controls = controls.child(
+                    div().id("debug-session-details").cursor_pointer().px_2().py_1()
+                        .text_size(px(13.)).rounded_md().bg(rgb(theme::ACCENT_BG))
+                        .text_color(rgb(theme::ACCENT_TEXT))
+                        .child(if details { "Back to values" } else { "Session & history" })
+                        .on_click(cx.listener(|ed, _, _, cx| {
+                            ed.trace_workbench.session_details = !ed.trace_workbench.session_details;
+                            cx.notify();
+                        })),
+                );
+            }
+            match self.debug_pane {
+                DebugPane::Breakpoints => return panel.child(self.points_dashboard(cx)),
+                DebugPane::CallStack => return panel.child(self.stack_dashboard(cx)),
+                DebugPane::DataFlow if self.trace_workbench.session_details => {}
+                _ => return panel.child(self.trace_dashboard(controls, cx)),
+            }
+        }
+        let panel = panel.child(self.debugger_tabs(wide.then(|| self.visible_trace_events().count()), cx))
             .when(
                 matches!(
                     self.debug_pane,
@@ -4662,41 +4766,7 @@ impl Editor {
         }
         let selected_trace_event = self.selected_trace_event();
         let watch_stop = self.selected_watch_stop();
-        let mut aliases = Vec::new();
-        if let Some(map) = self.session.trace_map.as_ref() {
-            aliases.clone_from(&map.watches);
-            for watch in &self.session.execution_preferences.graph_watches {
-                let Some(function_id) =
-                    blueprint_application::execution::preferences::graph_function_id(self.services.documents, map, &watch.path, &watch.target)
-                else {
-                    continue;
-                };
-                let node_id = watch.trace_node.unwrap_or(watch.target.node);
-                if aliases.iter().any(|item| {
-                    item.function_id == function_id
-                        && item.node_id == node_id
-                        && item.name == watch.name
-                }) {
-                    continue;
-                }
-                aliases.push(TraceWatch {
-                    function_id,
-                    node_id,
-                    name: watch.name.clone(),
-                    expression: watch.expression.clone(),
-                    trace_only: watch.trace_only,
-                    output: watch.output,
-                    type_name: watch.type_name.clone(),
-                });
-            }
-        }
-        let watches = trace_watch_rows(
-            self.displayed_trace_events(),
-            self.session.trace_map.as_ref(),
-            &aliases,
-            selected_trace_event,
-            |event| self.watch_event_matches(event, selected_trace_event, watch_stop),
-        );
+        let watches = self.trace_values();
         let mut watch_panel = div()
             .flex()
             .flex_col()

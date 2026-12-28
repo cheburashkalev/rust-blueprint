@@ -32,6 +32,8 @@ pub struct EditorSession {
     pub last_functions: BTreeMap<PathBuf, String>,
     pub navigation: Vec<(PathBuf, usize, NodeId)>,
     pub problems: Vec<Problem>,
+    /// Source-checked mapping for the active function, indexed like `problems`.
+    pub diagnostic_nodes: Vec<Option<NodeId>>,
     pub checks: checks::Checks,
     pub job: Option<RunJob>,
     pub(crate) execution_origin: Option<crate::execution::ExecutionOrigin>,
@@ -83,6 +85,7 @@ impl EditorSession {
             last_functions: Default::default(),
             navigation: vec![],
             problems: vec![],
+            diagnostic_nodes: vec![],
             checks: Default::default(),
             job: None,
             execution_origin: None,
@@ -156,6 +159,7 @@ impl EditorSession {
         self.analyzer.invalidate();
         self.semantic_pins.invalidate();
         self.problems.clear();
+        self.diagnostic_nodes.clear();
         self.preflight.clear();
         self.node_issues.clear();
         self.moved_fields.clear();

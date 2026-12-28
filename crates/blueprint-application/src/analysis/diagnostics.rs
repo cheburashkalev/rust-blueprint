@@ -182,6 +182,34 @@ pub struct Preview {
 use crate::{files, history, ports::DocumentStore, session::EditorSession};
 use anyhow::{Context as _, Result, ensure};
 
+impl Preview {
+    /// Re-import a scratch copy of the affected function. Never assume that
+    /// node IDs survive reverse import, or that the edit is at the error site.
+    pub fn graph_change(
+        &self, doc: &Document, function: usize, spans: &NodeSpans,
+    ) -> Option<(NodeId, Graph, NodeId)> {
+        if self.path != doc.identity || self.revision != doc.revision() {
+            return None;
+        }
+        let original = doc.functions.items.get(function)?;
+        let body = original.body_range()?;
+        if !body.contains(&self.range.start) || self.range.end > body.end {
+            return None;
+        }
+        let before = spans.node_at(self.range.start)?;
+        let mut text = doc.source.clone();
+        text.replace_range(self.range.clone(), &self.replacement);
+        let parsed = crate::project::reverse::Functions::parse(&text).ok()?;
+        let changed = parsed.items.get(function)?;
+        if original.name != changed.name || changed.body_range()?.start != body.start {
+            return None;
+        }
+        let (graph, map) = changed.graph_with_spans(&text).ok()?;
+        let after = map.node_at(self.range.start.checked_sub(body.start)?)?;
+        Some((before, graph, after))
+    }
+}
+
 pub struct ProblemLocation {
     pub path: PathBuf,
     pub text: String,
@@ -345,6 +373,8 @@ impl EditorSession {
     pub fn refresh_node_issues(&mut self) -> Vec<Conflict> {
         let mut ownership = Vec::new();
         self.moved_fields.clear();
+        self.diagnostic_nodes.clear();
+        self.diagnostic_nodes.resize(self.problems.len(), None);
         self.node_issues = self.graph.http_issues(&self.handlers).into_iter().collect();
         for (id, targets) in self.graph.break_target_index() {
             if let Some(diagnostic) = targets.diagnostic {
@@ -365,7 +395,7 @@ impl EditorSession {
             return ownership;
         };
         let lines = SourceLocation::line_starts(&doc.source);
-        for problem in &self.problems {
+        for (index, problem) in self.problems.iter().enumerate() {
             self.moved_fields
                 .extend(field_moves(problem, doc, &spans, &lines, &self.graph));
             if let Some(conflict) = Conflict::map(problem, doc, &spans, &lines) {
@@ -401,6 +431,7 @@ impl EditorSession {
                     id
                 };
 
+                self.diagnostic_nodes[index] = Some(id);
                 let mut message = format!("{}: {}", problem.severity.label(), problem.message);
                 if let Some(location) = crate::visual_macros::diagnostic_location(&self.graph, id) {
                     message.push_str(&format!(" · {location}"));

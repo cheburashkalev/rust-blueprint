@@ -137,21 +137,37 @@ impl Editor {
     }
 
     pub(super) fn show_workspace(&mut self, workspace: OpenedWorkspace, cx: &mut Context<Self>) -> Result<()> {
+        self.show_workspace_inner(workspace, true, cx)
+    }
+
+    // On a fresh clone, let the user explicitly request dependency indexing.
+    // The normal indexer invokes rustdoc/Cargo, which can run build scripts.
+    pub(super) fn show_workspace_without_auto_index(
+        &mut self,
+        workspace: OpenedWorkspace,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.show_workspace_inner(workspace, false, cx)
+    }
+
+    fn show_workspace_inner(&mut self, workspace: OpenedWorkspace, auto_index: bool, cx: &mut Context<Self>) -> Result<()> {
         self.dismiss_welcome();
+        self.references = Default::default();
         self.sidebar = Default::default();
         self.file_actions.dismiss();
         self.libs = Default::default();
         self.console.clear();
+        self.console_panel.reset();
         self.clear_execution_view();
         match workspace {
             OpenedWorkspace::Standalone => self.reset_graph_view(),
             OpenedWorkspace::Cargo { manifest, opened } => {
                 self.show_installed_document(opened);
-                self.settings.recent.retain(|p| p != &manifest);
-                self.settings.recent.insert(0, manifest);
-                self.settings.recent.truncate(12);
+                self.settings.record_open(manifest);
                 self.save_settings()?;
-                self.refresh_libraries(cx);
+                if auto_index {
+                    self.refresh_libraries(cx);
+                }
             }
         }
         Ok(())
@@ -823,6 +839,7 @@ impl Editor {
             self.problem = Default::default();
             self.refresh_node_issues();
             self.console.clear();
+            self.console_panel.start(check, trace, debugging);
             self.session.test_failures.clear();
             self.show_tab(if trace || debugging {
                 Tab::Trace
@@ -857,6 +874,7 @@ impl Editor {
             self.trace_instance_filter = None;
             self.trace_task_filter = None;
             self.trace_await_resumes_only = false;
+            self.trace_workbench = Default::default();
             self.trace_history_full_noted = false;
             self.status = if check {
                 "Checking workspace…"
@@ -950,6 +968,7 @@ impl Editor {
         self.trace_view_paused = false;
         self.trace_instance_filter = None;
         self.trace_task_filter = None;
+        self.trace_workbench = Default::default();
         self.trace_await_resumes_only = false;
     }
 
@@ -978,27 +997,6 @@ impl Editor {
                 Err(TryRecvError::Disconnected) => self.standard_loader = None,
             }
         }
-        if let Some(received) = self.clone_loader.as_ref().map(|rx| rx.try_recv()) {
-            match received {
-                Ok(result) => {
-                    self.clone_loader = None;
-                    match result {
-                        Ok(manifest) => {
-                            let opened = self.open_path(&manifest, cx);
-                            self.report(opened);
-                        }
-                        Err(error) => {
-                            self.status = format!("Clone failed: {error:#}");
-                            self.show_tab(Tab::Console);
-                            self.console.push_str(&format!("{}\n", self.status));
-                        }
-                    }
-                    dirty = true;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.clone_loader = None,
-            }
-        }
         while let Some(batch) = self.session.poll_execution() {
             if batch.invalidated {
                 self.clear_execution_view();
@@ -1011,10 +1009,13 @@ impl Editor {
                 ExecutionEvent::Idle => break,
                 ExecutionEvent::Discarded => continue,
                 ExecutionEvent::Output(text) => {
+                    self.console_panel.output(self.console.len(), &text);
                     self.console.push_str(&text);
-                    self.console_scroll.scroll_to_bottom();
                 }
-                ExecutionEvent::ProblemsChanged => self.refresh_node_issues(),
+                ExecutionEvent::ProblemsChanged => {
+                    self.console_panel.diagnostic(&self.session.problems);
+                    self.refresh_node_issues();
+                }
                 ExecutionEvent::BreakpointResolution { id, line, message } => {
                     self.session.execution_preferences.breakpoints.set_adapter_location(id, line, message);
                 }
@@ -1064,8 +1065,11 @@ impl Editor {
                     if current && outcome.starts_with("Tests failed") {
                         self.session.record_failed_tests(self.services.documents, &self.console);
                     }
+                    if current && !self.session.trace_events.is_empty() {
+                        self.trace_workbench.outcome = Some(outcome.clone());
+                    }
                     self.console.push_str(&format!("\n{outcome}\n"));
-                    self.console_scroll.scroll_to_bottom();
+                    self.console_panel.finish(self.console.len(), &outcome, current);
                     if current {
                         self.status = outcome;
                         if !self.session.test_failures.is_empty() {
@@ -1077,6 +1081,7 @@ impl Editor {
                     }
                 }
                 ExecutionEvent::Disconnected { current, debugging } => {
+                    self.console_panel.finish(self.console.len(), "Cargo worker stopped", current);
                     if current && debugging {
                         self.clear_live_debug_view();
                     } else {
@@ -1170,39 +1175,7 @@ impl Editor {
             self.form = None;
             return Ok(());
         }
-        if let Form::Project(kind) = form {
-            if let Some(parent) = rfd::FileDialog::new()
-                .set_title("Choose parent folder")
-                .pick_folder()
-            {
-                let manifest = project::create_cargo_project_using(&parent, &name, kind, self.services.project_artifacts)?;
-                self.open_path(&manifest, cx)?;
-            } else {
-                return Ok(());
-            }
-        } else if form == Form::Clone {
-            ensure!(
-                name.starts_with("http://")
-                    || name.starts_with("https://")
-                    || name.contains('@') && name.contains(':'),
-                "Enter a repository URL"
-            );
-            if let Some(parent) = rfd::FileDialog::new()
-                .set_title("Choose where to clone")
-                .pick_folder()
-            {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let status = format!("Cloning {name}…");
-                let clone_repo = self.services.clone_repo;
-                std::thread::spawn(move || {
-                    let _ = tx.send(clone_repo(&parent, &name));
-                });
-                self.clone_loader = Some(rx);
-                self.status = status;
-            } else {
-                return Ok(());
-            }
-        } else if form == Form::Find {
+        if form == Form::Find {
             let path = self
                 .session
                 .files
@@ -1612,22 +1585,29 @@ fn twice(input: i32) -> i32 {
             });
             return Ok(());
         }
+        let drawer_width = std::env::var("RUST_BLUEPRINT_TEST_DEBUG_WIDTH")
+            .ok().and_then(|s| s.parse::<u16>().ok()).filter(|w| *w >= 1160);
         run_window_test(
-            |cx| {
+            move |cx| {
                 input::init(cx);
                 shortcuts::bind(cx);
                 picker::init(cx);
                 cx.open_window(
                     WindowOptions {
-                        show: false,
+                        // A hidden Windows viewport has no measurable client area.
+                        show: drawer_width.is_some(),
                         focus: false,
                         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                             point(px(0.), px(0.)),
-                            size(px(1000.), px(800.)),
+                            size(px(f32::from(drawer_width.unwrap_or(1000))), px(800.)),
                         ))),
                         ..Default::default()
                     },
-                    |w, cx| cx.new(|cx| Editor::new(w, cx)),
+                    |w, cx| cx.new(|cx| {
+                        let mut services = blueprint_infrastructure::services();
+                        services.settings = Box::leak(Box::<crate::gpui_editor::graphite_tests::TestSettings>::default());
+                        Editor::with_services(w, cx, services)
+                    }),
                 )
             },
             move |cx, handle| {
@@ -1943,6 +1923,31 @@ fn twice(input: i32) -> i32 {
                         });
                         Ok(false)
                     })??;
+                    if drawer_width.is_some() && stops == 1 && key.is_some() {
+                        use super::trace_view::DebugPane;
+                        let stop = handle.read(cx)?.session.debug_snapshot.clone().context("paused debugger")?;
+                        for pane in [DebugPane::ExecutionTrace, DebugPane::Breakpoints, DebugPane::CallStack, DebugPane::DataFlow] {
+                            handle.update(cx, |e, _, cx| { e.debug_pane = pane; cx.notify(); })?;
+                            window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
+                            let e = handle.read(cx)?;
+                            ensure!(e.use_trace_workbench(), "expected wide {pane:?}");
+                            ensure!(e.session.debug_snapshot.as_ref() == Some(&stop), "changed stop on {pane:?}");
+                            match pane {
+                                DebugPane::CallStack => {
+                                    let frames = e.call_stack_scroll.bounds();
+                                    ensure!(frames.size.height > px(50.), "missing stack");
+                                    // Sort the display by function; debugger frame identity must not change.
+                                    crate::gpui_editor::graphite_tests::click_after_draw(
+                                        cx, window, f32::from(frames.origin.x) + 135.,
+                                        f32::from(frames.origin.y) - 14.,
+                                    )?;
+                                    window.update(cx, |_, w, cx| w.draw(cx).clear(cx))?;
+                                }
+                                DebugPane::Breakpoints => ensure!(e.breakpoint_scroll.bounds().size.height > px(50.), "missing points"),
+                                _ => {}
+                            }
+                        }
+                    }
                     if let Some(key) = key {
                         window.update(cx, |_, w, cx| -> Result<()> {
                             w.dispatch_keystroke(gpui::Keystroke::parse(key)?, cx);

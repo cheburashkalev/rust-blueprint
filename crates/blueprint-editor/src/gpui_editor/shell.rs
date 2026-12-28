@@ -2,7 +2,6 @@ use super::checks::PhaseStyle;
 use super::dock::{Pane, Zone};
 use super::scroll::ScrollArea;
 use super::*;
-use crate::project::ProjectKind;
 use gpui::{AnyElement, Div, ElementId, IntoElement, Stateful, div, rgb};
 
 use super::canvas::Hint as TooltipHint;
@@ -15,6 +14,7 @@ use graphite_toolbar::{Tone, chrome_button};
 #[derive(Clone)]
 pub(super) enum Command {
     Browse,
+    NewProject,
     Recent,
     Open(PathBuf),
     Form(Form),
@@ -48,7 +48,6 @@ pub(super) enum Command {
     OpenGroup(Option<u64>),
     Expand(u64),
     Undo(bool),
-    Problem(usize),
     TestFailure(usize, bool),
     RerunFailedTest(usize),
     NextProblem,
@@ -56,8 +55,6 @@ pub(super) enum Command {
     ProblemSource,
     ApplySuggestion,
     GraphReference(usize),
-    Select(NodeId),
-    GraphIssue(usize),
     Target(usize, usize),
     Export,
     Info,
@@ -170,8 +167,25 @@ fn debug_toolbar_stop(cx: &mut Context<Editor>) -> Stateful<Div> {
 
 impl Editor {
     pub(super) fn dispatch(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clone_page.is_some() {
+            match cmd {
+                Command::CloneRepo => self.clone_open(window, cx),
+                Command::Cancel => self.clone_cancel(window, cx),
+                _ => {}
+            }
+            return;
+        }
+        if self.new_project.is_some() {
+            match cmd {
+                Command::NewProject => self.new_project_open(window, cx),
+                Command::Cancel => self.new_project_cancel(window, cx),
+                _ => {}
+            }
+            return;
+        }
         let result = (|| -> Result<()> {
             match cmd {
+                Command::NewProject => self.new_project_open(window, cx),
                 Command::Browse => self.browse(cx),
                 Command::Recent => {
                     self.recent_open = !self.recent_open;
@@ -300,7 +314,6 @@ impl Editor {
                 Command::Undo(redo) => self.history(redo),
                 Command::Back => self.back(),
                 Command::GraphFocus => window.focus(&self.focus, cx),
-                Command::Problem(i) => self.open_problem(i)?,
                 Command::TestFailure(i, function) => self.open_test_failure(i, function)?,
                 Command::RerunFailedTest(i) => self.rerun_failed_test(i, cx)?,
                 Command::NextProblem => self.next_problem()?,
@@ -316,17 +329,6 @@ impl Editor {
                     }
                 }
                 Command::GraphReference(i) => self.open_graph_reference(i)?,
-                Command::Select(id) => self.select_local_issue(id),
-                Command::GraphIssue(i) => {
-                    if let Some((path, index, id, _)) = self.session.preflight.get(i).cloned() {
-                        self.open_source(&path, Some(index))?;
-                        if self.session.document.as_ref().is_some_and(|d| d.path == path)
-                            && self.session.function == index
-                        {
-                            self.select_local_issue(id);
-                        }
-                    }
-                }
                 Command::Target(p, t) => {
                     if !self.leave_document() {
                         return Ok(());
@@ -410,7 +412,7 @@ impl Editor {
                     self.session.plugins = (self.services.load_plugins)();
                     self.refresh_calls();
                 }
-                Command::CloneRepo => self.show_form(Form::Clone, window, cx),
+                Command::CloneRepo => self.clone_open(window, cx),
             }
             Ok(())
         })();
@@ -435,6 +437,12 @@ impl Editor {
             return;
         }
         let zone = self.settings.dock.zone(pane);
+        if pane == Pane::Console && zone == Zone::Bottom {
+            self.prepare_console_drawer();
+        }
+        if pane == Pane::Source && zone == Zone::Bottom {
+            self.prepare_source_drawer();
+        }
         self.active_panes[zone.index()] = pane;
         match zone {
             Zone::Left => self.settings.left = true,
@@ -483,6 +491,7 @@ impl Editor {
         };
         let result = reply.and_then(|v| match v {
             analyzer::Reply::Hover(info) => {
+                self.console_panel.reset();
                 self.console = info;
                 self.show_tab(Tab::Console);
                 Ok(())
@@ -511,6 +520,7 @@ impl Editor {
                         .and_then(|fs| fs.items.iter().find(|f| f.item_range.contains(&offset)))
                         .and_then(|f| source.get(f.item_range.clone()))
                         .unwrap_or(&source);
+                    self.console_panel.reset();
                     self.console = format!("{}\n\n{}", path.display(), excerpt);
                     self.show_tab(Tab::Console);
                     Ok(())
@@ -606,271 +616,17 @@ impl Editor {
             Pane::Details => return self.details(cx).into_any_element(),
             Pane::Libraries => self.libraries_panel(cx).into_any_element(),
             Pane::Source => return self.source_panel(cx).into_any_element(),
-            Pane::Console => {
-                let console = div()
-                    .id("run-console")
-                    .w_full()
-                    .p_2()
-                    .font_family("Consolas")
-                    .text_size(px(12.));
-                let console = if self.session.job.as_ref().is_some_and(RunJob::accepts_input) {
-                    console
-                        .track_focus(&self.console_focus)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|editor, _, window, cx| {
-                                window.focus(&editor.console_focus, cx);
-                                cx.notify();
-                            }),
-                        )
-                        .on_key_down(cx.listener(
-                            |editor, event: &gpui::KeyDownEvent, window, cx| {
-                                if editor.console_focus.is_focused(window)
-                                    && let Some(bytes) = console_input(&event.keystroke)
-                                    && let Some(job) = &editor.session.job
-                                    && job.send_input(bytes)
-                                {
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
-                        .child(
-                            div()
-                                .text_color(rgb(ui::BODY))
-                                .child("Click here to send keys to the running program"),
-                        )
-                } else {
-                    console
-                };
-                console
-                    .child(div().child(self.console.clone()))
-                    .into_any_element()
-            }
+            Pane::Console => return self.render_console(cx).into_any_element(),
             Pane::Trace => self.trace_view(cx).into_any_element(),
-            Pane::Problems => {
-                let mut list = div()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(self.check_summary());
-                let mut actions = row();
-                if !self.session.problems.is_empty() || self.session.checks.has_node_errors {
-                    actions = actions.child(tool(
-                        cx,
-                        "next-problem",
-                        format!("Next problem · {}", shortcuts::NEXT_DIAGNOSTIC),
-                        Command::NextProblem,
-                        false,
-                    ));
-                }
-                if self.session.project.is_some() && self.session.job.is_none() {
-                    actions =
-                        actions.child(tool(cx, "check-again", "Recheck", Command::Recheck, false));
-                }
-                if self.problem.view.is_some() {
-                    actions = actions.child(tool(
-                        cx,
-                        "problem-source",
-                        "Show source",
-                        Command::ProblemSource,
-                        false,
-                    ));
-                }
-                list = list.child(actions);
-                if let Some(p) = self.problem.index.and_then(|i| self.session.problems.get(i)) {
-                    list =
-                        list.child(label(self.problem.caption.clone()).text_color(rgb(ui::ACCENT)));
-                    if !self.problem.excerpt.is_empty() {
-                        list = list.child(
-                            div()
-                                .font_family("Consolas")
-                                .child(self.problem.excerpt.clone()),
-                        );
-                    }
-                    list = list.child(p.message.clone());
-                    for line in p.explanation.lines() {
-                        if line == p.message
-                            || self.problem.preview.as_ref().is_some_and(|fix| {
-                                line.strip_prefix("help · ") == Some(fix.message.as_str())
-                            })
-                        {
-                            continue;
-                        }
-                        list = list.child(label(line.to_owned()));
-                    }
-                    if let Some(fix) = &self.problem.preview {
-                        list = list
-                            .child(label(format!("Preview · {}", fix.message)))
-                            .child(
-                                div()
-                                    .font_family("Consolas")
-                                    .text_color(rgb(ui::ERROR_TEXT))
-                                    .child(format!("− {}", fix.before)),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Consolas")
-                                    .text_color(rgb(ui::RUN))
-                                    .child(format!("+ {}", fix.after)),
-                            );
-                        if fix.applicable && self.session.job.is_none() {
-                            list = list.child(row().child(tool(
-                                cx,
-                                "apply-fix",
-                                "Apply and recheck",
-                                Command::ApplySuggestion,
-                                true,
-                            )));
-                        } else if !fix.applicable {
-                            list = list.child(label(
-                                "Review manually · compiler could not verify this edit.",
-                            ));
-                        }
-                    }
-                }
-                let local = self.session.graph().http_issues(&self.session.handlers);
-                if self.session.document.is_some() {
-                    list = list.child(label(format!("rust-analyzer · {}", self.session.analyzer.status())));
-                }
-                if let Some(message) = &self.session.checks.local_error
-                    && !local.iter().any(|(_, issue)| issue == message)
-                {
-                    list =
-                        list.child(label(format!("Graph · {message}")).text_color(rgb(ui::ERROR)));
-                }
-                if self.session.checks.local_error.is_none()
-                    && self.session.problems.is_empty()
-                    && self.session.test_failures.is_empty()
-                    && self.session.node_issues.is_empty()
-                    && self.session.preflight.is_empty()
-                {
-                    list = list.child(label(match self.session.checks.cargo {
-                        super::checks::Phase::Stale | super::checks::Phase::Modified
-                            if self.session.project.is_some() =>
-                        {
-                            "Run Check to update workspace diagnostics."
-                        }
-                        super::checks::Phase::Checking => "Checking workspace…",
-                        super::checks::Phase::Failed => "Check failed. See Console for details.",
-                        _ => "No problems reported.",
-                    }));
-                }
-                for (i, (_, _, _, message)) in self.session.preflight.iter().enumerate() {
-                    list = list.child(tool(
-                        cx,
-                        ("graph-issue", i),
-                        message.clone(),
-                        Command::GraphIssue(i),
-                        false,
-                    ));
-                }
-                for (id, message) in local.iter().filter(|_| self.session.preflight.is_empty()) {
-                    list = list.child(tool(
-                        cx,
-                        ("issue", id.0 as usize),
-                        message.clone(),
-                        Command::Select(*id),
-                        false,
-                    ));
-                }
-                for (i, p) in self.session.problems.iter().enumerate() {
-                    list = list.child(tool(
-                        cx,
-                        ("problem", i),
-                        format!(
-                            "{} {}  {}  {}",
-                            p.severity.label(),
-                            p.code.as_deref().unwrap_or_default(),
-                            p.location
-                                .as_ref()
-                                .map(|l| format!(
-                                    "{}:{}:{}",
-                                    l.path.file_name().unwrap_or_default().to_string_lossy(),
-                                    l.line,
-                                    l.column
-                                ))
-                                .unwrap_or_default(),
-                            p.message
-                        ),
-                        Command::Problem(i),
-                        self.problem.index == Some(i),
-                    ));
-                }
-                for (i, failure) in self.session.test_failures.iter().enumerate() {
-                    let location = failure
-                        .source
-                        .as_ref()
-                        .zip(failure.line)
-                        .map(|(path, line)| {
-                            format!(
-                                "{}:{line}",
-                                path.file_name().unwrap_or_default().to_string_lossy()
-                            )
-                        })
-                        .unwrap_or_else(|| "source location unavailable".into());
-                    list = list.child(tool(
-                        cx,
-                        ("test-failure", i),
-                        format!("Test failed · {} · {location}", failure.name),
-                        Command::TestFailure(i, false),
-                        false,
-                    ));
-                    list = list.child(tool(
-                        cx,
-                        ("rerun-failed-test", i),
-                        "Rerun this test",
-                        Command::RerunFailedTest(i),
-                        false,
-                    ));
-                    if let Some(function) = &failure.tested_function {
-                        list = list.child(tool(
-                            cx,
-                            ("tested-function", i),
-                            format!("Open tested function · {function}"),
-                            Command::TestFailure(i, true),
-                            false,
-                        ));
-                    }
-                }
-                list.into_any_element()
-            }
-            Pane::References => {
-                let mut list = div().p_2().flex().flex_col().gap_1();
-                if let Some(query) = &self.reference_query {
-                    list = list.child(label(format!("Find References · {query}")));
-                    if self.graph_references.is_empty() {
-                        list = list.child(label(if self.session.analyzer.busy() {
-                            "Searching graph nodes…"
-                        } else {
-                            "No graph node references found."
-                        }));
-                    }
-                    for (index, reference) in self.graph_references.iter().enumerate() {
-                        list = list.child(tool(
-                            cx,
-                            ("graph-reference", index),
-                            reference.label.clone(),
-                            Command::GraphReference(index),
-                            false,
-                        ));
-                    }
-                } else {
-                    list = list.child(label("Choose Find References from a symbol menu."));
-                }
-                list.into_any_element()
-            }
+            Pane::Problems => return self.problems_panel(cx).into_any_element(),
+            Pane::References => return self.references_panel(cx).into_any_element(),
         };
         let area = ScrollArea::new(
             ("pane-scroll", pane as usize),
             div().size_full().child(content),
         )
         .size_full();
-        if pane == Pane::Console {
-            area.track(&self.console_scroll).into_any_element()
-        } else if pane == Pane::Problems {
-            area.track(&self.problem.scroll).into_any_element()
-        } else if pane == Pane::Blueprint {
+        if pane == Pane::Blueprint {
             area.track(&self.sidebar.outline_scroll)
                 .bg(rgb(ui::FIELD))
                 .into_any_element()
@@ -1175,7 +931,7 @@ impl Editor {
     }
     fn overlay(&mut self, height: gpui::Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         let workspace = self.form.is_none() && self.view_menu && !self.recent_open;
-        let top = px(super::graphite::HEADER_HEIGHT + 6.);
+        let top = px(if self.welcome_active() { 50. } else { super::graphite::HEADER_HEIGHT + 6. });
         let mut menu = div()
             .bg(rgb(ui::CARD))
             .border_1()
@@ -1189,7 +945,6 @@ impl Editor {
             .occlude();
         if let Some(form) = self.form {
             let (name, action) = match form {
-                Form::Project(_) => ("New project", "Choose parent folder…"),
                 Form::CargoConfiguration => ("Cargo configuration", "Save configuration"),
                 Form::GenerateTest => ("Rust unit test", "Create test"),
                 Form::Handler(_) => ("New HTTP handler", "Create handler"),
@@ -1197,7 +952,6 @@ impl Editor {
                 Form::Extract => ("Extract Function · Rust name", "Preview"),
                 Form::VisualMacro => ("Create Visual Macro", "Save macro"),
                 Form::InstantiateVisualMacro => ("Expand Visual Macro", "Expand"),
-                Form::Clone => ("Clone repository", "Clone"),
             };
             menu = menu
                 .key_context("ProjectForm")
@@ -1376,32 +1130,6 @@ impl Editor {
                 if let Some(error) = &self.extract.error {
                     menu = menu.child(label(error.clone()).text_color(rgb(ui::ERROR)));
                 }
-            }
-            if let Form::Project(kind) = form {
-                let options = [
-                    ("HTTP API", ProjectKind::HttpApi),
-                    ("Application", ProjectKind::Binary),
-                    ("Library", ProjectKind::Library),
-                ];
-                let current = options
-                    .iter()
-                    .find(|(_, k)| *k == kind)
-                    .map_or("", |(label, _)| *label);
-                menu = menu.child(label("Project template")).child(
-                    self.select_option(
-                        "project-template",
-                        current,
-                        options
-                            .into_iter()
-                            .map(|(s, k)| (s.to_owned(), k))
-                            .collect(),
-                        cx,
-                        |e, k, _, cx| {
-                            e.form = Some(Form::Project(k));
-                            cx.notify();
-                        },
-                    ),
-                );
             }
             if let Form::Handler(body) = form {
                 menu = menu.child(
@@ -1692,6 +1420,38 @@ impl Editor {
 }
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.clone_page.is_some() {
+            let size = w.viewport_size();
+            return div()
+                .id("clone-screen").tab_group().size_full().flex().flex_col()
+                .track_focus(&self.focus).font_family("Segoe UI").text_size(px(13.))
+                .text_color(rgb(ui::BODY)).bg(rgb(ui::BG))
+                .on_action(cx.listener(|e, _: &ClosePopup, w, cx| e.clone_cancel(w, cx)))
+                .on_key_down(cx.listener(Editor::clone_keys))
+                .child(ScrollArea::new("clone-toolbar", self.toolbar(size.width, cx)).axis(gpui::Axis::Horizontal).flex_shrink_0())
+                .child(self.clone_screen(size, cx))
+                .child(self.clone_status())
+                .into_any_element();
+        }
+        if self.new_project.is_some() {
+            let size = w.viewport_size();
+            return div()
+                .id("new-project-screen")
+                .size_full().flex().flex_col()
+                .track_focus(&self.focus)
+                .font_family("Segoe UI")
+                .text_size(px(13.))
+                .text_color(rgb(ui::BODY))
+                .bg(rgb(ui::BG))
+                .on_action(cx.listener(|e, _: &NewProject, w, cx| e.new_project_open(w, cx)))
+                .on_action(cx.listener(|e, _: &ClosePopup, w, cx| e.new_project_cancel(w, cx)))
+                .on_key_down(cx.listener(Editor::new_project_keys))
+                .child(ScrollArea::new("new-project-toolbar", self.toolbar(size.width, cx)).axis(gpui::Axis::Horizontal).flex_shrink_0())
+                .child(self.new_project_screen(size, cx))
+                .child(self.new_project_status())
+                .into_any_element();
+        }
+        self.sync_console_input_focus(w);
         self.commit_blurred_literal(w, cx);
         self.refresh_pin_analysis(cx);
         self.prepare_local_usage();
@@ -1699,7 +1459,7 @@ impl Render for Editor {
         let size = w.viewport_size();
         self.bounds = self.workbench_bounds(size);
         let work = if self.welcome_active() {
-            self.welcome(cx)
+            self.welcome(size, cx)
         } else {
             self.workbench(size, cx)
         };
@@ -1715,15 +1475,23 @@ impl Render for Editor {
             .text_size(px(13.))
             .text_color(rgb(super::graphite::BODY))
             .bg(rgb(super::graphite::BG))
+            .when(self.welcome_active(), |d| d.on_key_down(cx.listener(Editor::welcome_key)))
             .on_action(cx.listener(|e, _: &OpenProject, _, cx| {
                 e.browse(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|e, _: &NewProject, w, cx| {
-                e.show_form(Form::Project(ProjectKind::HttpApi), w, cx);
-                cx.notify();
+                e.new_project_open(w, cx);
             }))
-            .on_action(cx.listener(|e, _: &FindGraph, w, cx| e.open_find(false, w, cx)))
+            .on_action(cx.listener(|e, _: &FindGraph, w, cx| {
+                if e.console_open() {
+                    e.focus_console_search(w,cx);
+                } else if e.source_open() {
+                    e.focus_source_search(false, w, cx);
+                } else {
+                    e.open_find(false, w, cx);
+                }
+            }))
             .on_action(cx.listener(|e, _: &FindProject, w, cx| e.open_find(true, w, cx)))
             .on_action(cx.listener(|e, _: &FindFile, w, cx| {
                 e.find.close();
@@ -1904,7 +1672,11 @@ impl Render for Editor {
                 cx.listener(|e, _: &Definition, w, cx| e.dispatch(Command::Definition, w, cx)),
             )
             .on_action(cx.listener(|e, _: &HoverInfo, w, cx| e.dispatch(Command::Info, w, cx)))
-            .on_action(cx.listener(|e, _: &ClosePopup, w, cx| e.dispatch(Command::Cancel, w, cx)))
+            .on_action(cx.listener(|e, _: &ClosePopup, w, cx| {
+                if !e.cancel_console_input(w, cx) {
+                    e.dispatch(Command::Cancel, w, cx);
+                }
+            }))
             .child(
                 ScrollArea::new("toolbar", self.toolbar(size.width, cx))
                     .axis(gpui::Axis::Horizontal)
@@ -1921,11 +1693,19 @@ impl Render for Editor {
         if let Some(find) = self.find_popup(w, cx) {
             root = root.child(find);
         }
-        root
+        root.into_any_element()
     }
 }
 
-fn console_input(key: &gpui::Keystroke) -> Option<Vec<u8>> {
+pub(super) fn console_input(key: &gpui::Keystroke) -> Option<Vec<u8>> {
+    if key.modifiers.control
+        && !key.modifiers.alt
+        && !key.modifiers.platform
+        && !key.modifiers.shift
+        && matches!(key.key.as_str(), "c" | "с")
+    {
+        return Some(vec![3]);
+    }
     if key.modifiers.control || key.modifiers.alt || key.modifiers.platform {
         return None;
     }
@@ -1936,7 +1716,7 @@ fn console_input(key: &gpui::Keystroke) -> Option<Vec<u8>> {
         "left" => b"\x1b[D",
         "enter" => b"\r",
         "backspace" => b"\x7f",
-        "escape" => b"\x1b",
+        "escape" => return None,
         _ => key
             .key_char
             .as_deref()

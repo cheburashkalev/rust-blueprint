@@ -5,7 +5,6 @@ use std::{
 };
 
 use crate::gpui_editor::{
-    Form,
     details::button,
     graphite::{self, Icon},
     shell::Command,
@@ -90,7 +89,7 @@ impl Editor {
                     button("new-project", "Create HTTP API").on_click(cx.listener(
                         |e, _, w, cx| {
                             e.dispatch(
-                                Command::Form(Form::Project(crate::project::ProjectKind::HttpApi)),
+                                Command::NewProject,
                                 w,
                                 cx,
                             )

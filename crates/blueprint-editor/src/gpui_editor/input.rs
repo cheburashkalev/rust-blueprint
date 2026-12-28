@@ -44,6 +44,8 @@ pub(super) struct TextInput {
     placeholder: SharedString,
     compact_search: bool,
     graphite_search: bool,
+    large_project_field: bool,
+    project_url_field: bool,
     multiline: bool,
     property: bool,
     canvas_scale: Option<f32>,
@@ -83,6 +85,8 @@ impl TextInput {
             placeholder: "".into(),
             compact_search: false,
             graphite_search: false,
+            large_project_field: false,
+            project_url_field: false,
             multiline: false,
             property: false,
             canvas_scale: None,
@@ -102,6 +106,18 @@ impl TextInput {
             is_selecting: false,
             scroll_x: px(0.),
         }
+    }
+
+    pub(super) fn large_project_field(mut self) -> Self {
+        self.large_project_field = true;
+        self
+    }
+
+    pub(super) fn project_url_field(mut self) -> Self {
+        self.large_project_field = true;
+        self.project_url_field = true;
+        self.focus_handle = self.focus_handle.tab_stop(true).tab_index(1);
+        self
     }
 
     pub(super) fn with_placeholder(mut self, placeholder: &'static str) -> Self {
@@ -1014,6 +1030,10 @@ impl Render for TextInput {
             .overflow_hidden()
             .line_height(px(22.))
             .text_size(px(13.))
+            .when(self.large_project_field, |d| {
+                d.w_full().min_w_0().items_center().h(px(if f32::from(window.viewport_size().width) < 1144. { 40. } else { 48. })).rounded(px(8.))
+                    .bg(rgb(0x1b1e24)).font_family("Consolas").text_size(px(17.)).line_height(px(24.))
+            })
             .when(self.property, |s| {
                 s.line_height(px(20.)).text_size(px(12.))
             })
@@ -1069,12 +1089,18 @@ impl Render for TextInput {
                     .text_size(px(14.))
                     .child(graphite::glyph(Icon::Search, graphite::QUIET))
             })
+            .when(self.project_url_field, |d| {
+                use super::graphite::{self, Icon};
+                d.pl(px(13.)).child(graphite::glyph(Icon::Link, graphite::ACCENT))
+            })
             .child(
                 div()
                     .h(px(30.))
                     .w_full()
                     .p(px(4.))
                     .bg(rgb(theme::FIELD))
+                    .when(self.large_project_field, |d| d.px(px(13.)).py_0().bg(rgb(0x1b1e24)))
+                    .when(self.project_url_field, |d| d.flex_1().min_w_0().w_auto().pl(px(10.)))
                     .when(self.property, |s| s.h(px(20.)).py(px(1.)))
                     .when_some(canvas_size, |input, (height, _, inset)| {
                         input.min_w_0().h(px(height - 2.)).px(px(inset)).py(px(1.))

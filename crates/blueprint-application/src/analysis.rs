@@ -1,4 +1,5 @@
 pub mod diagnostics;
+pub mod highlighting;
 pub mod local_usage;
 pub mod references;
 

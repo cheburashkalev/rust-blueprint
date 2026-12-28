@@ -115,6 +115,9 @@ impl State {
 impl Editor {
     pub(super) fn open_find(&mut self, project: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.welcome_active() {
+            if self.form.is_none() && !self.view_menu && !self.recent_open && self.panel.picker.is_none() {
+                self.start.search.update(cx, |field, cx| field.focus_and_select_all(w, cx));
+            }
             return;
         }
         self.finish_literal(cx);

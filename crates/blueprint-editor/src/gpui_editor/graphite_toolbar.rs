@@ -130,6 +130,10 @@ fn toolbar_menu(
     width: f32,
     options: Vec<(&str, Command)>,
 ) -> Div {
+    if editor.new_project.is_some() || editor.clone_page.is_some() {
+        return row().w(px(width)).h_full().flex_shrink_0().px_2()
+            .text_color(rgb(ui::QUIET)).child(name.to_owned());
+    }
     editor
         .select_option_mode(
             key,
@@ -154,7 +158,7 @@ enum ExecutionChoice {
 }
 
 impl Editor {
-    fn graphite_target(&self, compact: bool, cx: &mut Context<Self>) -> Option<Div> {
+    pub(in crate::gpui_editor) fn graphite_target(&self, compact: bool, console: bool, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.session.project.as_ref()?;
         let active = self.session.active_cargo_configuration.as_ref();
         let target = self
@@ -165,6 +169,7 @@ impl Editor {
             .map(|c| c.name.clone())
             .or_else(|| {
                 target.map(|t| {
+                    if console { return t.name.clone(); }
                     let kind = t.kind.first().map_or("Cargo", |kind| match kind.as_str() {
                         "bin" => "binary",
                         "lib" => "library",
@@ -197,9 +202,9 @@ impl Editor {
         Some(
             div()
                 .min_w_0()
-                .w(px(if compact { 160. } else { 343. }))
+                .w(px(if console { if compact { 166. } else { 205. } } else if compact { 160. } else { 343. }))
                 .child(self.select_option_mode(
-                    "toolbar-cargo-target",
+                    if console { "console-cargo-target" } else { "toolbar-cargo-target" },
                     &current,
                     choices,
                     InputMode::CargoToolbar,
@@ -219,6 +224,7 @@ impl Editor {
     }
 
     pub(super) fn toolbar(&self, width: gpui::Pixels, cx: &mut Context<Self>) -> Div {
+        let landing = self.welcome_active() || self.new_project.is_some() || self.clone_page.is_some();
         let compact = f32::from(width) < 1240.;
         let dense = f32::from(width) < 870.;
         let debug = self
@@ -258,7 +264,7 @@ impl Editor {
             .and_then(|p| p.workspace_root.file_name())
             .map(|n| n.to_string_lossy().into_owned());
         let title = row()
-            .h(px(40.))
+            .h(px(if landing { 44. } else { 40. }))
             .pl_3()
             .w_full()
             .bg(rgb(ui::STRIP))
@@ -275,9 +281,10 @@ impl Editor {
                 vec![
                     (
                         "New project…",
-                        Command::Form(Form::Project(ProjectKind::HttpApi)),
+                        Command::NewProject,
                     ),
                     ("Open project…", Command::Browse),
+                    ("Clone repository…", Command::CloneRepo),
                     ("Recent projects", Command::Recent),
                     ("Save", Command::Save),
                     ("Export Cargo project…", Command::Export),
@@ -326,7 +333,7 @@ impl Editor {
                 ))
             })
             .child(caption_drag())
-            .when_some(project_name, |d, name| {
+            .when_some(project_name.filter(|_| self.new_project.is_none() && self.clone_page.is_none()), |d, name| {
                 d.child(
                     row()
                         .max_w(px(300.))
@@ -337,8 +344,18 @@ impl Editor {
                 )
             })
             .child(caption_drag());
+        let title = title.when(landing, |title| {
+            title.child(chrome_button(
+                cx, "settings", Icon::Dock, if dense { "" } else { "Workspace" },
+                "Workspace settings", Command::View,
+                if self.new_project.is_some() || self.clone_page.is_some() { Tone::Disabled } else if self.view_menu { Tone::Active } else { Tone::Quiet },
+            )).child(divider())
+        });
         #[cfg(windows)]
         let title = title.child(caption_buttons());
+        if landing {
+            return title;
+        }
         let full = |name: &'static str| if compact { "" } else { name };
         let mut bar = row()
             .h(px(54.))
@@ -541,7 +558,7 @@ impl Editor {
                 },
             ));
         }
-        let target = self.graphite_target(compact, cx);
+        let target = self.graphite_target(compact, false, cx);
         let center_target = f32::from(width) >= 1920. && !debug;
         let bar = bar
             .child(div().flex_1())

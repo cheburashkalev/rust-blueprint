@@ -210,6 +210,7 @@ impl EditorSession {
         self.checks.start(checking);
         self.execution_origin = Some(ExecutionOrigin::capture(self, job.is_debug_session()));
         self.problems.clear();
+        self.diagnostic_nodes.clear();
         self.clear_execution_trace();
         self.trace_map = job.trace_map.clone();
         self.trace_from_debugger = job.is_debug_session();

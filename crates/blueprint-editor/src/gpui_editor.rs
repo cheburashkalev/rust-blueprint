@@ -36,21 +36,25 @@ mod ownership;
 mod picker;
 mod problems;
 mod references;
+mod result_ui;
 mod scroll;
 mod shell;
 mod shortcuts;
 mod sidebar;
 mod signature;
 mod source;
+mod console;
 use blueprint_application::symbols;
 mod trace_view;
 mod visual_macros;
 mod welcome;
+mod new_project;
+mod clone_repository;
 
 use crate::{
     graph::{Graph, Kind, NodeId},
     project::{
-        self, CargoAction, CargoProject, CargoTestScope, RunJob,
+        self, CargoAction, CargoProject, CargoTestScope,
     },
 };
 use anyhow::{Context as _, Result};
@@ -128,7 +132,6 @@ enum Tab {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
-    Project(project::ProjectKind),
     CargoConfiguration,
     GenerateTest,
     Handler(bool),
@@ -136,7 +139,6 @@ enum Form {
     VisualMacro,
     InstantiateVisualMacro,
     Find,
-    Clone,
 }
 struct Editor {
     services: blueprint_application::ports::Services,
@@ -151,18 +153,19 @@ struct Editor {
     inspector_state: inspector::InspectorState,
     ownership: Vec<ownership::Conflict>,
     problem: problems::Focus,
+    problem_panel: problems::Panel,
+    source_panel_state: source::Panel,
     source_view: Option<source::SourceView>,
     source_anchor: Option<usize>,
     source_cursor_line: Option<usize>,
     watching: bool,
     console: String,
-    console_scroll: gpui::ScrollHandle,
+    console_panel: console::Panel,
     console_focus: gpui::FocusHandle,
+    _console_keys: gpui::Subscription,
     unsaved_dialog: rfd::MessageDialog,
-    graph_references: Vec<references::GraphReference>,
+    references: references::Panel,
     find: find::State,
-    reference_query: Option<String>,
-    reference_type: Option<references::TypeIdentity>,
     status: String,
     extract: extract::State,
     trace_selection_sequence: Option<u64>,
@@ -192,6 +195,7 @@ struct Editor {
     trace_debug_object_filter: Option<u64>,
     trace_await_resumes_only: bool,
     trace_all_events: bool,
+    trace_workbench: trace_view::TraceWorkbench,
     trace_history_full_noted: bool,
     breakpoint_edit: Option<breakpoints::EditDraft>,
     breakpoint_menu: Option<trace_view::BreakpointMenu>,
@@ -217,7 +221,9 @@ struct Editor {
     pending_visual_macro: Option<(visual_macros::Definition, [f32; 2], String)>,
     recent_open: bool,
     welcome: bool,
-    clone_loader: Option<std::sync::mpsc::Receiver<Result<PathBuf>>>,
+    start: welcome::Start,
+    new_project: Option<new_project::NewProjectPage>,
+    clone_page: Option<clone_repository::ClonePage>,
     view_menu: bool,
     settings: Settings,
     libs: libraries::Libraries,
@@ -240,6 +246,8 @@ struct Settings {
     dock: dock::Dock,
     detached: BTreeMap<dock::Pane, dock::Placement>,
     recent: Vec<PathBuf>,
+    pinned_projects: std::collections::BTreeSet<PathBuf>,
+    opened_at: BTreeMap<PathBuf, std::time::SystemTime>,
     left_width: f32,
     right_width: f32,
     bottom_height: f32,
@@ -261,6 +269,8 @@ impl Default for Settings {
             dock: Default::default(),
             detached: BTreeMap::new(),
             recent: vec![],
+            pinned_projects: Default::default(),
+            opened_at: Default::default(),
             left_width: graphite::LEFT_DEFAULT,
             right_width: graphite::RIGHT_DEFAULT,
             bottom_height: 184.,
@@ -308,6 +318,7 @@ impl SettingsFile {
                 ..Default::default()
             });
         settings.ui.recent.retain(|p| CargoProject::is_blueprint_manifest_with(p, services.manifests));
+        settings.ui.prune_recents();
         settings
     }
 
@@ -541,7 +552,9 @@ pub fn launch(services: blueprint_application::ports::Services) {
                 let weak = editor.downgrade();
                 window.on_window_should_close(cx, move |_, cx| {
                     weak.update(cx, |e, cx| {
-                        if !e.leave_document() {
+                        if e.new_project.as_ref().is_some_and(|page| page.busy)
+                            || e.clone_page.as_ref().is_some_and(clone_repository::ClonePage::busy)
+                            || !e.leave_document() {
                             return false;
                         }
                         e.close_detached(cx);
@@ -597,18 +610,19 @@ impl Editor {
             inspector_state: Default::default(),
             ownership: Vec::new(),
             problem: Default::default(),
+            problem_panel: Default::default(),
+            source_panel_state: Default::default(),
             source_view: None,
             source_anchor: None,
             source_cursor_line: None,
             watching: false,
             console: String::new(),
-            console_scroll: gpui::ScrollHandle::new(),
+            console_panel: Default::default(),
             console_focus: cx.focus_handle(),
+            _console_keys: Self::bind_console_keys(cx),
             unsaved_dialog: rfd::MessageDialog::new().set_parent(window),
-            graph_references: Vec::new(),
+            references: Default::default(),
             find: Default::default(),
-            reference_query: None,
-            reference_type: None,
             status: "Ready".into(),
             extract: Default::default(),
             trace_selection_sequence: None,
@@ -638,6 +652,7 @@ impl Editor {
             trace_debug_object_filter: None,
             trace_await_resumes_only: false,
             trace_all_events: false,
+            trace_workbench: Default::default(),
             trace_history_full_noted: false,
             breakpoint_edit: None,
             breakpoint_menu: None,
@@ -676,7 +691,9 @@ impl Editor {
             pending_visual_macro: None,
             recent_open: false,
             welcome: true,
-            clone_loader: None,
+            start: welcome::Start::new(cx),
+            new_project: None,
+            clone_page: None,
             view_menu: false,
             settings,
             libs: Default::default(),
@@ -964,7 +981,6 @@ impl Editor {
                             || e.libs.busy()
                             || e.file_actions.busy()
                             || e.standard_loader.is_some()
-                            || e.clone_loader.is_some()
                             || e.session.analyzer.busy()
                             || e.session.semantic_pins.busy();
                         e.watching

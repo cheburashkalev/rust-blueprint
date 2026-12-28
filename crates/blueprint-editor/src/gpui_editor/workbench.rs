@@ -178,7 +178,7 @@ impl Editor {
         let mut footer = self
             .dock_target(Zone::Bottom, "drawer-drop-target", cx)
             .w_full()
-            .h(px(g::FOOTER_HEIGHT))
+            .h(px(if self.welcome_active() { 34. } else { g::FOOTER_HEIGHT }))
             .flex_row()
             .items_center()
             .flex_shrink_0()

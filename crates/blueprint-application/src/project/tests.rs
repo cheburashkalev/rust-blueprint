@@ -401,3 +401,30 @@ fn http_project_plan_contains_only_in_memory_artifacts() -> Result<()> {
     assert!(plan.text(Path::new("src/main.rs"))?.contains("pub mod request_events;"));
     Ok(())
 }
+
+#[test]
+fn blank_project_opens_on_an_empty_runnable_main() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manifest = create_cargo_project(dir.path(), "blank-fixture", ProjectKind::Blank)?;
+    let root = manifest.parent().unwrap();
+    let source = std::fs::read_to_string(root.join("src/main.rs"))?;
+    let file = syn::parse_file(&source)?;
+    assert!(matches!(&file.items[0], syn::Item::Fn(main) if main.sig.ident == "main" && main.block.stmts.is_empty()));
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        root.join("src/.rust-blueprint/main.rs.json"),
+    )?)?;
+    let view = &saved["views"][0];
+    assert_eq!(view["name"], "main");
+    assert_eq!(view["active"], true);
+    assert!(source.contains(view["source"].as_str().unwrap()));
+    let graph: Graph = serde_json::from_value(view["graph"].clone())?;
+    assert_eq!(graph.nodes.len(), 1);
+    assert!(graph.notes.is_empty());
+    let output = std::process::Command::new("cargo")
+        .args(["run", "--quiet", "--offline"])
+        .current_dir(root)
+        .output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stdout.is_empty());
+    Ok(())
+}

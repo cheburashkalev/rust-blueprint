@@ -11,7 +11,7 @@ use gpui::{
 use std::{fs, sync::Mutex, time::Duration};
 
 #[derive(Default)]
-struct TestSettings(Mutex<Vec<u8>>);
+pub(super) struct TestSettings(Mutex<Vec<u8>>);
 
 impl SettingsStore for TestSettings {
     fn load(&self) -> Result<Vec<u8>> {
@@ -33,7 +33,7 @@ fn draw(cx: &mut App, handle: AnyWindowHandle) -> Result<()> {
     Ok(())
 }
 
-fn click_after_draw(cx: &mut App, handle: AnyWindowHandle, x: f32, y: f32) -> Result<()> {
+pub(super) fn click_after_draw(cx: &mut App, handle: AnyWindowHandle, x: f32, y: f32) -> Result<()> {
     let position = gpui::point(px(x), px(y));
     let button = MouseButton::Left;
     let modifiers = Modifiers::default();
@@ -66,7 +66,7 @@ fn click(cx: &mut App, handle: AnyWindowHandle, x: f32, y: f32) -> Result<()> {
     click_after_draw(cx, handle, x, y)
 }
 
-fn key(cx: &mut App, handle: AnyWindowHandle, key: &'static str) -> Result<()> {
+pub(super) fn key(cx: &mut App, handle: AnyWindowHandle, key: &'static str) -> Result<()> {
     draw(cx, handle)?;
     let keystroke = Keystroke::parse(key)?;
     handle.update(cx, |_, window, cx| {

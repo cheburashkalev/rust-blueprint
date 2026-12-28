@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use blueprint_application::project::CloneSource;
 use blueprint_application::registry::{PAGE_SIZE, Release, Reply, Request};
 use reqwest::blocking::Client;
 use std::{
@@ -54,34 +55,67 @@ pub fn fetch(request: Request) -> Result<Reply> {
     }
 }
 
-pub fn clone_repo(parent: &Path, url: &str) -> Result<PathBuf> {
-    let stem = url
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .and_then(|s| s.rsplit(':').next())
-        .map(|s| s.trim_end_matches(".git").to_owned())
-        .context("Bad repository URL")?;
-    ensure!(
-        !stem.is_empty() && stem != "." && stem != "..",
-        "Bad repository URL"
-    );
-    let target = parent.join(&stem);
-    ensure!(
-        !target.exists(),
-        "Folder already exists: {}",
-        target.display()
-    );
-    let status = std::process::Command::new("git")
-        .args(["clone", "--", url])
+fn clone_command(source: &CloneSource<'_>, parent: &Path) -> std::process::Command {
+    let mut git = std::process::Command::new("git");
+    git.arg("clone")
+        .arg("--")
+        .arg(source.remote())
+        .arg(source.directory_name())
         .current_dir(parent)
+        .env("GIT_ALLOW_PROTOCOL", "http:https:ssh")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::project::hide_console(&mut git);
+    git
+}
+
+pub fn clone_repo(parent: &Path, url: &str) -> Result<PathBuf> {
+    let source = CloneSource::parse(url)?;
+    let parent = parent
+        .canonicalize()
+        .context("The selected parent directory is unavailable")?;
+    let target = source.target(&parent);
+    // Atomic reservation rejects any existing entry, including dangling links.
+    std::fs::create_dir(&target)
+        .with_context(|| format!("Could not create {}", target.display()))?;
+    let cloned = clone_command(&source, &parent)
         .status()
-        .context("git is not installed")?;
-    ensure!(status.success(), "git clone failed");
-    let manifest = target.join("Cargo.toml");
-    ensure!(
-        manifest.is_file(),
-        "The cloned repository has no Cargo.toml"
-    );
-    Ok(manifest)
+        .context("Could not start Git")
+        .and_then(|status| {
+            ensure!(status.success(), "Git clone failed ({status})");
+            Ok(())
+        });
+    if let Err(error) = cloned {
+        // Only remove a still-empty directory. Never recursively delete data.
+        let _ = std::fs::remove_dir(&target);
+        return Err(error);
+    }
+    // The editor owns post-clone compatibility and keeps the local copy.
+    Ok(target.join("Cargo.toml"))
+}
+
+#[cfg(test)]
+mod clone_tests {
+    use super::*;
+
+    #[test]
+    fn clone_is_a_fixed_git_command_with_explicit_remote_and_destination() -> Result<()> {
+        let source = CloneSource::parse("https://example.com/team/demo.git")?;
+        let parent = Path::new("fixture");
+        let command = clone_command(&source, parent);
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(command.get_program(), "git");
+        assert_eq!(
+            args,
+            [
+                std::ffi::OsStr::new("clone"),
+                std::ffi::OsStr::new("--"),
+                std::ffi::OsStr::new(source.remote()),
+                std::ffi::OsStr::new("demo")
+            ]
+        );
+        Ok(())
+    }
 }

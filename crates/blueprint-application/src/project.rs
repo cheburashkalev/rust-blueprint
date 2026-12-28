@@ -9,6 +9,8 @@ use crate::{dependencies::CargoSetup, graph::Graph};
 
 pub mod cargo_dependencies;
 mod cargo_invocation;
+mod clone_source;
+pub use clone_source::CloneSource;
 pub use cargo_invocation::{CargoInvocation, CargoOutput};
 mod cargo_project;
 pub mod channels;
@@ -81,6 +83,7 @@ impl WakeUi for () {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProjectKind {
+    Blank,
     Binary,
     Library,
     HttpApi,
@@ -228,20 +231,32 @@ pub fn create_cargo_project_using(
     store.install_new(parent, name, &new_project_plan(name, kind)?)
 }
 
-fn new_project_plan(name: &str, kind: ProjectKind) -> Result<ProjectBundle> {
+/// Validate the Cargo package name before entering the project installation transaction.
+pub fn validate_project_name(name: &str) -> Result<()> {
     anyhow::ensure!(
         name.chars()
             .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
             && syn::parse_str::<syn::Ident>(&name.replace('-', "_")).is_ok(),
         "Enter a Cargo package name starting with a letter or underscore"
     );
+    Ok(())
+}
+
+fn new_project_plan(name: &str, kind: ProjectKind) -> Result<ProjectBundle> {
+    validate_project_name(name)?;
     let file = if kind == ProjectKind::Library {
         "lib.rs"
     } else {
         "main.rs"
     };
     let mut plan = package_plan(name, file, "", &CargoSetup::default())?;
-    if kind == ProjectKind::HttpApi {
+    if kind == ProjectKind::Blank {
+        plan.extend(function_asset::plan_function_source(
+            Path::new("src/main.rs"),
+            "fn main()",
+            Graph::empty(),
+        )?);
+    } else if kind == ProjectKind::HttpApi {
         http_template::populate(&mut plan)?;
     } else {
         plan.extend(function_asset::plan_example(

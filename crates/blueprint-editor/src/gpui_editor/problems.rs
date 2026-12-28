@@ -1,4 +1,7 @@
 //! A diagnostic is tied to the checked text, never to an unverified line number.
+mod panel;
+pub(super) mod preview;
+pub(super) use panel::Panel;
 use super::*;
 use crate::{
     NodeSpans,
@@ -10,7 +13,9 @@ use std::fs;
 
 #[derive(Default)]
 pub(super) struct Focus {
-    pub scroll: gpui::ScrollHandle,
+    pub node: Option<NodeId>,
+    comparison: Option<preview::Comparison>,
+    auxiliary: Option<panel::Target>,
     pub index: Option<usize>,
     pub pin: Option<(bool, Pin)>,
     pub view: Option<source::SourceView>,
@@ -43,23 +48,6 @@ impl Editor {
         self.show_tab(Tab::Problems);
     }
 
-    pub(super) fn next_problem(&mut self) -> Result<()> {
-        if self.session.problems.is_empty() {
-            let local = self.session.graph().http_issues(&self.session.handlers);
-            ensure!(!local.is_empty(), "No node diagnostics");
-            let i = self
-                .selected
-                .and_then(|id| local.iter().position(|(n, _)| *n == id))
-                .map_or(0, |i| (i + 1) % local.len());
-            self.select_local_issue(local[i].0);
-            return Ok(());
-        }
-        let i = self
-            .problem
-            .index
-            .map_or(0, |i| (i + 1) % self.session.problems.len());
-        self.open_problem(i)
-    }
     pub(super) fn open_problem(&mut self, index: usize) -> Result<()> {
         let issue = self.session
             .problems
@@ -145,6 +133,7 @@ impl Editor {
                                 .push_str(&format!(" · #{} · {name}", pin.node.0));
                         }
                     }
+                    focus.node = self.selected;
                     self.frame_selection();
                     mapped = true;
                 }
@@ -154,22 +143,33 @@ impl Editor {
             self.session.problems.get(index) == Some(&issue),
             "Diagnostic expired. Run Check again."
         );
+        if editable && !issue.suggestions.is_empty() {
+            focus.preview = self.session.problem_preview(index, &text);
+            if let (Some(fix), Some(doc)) = (&focus.preview, &self.session.document)
+                && let Some((before, graph, after)) = fix.graph_change(doc, self.session.function, &spans)
+            {
+                focus.comparison = preview::Comparison::new(self.session.graph(), before, &graph, after);
+            }
+        }
         focus.view = Some(source::SourceView::diagnostic(
             text,
             spans,
             range,
             line - 1,
         ));
-        if editable && !issue.suggestions.is_empty() {
-            focus.preview =
-                self.session.problem_preview(index, &focus.view.as_ref().context("Source missing")?.text);
-        }
         focus.showing = !mapped && focus.preview.is_none();
         self.show_tab(if focus.showing {
             Tab::Source
         } else {
             Tab::Problems
         });
+        if focus.preview.is_some()
+            && self.settings.dock.zone(dock::Pane::Problems) == dock::Zone::Bottom
+            && !self.floating.contains_key(&dock::Pane::Problems)
+            && self.settings.bottom_height < 320.
+        {
+            self.settings.bottom_height = 352.;
+        }
         self.problem = focus;
         Ok(())
     }

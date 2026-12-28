@@ -21,7 +21,7 @@ mod style;
 #[path = "break_display.rs"]
 pub(in crate::gpui_editor) mod break_display;
 use style::{CollectionCard, HEADER, ROW};
-pub(super) use style::{Hint, color, node_size, pin_offset, pin_y};
+pub(super) use style::{Hint, color, node_size, pin_offset, pin_y, variable_set_name};
 
 pub(super) fn canvas_literal_size(zoom: f32) -> (f32, f32, f32) {
     (style::literal_height(zoom), style::literal_font(zoom), (7. * zoom).max(4.))
@@ -1376,6 +1376,10 @@ impl Editor {
         let related = self.related_nodes();
         let view = folds::View::new(self.session.graph(), self.canvas_state.scope);
         let trace_highlights = super::trace_view::wire_highlights(self);
+        let source_site = self.source_badge();
+        let reference = source_site.clone().or_else(|| self.reference_badge());
+        let diagnostic = reference.clone().or_else(|| self.problem_badge());
+        let trace_badge = self.trace_badge();
         let trace_active = self.trace_animating() && !cx.reduce_motion();
         let trace_pulse_color = if trace_active {
             let phase = std::time::SystemTime::now()
@@ -2664,6 +2668,45 @@ impl Editor {
                 ));
             }
             surface = surface.child(card.opacity(opacity));
+            if let Some((_, label, tint)) = diagnostic.as_ref().filter(|(target, _, _)| *target == id)
+                && !debug_stopped
+            {
+                let x = node.position[0] * zoom + pan[0];
+                let y = node.position[1] * zoom + pan[1];
+                surface = surface.child(
+                    div().absolute().left(px(x - 2.)).top(px(y - 2.))
+                        .w(px(width * zoom + 4.)).h(px(height * zoom + 4.))
+                        .rounded(px(card_radius * zoom + 2.)).border_2()
+                        .border_color(rgb(*tint)).opacity(opacity),
+                ).child(
+                    div().absolute().left(px(x)).top(px(y - 40.))
+                        .h(px(30.)).max_w(px(250.)).px_2().flex().items_center().gap_2()
+                        .rounded(px(5.)).border_1().border_color(rgb(*tint))
+                        .bg(rgb(if reference.is_some() { 0x233b54 } else { 0x30282a })).text_color(rgb(*tint))
+                        .font_family("Consolas").text_size(px(14.)).opacity(opacity)
+                        .child(super::graphite::glyph(if source_site.is_some() {super::graphite::Icon::Code} else if reference.is_some() {super::graphite::Icon::Link} else {super::graphite::Icon::Alert},*tint))
+                        .child(div().truncate().child(label.clone())),
+                );
+            } else if let Some((_, label)) = trace_badge.as_ref().filter(|(target, _)| *target == id)
+                && !debug_stopped
+            {
+                let x = node.position[0] * zoom + pan[0];
+                let y = node.position[1] * zoom + pan[1];
+                surface = surface.child(
+                    div().absolute().left(px(x - 2.)).top(px(y - 2.))
+                        .w(px(width * zoom + 4.)).h(px(height * zoom + 4.))
+                        .rounded(px(card_radius * zoom + 2.)).border_2()
+                        .border_color(rgb(super::trace_view::MINT)).opacity(opacity),
+                ).child(
+                    div().absolute().left(px(x + width * zoom + 10.))
+                        .top(px(y + height * zoom * 0.5 - 14.))
+                        .h(px(28.)).max_w(px(215.)).px_2().flex().items_center()
+                        .rounded(px(5.)).border_1().border_color(rgb(0x4b9787))
+                        .bg(rgb(0x17312c)).text_color(rgb(super::trace_view::MINT))
+                        .font_family("Consolas").text_size(px(13.)).opacity(opacity)
+                        .child(div().truncate().child(label.clone())),
+                );
+            }
             if debug_stopped {
                 surface = surface.child(
                     div()

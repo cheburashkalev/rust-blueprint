@@ -92,6 +92,19 @@ impl Editor {
                 view.line(usage.end)
             ),
         );
+        if let Some(selected) = self.selected.filter(|id| *id != owner)
+            && let Some(node) = self.session.graph().nodes.get(&selected)
+        {
+            group.value("Selected node", format!("{}  #{}",node.display_name(),selected.0));
+        }
+        if !usage.uses.is_empty() {
+            group.row("References", action(("local-references",owner.0 as usize), format!("{} mapped",usage.uses.len()))
+                .on_click(cx.listener(move |e,_,_,cx| {
+                    let result=e.find_context_references(&super::outline::ContextTarget::Local(owner),cx);
+                    e.report(result);
+                    cx.notify();
+                })));
+        }
         if let Some(offset) = usage.shadowed {
             group.value("Name hidden", format!("L{}", view.line(offset)));
         }

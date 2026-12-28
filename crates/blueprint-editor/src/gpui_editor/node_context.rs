@@ -323,7 +323,7 @@ impl Editor {
             )
     }
 
-    pub(super) fn canvas_definition(&mut self, id: NodeId, cx: &mut Context<Self>) {
+    pub(in crate::gpui_editor) fn canvas_definition(&mut self, id: NodeId, cx: &mut Context<Self>) {
         if !self.enter_definition(id) {
             let result = self.analyzer_query(Query::Definition, cx);
             self.report(result);

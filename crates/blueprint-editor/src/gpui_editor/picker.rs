@@ -87,6 +87,7 @@ pub(super) enum InputMode {
     Handler,
     Version,
     PanelOptions,
+    IconButton(super::graphite::Icon, &'static str),
     TitleMenu,
     CargoToolbar,
 }
@@ -105,7 +106,7 @@ impl InputMode {
     }
     fn allows(self, text: &str) -> bool {
         match self {
-            Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions
+            Self::Listed | Self::DebugTarget | Self::ConstType | Self::PanelOptions | Self::IconButton(..)
             | Self::TitleMenu | Self::CargoToolbar => false,
             Self::Type(..) => syn::parse_str::<syn::Type>(text).is_ok(),
             Self::Bound => syn::parse_str::<syn::TypeParamBound>(text).is_ok(),
@@ -204,7 +205,13 @@ impl Editor {
         use super::graphite::Icon;
         let title_menu = matches!(mode, InputMode::TitleMenu);
         let cargo_toolbar = matches!(mode, InputMode::CargoToolbar);
-        let height = if cargo_toolbar || title_menu {
+        let button = match mode {
+            InputMode::IconButton(icon, hint) => Some((icon, hint)),
+            _ => None,
+        };
+        let height = if button.is_some() {
+            38.
+        } else if cargo_toolbar || title_menu {
             32.
         } else if mode.is_type_picker() || matches!(mode, InputMode::PanelOptions) {
             22.
@@ -266,7 +273,14 @@ impl Editor {
             .when(matches!(mode, InputMode::PanelOptions), |d| {
                 d.px_0().justify_center().child("⚙")
             })
-            .when(!title_menu && !cargo_toolbar && !matches!(mode, InputMode::PanelOptions), |d| {
+            .when_some(button, |d, (icon, hint)| {
+                d.px_0().justify_center().rounded(px(7.))
+                    .bg(rgb(if state.is_some() { theme::ACCENT_BG } else { 0x252931 }))
+                    .when(matches!(icon, Icon::More), |d| d.bg(gpui::rgba(0)).border_color(gpui::rgba(0)))
+                    .child(theme::glyph(icon, theme::BODY))
+                    .tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(hint.into())).into())
+            })
+            .when(!title_menu && !cargo_toolbar && button.is_none() && !matches!(mode, InputMode::PanelOptions), |d| {
                 d.child(div().flex_1().truncate().child(if current.is_empty() {
                     mode.empty_label().into()
                 } else {
@@ -319,7 +333,7 @@ impl Editor {
                 let y = event.position().y;
                 let below = w.viewport_size().height - y;
                 let menu_height = px((rows.len() as f32 * 21.).min(320.) + 66.);
-                let open_above = (mode.is_type_picker()
+                let open_above = (button.is_some() || mode.is_type_picker()
                     || matches!(mode, InputMode::DebugTarget | InputMode::Bound | InputMode::AssociatedName))
                     && below < menu_height
                     && y > below;

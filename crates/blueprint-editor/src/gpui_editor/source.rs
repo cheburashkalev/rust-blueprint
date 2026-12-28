@@ -1,10 +1,64 @@
+use super::{
+    Editor,
+    canvas::Hint,
+    dock::{Pane, Zone},
+    graphite::{Icon, glyph},
+    result_ui::*,
+    shell::Command,
+    sidebar::Filter,
+};
 use crate::gpui_editor::graphite as theme;
-use super::Editor;
+use gpui::{ClipboardItem, Div, FontWeight, ScrollStrategy, UniformListScrollHandle, Window};
+use std::{cell::Cell, rc::Rc};
+mod code;
+mod inspector;
+mod mapping;
+mod panel;
+mod syntax;
+#[cfg(test)]
+mod tests;
+use mapping::{Mapping, PinSort};
+const MINT: u32 = 0x77dfbf;
+const AMBER: u32 = 0xffd08b;
+#[derive(Default)]
+pub(super) struct Panel {
+    size: Rc<Cell<(f32, f32)>>,
+    filter: Filter,
+    line_input: Filter,
+    goto: bool,
+    wrap: bool,
+    paused: bool,
+    sections_hidden: bool,
+    hide_inspector: bool,
+    show_narrow_inspector: bool,
+    sort: PinSort,
+    descending: bool,
+    previous_height: Option<f32>,
+    sections_scroll: gpui::ScrollHandle,
+    inspector_scroll: gpui::ScrollHandle,
+}
+#[derive(Clone, Debug)]
+struct VisualLine {
+    line: usize,
+    bytes: Range<usize>,
+}
+#[derive(Default)]
+struct Display {
+    rows: Vec<VisualLine>,
+    columns: usize,
+    query: String,
+    hits: Vec<Range<usize>>,
+    hit: usize,
+    followed: Option<NodeId>,
+    reveal: Option<usize>,
+    mark: Option<Range<usize>>,
+    cursor: Option<usize>,
+}
+
 use crate::NodeSpans;
 use crate::graph::NodeId;
 use gpui::{
-    Context, HighlightStyle, IntoElement, MouseButton, StyledText, div, prelude::*, px, rgb,
-    uniform_list,
+    Context, HighlightStyle, MouseButton, StyledText, div, prelude::*, px, rgb, uniform_list,
 };
 use std::{collections::BTreeSet, ops::Range};
 
@@ -13,88 +67,28 @@ pub(super) struct SourceView {
     pub(super) lines: Vec<usize>,
     pub(super) usage: std::cell::OnceCell<super::local_usage::Index>,
     pub(super) highlight: Option<Range<usize>>,
-    scroll: Option<gpui::UniformListScrollHandle>,
+    scroll: UniformListScrollHandle,
+    display: Display,
     widest_line: Option<usize>,
     pub(super) spans: NodeSpans,
-    tokens: Vec<(Range<usize>, u32)>,
+    syntax: syntax::Syntax,
+    valid_source: bool,
 }
 
 impl SourceView {
     pub(super) fn new(text: String, spans: NodeSpans) -> Self {
-        use rustc_lexer::{LiteralKind, TokenKind};
         let lines = crate::project::SourceLocation::line_starts(&text);
-        let mut offset = 0;
-        let tokens = rustc_lexer::tokenize(&text)
-            .filter_map(|token| {
-                let range = offset..offset + token.len;
-                offset = range.end;
-                let color = match token.kind {
-                    TokenKind::LineComment | TokenKind::BlockComment { .. } => 0x889591,
-                    TokenKind::Literal {
-                        kind: LiteralKind::Int { .. } | LiteralKind::Float { .. },
-                        ..
-                    } => 0xe3b286,
-                    TokenKind::Literal { .. } => 0x99c794,
-                    TokenKind::Ident
-                        if matches!(
-                            &text[range.clone()],
-                            "fn" | "let"
-                                | "mut"
-                                | "async"
-                                | "await"
-                                | "pub"
-                                | "mod"
-                                | "use"
-                                | "struct"
-                                | "enum"
-                                | "impl"
-                                | "return"
-                                | "match"
-                                | "if"
-                                | "else"
-                                | "loop"
-                                | "for"
-                                | "while"
-                                | "self"
-                                | "Self"
-                                | "as"
-                                | "move"
-                                | "type"
-                                | "const"
-                                | "static"
-                                | "trait"
-                                | "unsafe"
-                                | "where"
-                                | "dyn"
-                                | "ref"
-                                | "in"
-                                | "extern"
-                                | "crate"
-                                | "super"
-                                | "continue"
-                                | "break"
-                        ) =>
-                    {
-                        0xc5a4ee
-                    }
-                    _ => return None,
-                };
-                Some((range, color))
-            })
-            .collect();
-        let widest_line = text
-            .lines()
-            .enumerate()
-            .max_by_key(|(_, line)| line.chars().count())
-            .map(|(index, _)| index);
+        let syntax = syntax::Syntax::new(&text);
         Self {
             highlight: None,
-            scroll: None,
+            scroll: UniformListScrollHandle::new(),
+            display: Default::default(),
             usage: Default::default(),
-            widest_line,
+            widest_line: None,
             text,
             lines,
-            tokens,
+            syntax,
+            valid_source: true,
             spans,
         }
     }
@@ -106,43 +100,64 @@ impl SourceView {
         line: usize,
     ) -> Self {
         let mut view = Self::new(text, spans);
+        view.display.cursor = Some(range.start);
         view.highlight = Some(range);
-        let scroll = gpui::UniformListScrollHandle::new();
-        scroll.scroll_to_item(line, gpui::ScrollStrategy::Center);
-        view.scroll = Some(scroll);
+        view.display.reveal = view.lines.get(line).copied();
         view
     }
 
     pub(super) fn navigate(&mut self, range: Range<usize>) {
         let start = range.start.min(self.text.len());
         let end = range.end.min(self.text.len()).max(start);
-        let line = self
-            .lines
-            .partition_point(|line_start| *line_start <= start)
-            .saturating_sub(1);
         self.highlight = Some(start..end);
-        let scroll = gpui::UniformListScrollHandle::new();
-        scroll.scroll_to_item(line, gpui::ScrollStrategy::Center);
-        self.scroll = Some(scroll);
+        self.display.reveal = Some(start);
+        self.display.cursor = Some(start);
     }
 
-    fn styled(&self, line: usize, selected: &BTreeSet<NodeId>) -> StyledText {
-        let start = self.lines[line];
-        let end = self.lines.get(line + 1).copied().unwrap_or(self.text.len());
-        let line = self.text[start..end].trim_end_matches(['\r', '\n']);
-        let end = start + line.len();
+    fn line_of(&self, offset: usize) -> usize {
+        self.lines
+            .partition_point(|&x| x <= offset)
+            .saturating_sub(1)
+    }
+
+    pub(super) fn console_snippet(text: &str, column: usize) -> StyledText {
+        let mut v = Self::new(text.to_owned(), Default::default());
+        let start = text
+            .char_indices()
+            .nth(column.saturating_sub(1))
+            .map_or(text.len(), |(i, _)| i);
+        if let Some(t) = v.syntax.layers(start, text.len())[1].first() {
+            v.display.mark = Some(t.bytes.clone());
+        }
+        v.styled(
+            &VisualLine {
+                line: 0,
+                bytes: text.len() - text.trim_start().len()..text.len(),
+            },
+            &BTreeSet::new(),
+            false,
+        )
+    }
+
+    fn styled(
+        &self,
+        row: &VisualLine,
+        selected: &BTreeSet<NodeId>,
+        diagnostic: bool,
+    ) -> StyledText {
+        let Range { start, end } = row.bytes.clone();
+        let line = &self.text[start..end];
         let selection: Vec<_> = self
             .spans
             .entries()
             .filter(|(r, id)| selected.contains(id) && r.start < end && r.end > start)
             .collect();
-        let first = self.tokens.partition_point(|(r, _)| r.end <= start);
-        let tokens = &self.tokens[first..];
-        let tokens = &tokens[..tokens.partition_point(|(r, _)| r.start < end)];
+        let mut layers = self.syntax.layers(start, end);
+        let pair = self.syntax.pair(self.display.cursor);
         let mut cuts = vec![start, end];
-        for r in tokens
+        for r in layers
             .iter()
-            .map(|(r, _)| r)
+            .flat_map(|layer| layer.iter().map(|token| &token.bytes))
             .chain(selection.iter().map(|(r, _)| *r))
         {
             cuts.push(r.start.max(start));
@@ -154,29 +169,81 @@ impl SourceView {
         {
             cuts.extend([r.start.max(start), r.end.min(end)]);
         }
+        let hits = &self.display.hits;
+        let hits = &hits
+            [hits.partition_point(|r| r.end <= start)..hits.partition_point(|r| r.start < end)];
+        for r in hits
+            .iter()
+            .chain(self.display.mark.iter())
+            .filter(|r| r.start < end && r.end > start)
+        {
+            cuts.extend([r.start.max(start), r.end.min(end)]);
+        }
         cuts.sort_unstable();
         cuts.dedup();
         let marks = cuts
             .windows(2)
             .filter_map(|bounds| {
                 let at = bounds[0];
-                let color = tokens
-                    .iter()
-                    .find(|(r, _)| r.contains(&at))
-                    .map(|(_, c)| rgb(*c).into());
-                let background_color = if self.highlight.as_ref().is_some_and(|r| r.contains(&at)) {
-                    Some(rgb(0x96383b).into())
+                let mut symbol = None;
+                for layer in &mut layers {
+                    while layer.first().is_some_and(|s| s.bytes.end <= at) {
+                        *layer = &layer[1..];
+                    }
+                    if let Some(s) = layer.first().filter(|s| s.bytes.contains(&at)) {
+                        symbol = Some(s);
+                        break;
+                    }
+                }
+                let range_selected = self.highlight.as_ref().is_some_and(|r| r.contains(&at));
+                let error = diagnostic && range_selected;
+                let bracket = pair.is_some_and(|(a, b)| a == at || b == at);
+                let fill = if bracket {
+                    Some(syntax::PAIR)
+                } else if self
+                    .display
+                    .hits
+                    .get(self.display.hit)
+                    .is_some_and(|r| r.contains(&at))
+                {
+                    Some(syntax::CURRENT_HIT)
+                } else if hits.iter().any(|r| r.contains(&at)) {
+                    Some(syntax::HIT)
+                } else if self.display.mark.as_ref().is_some_and(|r| r.contains(&at)) {
+                    Some(syntax::MARK)
+                } else if error {
+                    Some(syntax::ERROR)
+                } else if range_selected || selection.iter().any(|(r, _)| r.contains(&at)) {
+                    Some(syntax::NODE)
                 } else {
-                    selection
-                        .iter()
-                        .any(|(r, _)| r.contains(&at))
-                        .then(|| rgb(0x355767).into())
+                    None
                 };
-                (color.is_some() || background_color.is_some()).then_some((
+                let color = if bracket {
+                    Some(0xafffe7)
+                } else {
+                    symbol.map(|s| syntax::ink(s.role, fill.is_some()))
+                };
+                let underline = if error {
+                    Some(gpui::UnderlineStyle {
+                        color: Some(rgb(0xff8e93).into()),
+                        thickness: px(1.),
+                        wavy: true,
+                    })
+                } else if symbol.is_some_and(|s| s.mutable) {
+                    Some(gpui::UnderlineStyle {
+                        color: Some(rgb(0x9aabc1).into()),
+                        thickness: px(1.),
+                        wavy: false,
+                    })
+                } else {
+                    None
+                };
+                (color.is_some() || fill.is_some() || underline.is_some()).then_some((
                     at - start..bounds[1] - start,
                     HighlightStyle {
-                        color,
-                        background_color,
+                        color: color.map(|c| rgb(c).into()),
+                        background_color: fill.map(|c| rgb(c).into()),
+                        underline,
                         ..Default::default()
                     },
                 ))
@@ -198,7 +265,7 @@ impl Editor {
         if self.problem.showing {
             return;
         }
-        let Some(view) = &self.source_view else {
+        let Some(view) = &mut self.source_view else {
             return;
         };
         if start {
@@ -210,6 +277,14 @@ impl Editor {
         let selection = view.spans.nodes_in(anchor.min(at)..anchor.max(at));
         self.selected = selection.first().copied();
         self.canvas_state.selection = selection;
+        view.display.cursor = Some(at);
+        view.display.followed = self.selected;
+        view.display.mark = None;
+        view.highlight = None;
+        if start && self.selected.is_some() && !self.source_panel_state.paused {
+            self.clear_comments();
+            self.frame_selection();
+        }
     }
     pub(super) fn prepare_source_view(&mut self) {
         if self.source_view.is_none() {
@@ -232,15 +307,21 @@ impl Editor {
             };
             let source_identity = self.source_identity();
             if is_source {
-                self.session.execution_preferences.breakpoints.reconcile(&source_identity, &text);
+                self.session
+                    .execution_preferences
+                    .breakpoints
+                    .reconcile(&source_identity, &text);
             }
             self.source_cursor_line = None;
-            self.source_view = Some(SourceView::new(text, spans));
+            let mut view = SourceView::new(text, spans);
+            view.valid_source = is_source;
+            self.source_view = Some(view);
         }
     }
 
     pub(super) fn source_identity(&self) -> std::path::PathBuf {
-        self.session.document
+        self.session
+            .document
             .as_ref()
             .map(|document| document.identity.clone())
             .or_else(|| self.session.standalone.clone())
@@ -265,204 +346,180 @@ impl Editor {
         }
         self.show_tab(super::Tab::Source);
     }
-    pub(super) fn source_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view_id = self.session
+}
+impl Editor {
+    pub(super) fn prepare_source_drawer(&mut self) {
+        if self.source_panel_state.size.get().1 == 0. && self.settings.bottom_height < 350. {
+            self.settings.bottom_height = 430.;
+        }
+    }
+
+    pub(super) fn source_open(&self) -> bool {
+        let z = self.settings.dock.zone(Pane::Source);
+        let shown = match z {
+            Zone::Left => self.settings.left,
+            Zone::Right => self.settings.right,
+            Zone::Bottom => self.settings.bottom,
+        };
+        self.floating.contains_key(&Pane::Source)
+            || (shown && self.active_panes[z.index()] == Pane::Source)
+    }
+    pub(super) fn source_badge(&self) -> Option<(NodeId, String, u32)> {
+        if !self.source_open() || self.problem.showing || self.source_panel_state.paused {
+            return None;
+        }
+        let v = self.source_view.as_ref()?;
+        let id = self.selected?;
+        let r = v.span(id)?;
+        let name = self
+            .session
             .document
             .as_ref()
-            .map(|d| d.path.display().to_string())
-            .unwrap_or_default();
-        let source_identity = self.source_identity();
-        let allow_breakpoints =
-            !self.problem.showing && self.session.job.as_ref().is_none_or(|job| job.is_debug_session());
-        self.prepare_source_view();
+            .and_then(|d| d.path.file_name())?
+            .to_string_lossy();
+        Some((id, format!("{}:{}", name, v.lines_label(&r)), BLUE))
+    }
+    fn source_current_mut(&mut self) -> Option<&mut SourceView> {
+        if self.problem.showing {
+            self.problem.view.as_mut()
+        } else {
+            self.source_view.as_mut()
+        }
+    }
+    fn pick_source_node(&mut self, id: NodeId) {
+        if self.problem.showing || !self.session.graph().nodes.contains_key(&id) {
+            return;
+        }
+        self.clear_comments();
+        self.selected = Some(id);
+        self.canvas_state.selection.clear();
+        self.canvas_state.selection.insert(id);
+        self.frame_selection();
+        if let Some(v) = self.source_view.as_mut()
+            && let Some(r) = v.span(id)
+        {
+            v.display.followed = Some(id);
+            v.highlight = None;
+            v.display.mark = None;
+            v.display.cursor = Some(r.start);
+            v.display.reveal = Some(r.start);
+            self.source_cursor_line = Some(v.line_of(r.start));
+        }
+    }
+    fn source_step(&mut self, back: bool) {
+        let Some(v) = &self.source_view else { return };
+        let mut spans: Vec<_> = v
+            .spans
+            .entries()
+            .map(|(r, id)| (r.start, r.len(), id))
+            .collect();
+        spans.sort_unstable();
+        spans.dedup();
+        let Some(n) = std::num::NonZeroUsize::new(spans.len()) else {
+            return;
+        };
+        let pos = self
+            .selected
+            .and_then(|id| v.span(id).map(|r| (r.start, r.len(), id)))
+            .and_then(|key| spans.iter().position(|x| *x == key));
+        let idx = match (pos, back) {
+            (Some(i), true) => (i + n.get() - 1) % n.get(),
+            (Some(i), false) => (i + 1) % n.get(),
+            (None, true) => n.get() - 1,
+            _ => 0,
+        };
+        let (offset, _, id) = spans[idx];
+        if let Some(v) = self.source_view.as_mut() {
+            v.display.cursor = Some(offset);
+        }
+        self.pick_source_node(id);
+    }
+    fn source_reveal(&mut self, r: Range<usize>) {
+        let diag = self.problem.showing;
+        if let Some(v) = self.source_current_mut() {
+            v.display.reveal = Some(r.start);
+            v.display.cursor = Some(r.start);
+            v.display.mark = Some(r.clone());
+            if !diag {
+                v.highlight = None;
+                self.source_cursor_line = Some(v.line_of(r.start));
+            }
+        }
+    }
+    fn source_line(&mut self, i: usize) {
+        let Some(v) = self.displayed_source() else {
+            return;
+        };
+        let Some(&a) = v.lines.get(i) else {
+            self.set_status(format!("Enter a line from 1 to {}", v.lines.len()));
+            return;
+        };
+        let b = v.lines.get(i + 1).copied().unwrap_or(v.text.len());
+        self.source_reveal(a..b);
+    }
+    fn step_match(&mut self, back: bool) {
+        let diag = self.problem.showing;
+        if let Some(v) = self.source_current_mut() {
+            let d = &mut v.display;
+            let n = d.hits.len();
+            if n == 0 {
+                return;
+            }
+            d.hit = (d.hit + if back { n - 1 } else { 1 }) % n;
+            let at = d.hits[d.hit].start;
+            d.cursor = Some(at);
+            d.reveal = Some(at);
+            d.mark = None;
+            if !diag {
+                self.source_cursor_line = Some(v.line_of(at));
+            }
+        }
+    }
+    pub(super) fn focus_source_search(
+        &mut self,
+        goto: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.source_panel_state.goto = goto;
+        let s = &mut self.source_panel_state;
+        let field = if goto {
+            s.line_input.field("Line number", cx)
+        } else {
+            s.filter.field("Find in source…", cx)
+        };
+        field.update(cx, |f, cx| f.focus_and_select_all(w, cx));
+        cx.notify();
+    }
+    fn submit_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let value = self
+            .source_panel_state
+            .line_input
+            .field("Line number", cx)
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<usize>()
+            .ok();
         let count = self.displayed_source().map_or(0, |v| v.lines.len());
-        let id = gpui::SharedString::from(format!("source-{view_id}-{}", self.session.function));
-        let list = uniform_list(
-            "source-lines",
-            count,
-            cx.processor(move |editor, range: Range<usize>, _, cx| {
-                let mut selected = editor.canvas_state.selection.clone();
-                selected.extend(editor.selected);
-                let Some(view) = editor.displayed_source() else {
-                    return Vec::new();
-                };
-                range
-                    .filter(|&i| i < view.lines.len())
-                    .map(|i| {
-                        let text = view.styled(i, &selected);
-                        let start = view.lines[i];
-                        let layout = text.layout().clone();
-                        let drag = layout.clone();
-                        let breakpoint = (!editor.problem.showing)
-                            .then(|| editor.session.execution_preferences.breakpoints.at(&source_identity, i))
-                            .flatten();
-                        let breakpoint_path = source_identity.clone();
-                        div()
-                            .id(("source-line", i))
-                            .h(px(20.))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .whitespace_nowrap()
-                            .when(
-                                allow_breakpoints && editor.source_cursor_line == Some(i),
-                                |line| line.bg(rgb(theme::ACCENT_BG)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(54.))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .flex_shrink_0()
-                                    .child(
-                                        div()
-                                            .id(("source-breakpoint", i))
-                                            .w(px(15.))
-                                            .h(px(20.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .flex_shrink_0()
-                                            .when(allow_breakpoints, |marker| {
-                                                marker.cursor_pointer()
-                                            })
-                                            .text_size(px(11.))
-                                            .text_color(rgb(theme::EDGE))
-                                            .hover(|style| style.text_color(rgb(theme::ERROR)))
-                                            .when(breakpoint.is_none() && allow_breakpoints, |marker| marker.child("·"))
-                                            .when_some(breakpoint, |marker, bp| {
-                                                let icon = super::canvas::breakpoint_marker(
-                                                    bp, 15., false, false, cx,
-                                                );
-                                                let hint = bp.warning().unwrap_or(if allow_breakpoints {
-                                                    "Remove Breakpoint · Right-click for options"
-                                                } else if bp.enabled {
-                                                    "Enabled breakpoint"
-                                                } else {
-                                                    "Disabled breakpoint"
-                                                }).to_owned();
-                                                let marker = marker.when(editor.breakpoint_menu.is_none(), |marker| {
-                                                    marker.tooltip(move |_, cx| cx.new(|_| super::canvas::Hint(hint.clone())).into())
-                                                });
-                                                if allow_breakpoints {
-                                                    marker.child(editor.breakpoint_context_target(
-                                                        icon, bp, super::trace_view::BreakpointSurface::Source, cx,
-                                                    ))
-                                                } else {
-                                                    marker.child(icon)
-                                                }
-                                            })
-                                            .on_click(cx.listener(move |editor, _, _, cx| {
-                                                if allow_breakpoints
-                                                    && let Err(error) = editor
-                                                        .toggle_source_breakpoint(
-                                                            &breakpoint_path,
-                                                            i,
-                                                        )
-                                                {
-                                                    editor.set_status(format!(
-                                                        "Breakpoint · {error:#}"
-                                                    ));
-                                                }
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_right()
-                                            .text_color(rgb(theme::MUTED))
-                                            .child((i + 1).to_string()),
-                                    ),
-                            )
-                            .child(text)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, ev: &gpui::MouseDownEvent, _, cx| {
-                                    e.select_source(
-                                        start
-                                            + layout
-                                                .index_for_position(ev.position)
-                                                .unwrap_or_else(|ix| ix),
-                                        true,
-                                    );
-                                    if allow_breakpoints {
-                                        e.source_cursor_line = Some(i);
-                                    }
-                                    cx.notify()
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(
-                                move |e, ev: &gpui::MouseMoveEvent, _, cx| {
-                                    if ev.pressed_button == Some(MouseButton::Left) {
-                                        if allow_breakpoints {
-                                            e.source_cursor_line = Some(i);
-                                        }
-                                        e.select_source(
-                                            start
-                                                + drag
-                                                    .index_for_position(ev.position)
-                                                    .unwrap_or_else(|ix| ix),
-                                            false,
-                                        );
-                                        cx.notify()
-                                    }
-                                },
-                            ))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|e, _, _, _| e.source_anchor = None),
-                            )
-                    })
-                    .collect()
-            }),
-        )
-        .size_full()
-        .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
-        .with_width_from_item(self.displayed_source().and_then(|v| v.widest_line))
-        .font_family("Consolas")
-        .text_size(px(12.));
-        let scroll = self.displayed_source().and_then(|v| v.scroll.clone());
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(self.problem.showing, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .h(px(25.))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .id("diagnostic-back")
-                                .cursor_pointer()
-                                .text_color(rgb(theme::ACCENT))
-                                .child("‹ Problems")
-                                .on_click(cx.listener(|e, _, _, cx| {
-                                    e.problem.showing = false;
-                                    e.show_tab(super::Tab::Problems);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .child(self.problem.caption.clone()),
-                        ),
-                )
-            })
-            .child(
-                super::scroll::ScrollArea::list(id, list, scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .w_full(),
-            )
+        if let Some(line) = value.filter(|&n| n > 0 && n <= count) {
+            self.source_line(line - 1);
+            self.source_panel_state.goto = false;
+            w.focus(&self.focus, cx);
+        } else {
+            self.set_status(format!("Enter a line from 1 to {count}"));
+        }
+        cx.notify();
+    }
+}
+impl SourceView {
+    fn lines_label(&self, r: &Range<usize>) -> String {
+        let first = self.line_of(r.start) + 1;
+        let last = self.line_of(r.end.saturating_sub(1).max(r.start)) + 1;
+        if first == last {
+            first.to_string()
+        } else {
+            format!("{first}–{last}")
+        }
     }
 }
